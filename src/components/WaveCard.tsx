@@ -1,0 +1,154 @@
+/**
+ * Une vague (un lot) dans l'historique, sous forme d'accordéon :
+ * en-tête = lot + statut + prochaine étape ; contenu = les 4 étapes + actions.
+ */
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
+import { Day, compareDays, daysBetween, formatDay, formatDayShort, nextStage, planWave } from '../lib/stages';
+import type { SyncState, Wave } from '../lib/storage';
+import { C } from '../theme';
+
+type Props = {
+  wave: Wave;
+  today: Day;
+  expanded: boolean;
+  onToggle: () => void;
+  onExport: () => void;
+  onDelete: () => void;
+};
+
+const STATUS: Record<SyncState, { icon: keyof typeof Icon.glyphMap; label: string; fg: string; bg: string }> = {
+  synced: { icon: 'cloud-check-outline', label: 'Synchronisé', fg: C.success, bg: C.successBg },
+  pending: { icon: 'cloud-upload-outline', label: 'Synchro en attente', fg: C.warnText, bg: C.pendingBg },
+  device: { icon: 'calendar-check-outline', label: 'Agenda du téléphone', fg: C.text, bg: C.neutralBg },
+  local: { icon: 'cellphone', label: "Dans l'appli", fg: C.text, bg: C.neutralBg },
+  missing: { icon: 'calendar-remove-outline', label: "Retiré de l'agenda", fg: C.danger, bg: C.dangerBg },
+};
+
+function relative(n: number): string {
+  if (n === 0) return "aujourd'hui";
+  if (n === 1) return 'demain';
+  return `dans ${n} j`;
+}
+
+export function WaveCard({ wave, today, expanded, onToggle, onExport, onDelete }: Props) {
+  const plan = planWave(wave.j0);
+  const next = nextStage(wave.j0, today);
+  const st = STATUS[wave.sync];
+
+  return (
+    <View style={s.card}>
+      <Pressable
+        onPress={onToggle}
+        style={({ pressed }) => [s.head, pressed && { opacity: 0.7 }]}
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        accessibilityLabel={`Lot du ${formatDay(wave.j0)}`}
+      >
+        <View style={{ flex: 1 }}>
+          <Text style={s.lot}>Lot {formatDay(wave.j0)}</Text>
+          <Text style={s.next} numberOfLines={1}>
+            {next
+              ? `${next.stage.emoji} ${next.stage.label} · ${formatDayShort(next.day)} (${relative(daysBetween(today, next.day))})`
+              : '🐣 Incubation terminée'}
+          </Text>
+          <View style={[s.chip, { backgroundColor: st.bg }]}>
+            <Icon name={st.icon} size={15} color={st.fg} />
+            <Text style={[s.chipText, { color: st.fg }]}>
+              {st.label}
+              {wave.exportedAt ? ' · exporté .ics' : ''}
+            </Text>
+          </View>
+        </View>
+        <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={30} color={C.muted} />
+      </Pressable>
+
+      {expanded && (
+        <View style={s.body}>
+          {plan.map((p) => {
+            const past = compareDays(p.day, today) < 0;
+            const isToday = compareDays(p.day, today) === 0;
+            return (
+              <View key={p.stage.key} style={[s.step, past && { opacity: 0.45 }]}>
+                <Text style={s.stepEmoji}>{p.stage.emoji}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.stepName}>{p.stage.label}</Text>
+                  <Text style={s.stepMeta}>J+{p.stage.offsetDays}</Text>
+                </View>
+                {isToday ? (
+                  <View style={s.todayPill}>
+                    <Text style={s.todayText}>Aujourd'hui</Text>
+                  </View>
+                ) : (
+                  <Text style={s.stepDate}>{formatDayShort(p.day)}</Text>
+                )}
+                {past && <Icon name="check-circle" size={20} color={C.success} style={{ marginLeft: 6 }} />}
+              </View>
+            );
+          })}
+
+          <Text style={s.info}>
+            {wave.destination === 'calendar'
+              ? `📅 ${wave.calendarAccount || wave.calendarTitle || 'Agenda'}`
+              : '📱 Enregistrée dans l’appli — exportez-la pour l’ajouter à Google Agenda'}
+            {wave.sync === 'synced' && wave.syncedAt
+              ? ` · synchronisé le ${new Date(wave.syncedAt).toLocaleDateString('fr-FR')}`
+              : ''}
+          </Text>
+
+          <View style={s.actions}>
+            <Pressable onPress={onExport} style={({ pressed }) => [s.btn, pressed && { opacity: 0.6 }]}>
+              <Icon name="export-variant" size={20} color={C.text} />
+              <Text style={s.btnText}>Exporter .ics</Text>
+            </Pressable>
+            <Pressable onPress={onDelete} style={({ pressed }) => [s.btn, s.btnDanger, pressed && { opacity: 0.6 }]}>
+              <Icon name="trash-can-outline" size={20} color={C.danger} />
+              <Text style={[s.btnText, { color: C.danger }]}>Supprimer</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  card: { backgroundColor: C.card, borderRadius: 20, marginBottom: 12, overflow: 'hidden' },
+  head: { flexDirection: 'row', alignItems: 'center', padding: 18, gap: 10 },
+  lot: { fontSize: 20, fontWeight: '800', color: C.text },
+  next: { fontSize: 15, color: C.text, marginTop: 4 },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    marginTop: 8,
+  },
+  chipText: { fontSize: 13, fontWeight: '700' },
+  body: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border, paddingHorizontal: 18, paddingBottom: 16 },
+  step: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, gap: 12 },
+  stepEmoji: { fontSize: 24, width: 32, textAlign: 'center' },
+  stepName: { fontSize: 17, fontWeight: '600', color: C.text },
+  stepMeta: { fontSize: 13, color: C.muted },
+  stepDate: { fontSize: 16, fontWeight: '700', color: C.text },
+  todayPill: { backgroundColor: C.primary, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+  todayText: { color: C.onPrimary, fontWeight: '800', fontSize: 13 },
+  info: { fontSize: 14, color: C.muted, marginTop: 6 },
+  actions: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  btn: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 50,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: C.border,
+  },
+  btnDanger: { borderColor: C.dangerBg, backgroundColor: C.dangerBg },
+  btnText: { fontSize: 16, fontWeight: '700', color: C.text },
+});

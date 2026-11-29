@@ -1,0 +1,20 @@
+/** Palette « coquille d'œuf » : fond crème, accent ambre. */
+export const C = {
+  bg: '#F6F1E9',
+  card: '#FFFFFF',
+  text: '#2A2118',
+  muted: '#8A7B6B',
+  border: '#E6DCCD',
+  primary: '#D9822B',
+  primaryDark: '#B5651B',
+  primarySoft: '#F3D9B8',
+  onPrimary: '#FFFFFF',
+  warnBg: '#FFF1D6',
+  warnText: '#8A5A00',
+  success: '#2E8B57',
+  successBg: '#E3F4EA',
+  danger: '#C0392B',
+  dangerBg: '#FBE6E3',
+  pendingBg: '#FFF1D6',
+  neutralBg: '#EFE8DC',
+};

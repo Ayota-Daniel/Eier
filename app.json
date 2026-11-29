@@ -1,25 +1,72 @@
 {
   "expo": {
-    "name": "eier-tmp",
-    "slug": "eier-tmp",
-    "version": "1.0.0",
+    "name": "Eier",
+    "slug": "eier",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "backgroundColor": "#F6F1E9",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "app.eier.incubation"
     },
     "android": {
+      "package": "app.eier.incubation",
+      "versionCode": 2,
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#F3D9B8",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "permissions": [
+        "android.permission.READ_CALENDAR",
+        "android.permission.WRITE_CALENDAR"
+      ],
+      "predictiveBackGestureEnabled": false,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
     },
-    "web": {
-      "favicon": "./assets/favicon.png"
-    }
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "color": "#D9822B",
+          "icon": "./assets/notification-icon.png"
+        }
+      ],
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "Eier ajoute les étapes de vos vagues d'incubation dans votre agenda."
+        }
+      ],
+      "expo-sharing",
+      "@react-native-community/datetimepicker",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#F6F1E9"
+        }
+      ],
+      "./plugins/withReleaseSigning",
+      "expo-background-task",
+      "expo-font",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "extraProguardRules": "# WorkManager / Room (tâche de fond expo-background-task)\n-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class androidx.work.** { *; }\n# Module natif Eier\n-keep class app.eier.sync.** { *; }\n"
+          }
+        }
+      ]
+    ]
   }
 }

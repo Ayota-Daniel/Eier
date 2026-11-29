@@ -1,20 +1,617 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  AppState,
+  LayoutAnimation,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
+
+import { Day, REMINDER_HOUR, dayFromDate, dayKey, dayToLocalDate, formatDay, formatDayLong } from './src/lib/stages';
+import {
+  CalendarOption,
+  addWaveToCalendar,
+  askPermission,
+  deleteEvents,
+  hasPermission,
+  isGoogleType,
+  listWritableCalendars,
+} from './src/lib/calendar';
+import { shareIcs } from './src/lib/ics';
+import {
+  Destination,
+  Wave,
+  loadDestination,
+  loadHistory,
+  newWaveId,
+  saveDestination,
+  saveHistory,
+} from './src/lib/storage';
+import {
+  askNotificationPermission,
+  notificationsAllowed,
+  scheduleWaveReminders,
+  setupNotifications,
+} from './src/lib/notifications';
+import {
+  checkPendingSyncs,
+  nudgePendingSyncs,
+  registerSyncTask,
+  removeReminders,
+  scheduleMissingReminders,
+} from './src/lib/sync';
+import { requestCalendarSync } from './modules/eier-sync';
+import { AccountMenu } from './src/components/AccountMenu';
+import { WaveCard } from './src/components/WaveCard';
+import { C } from './src/theme';
+
+type PermState = 'unknown' | 'granted' | 'denied' | 'blocked';
 
 export default function App() {
   return (
-    <View style={styles.container}>
-      <Text>Open up App.tsx to start working on your app!</Text>
-      <StatusBar style="auto" />
-    </View>
+    <SafeAreaProvider>
+      <StatusBar style="dark" />
+      <Main />
+    </SafeAreaProvider>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
+function Main() {
+  const [j0, setJ0] = useState<Day>(() => dayFromDate(new Date()));
+  const [showPicker, setShowPicker] = useState(false);
+  const [perm, setPerm] = useState<PermState>('unknown');
+  const [notifOk, setNotifOk] = useState(true);
+  const [dest, setDest] = useState<Destination | null>(null);
+  const [calendars, setCalendars] = useState<CalendarOption[]>([]);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [history, setHistory] = useState<Wave[]>([]);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [appActive, setAppActive] = useState(true);
+  const historyRef = useRef<Wave[]>([]);
+  historyRef.current = history;
+
+  const today = dayFromDate(new Date());
+  const isToday = dayKey(j0) === dayKey(today);
+  const existing = history.find((w) => w.key === dayKey(j0));
+  const pendingCount = history.filter((w) => w.sync === 'pending').length;
+  const destLabel =
+    dest?.kind === 'calendar' ? dest.account || dest.title : 'Sur ce téléphone uniquement';
+  const destIsGoogle =
+    dest?.kind === 'calendar' && isGoogleType(calendars.find((c) => c.id === dest.id)?.accountType);
+
+  // ---- Accès agenda -----------------------------------------------------------
+  const refreshCalendars = useCallback(async () => {
+    try {
+      const list = await listWritableCalendars();
+      setCalendars(list);
+      return list;
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const requestCalendarAccess = useCallback(async () => {
+    const res = await askPermission();
+    if (!res.granted) {
+      setPerm(res.canAskAgain ? 'denied' : 'blocked');
+      return false;
+    }
+    setPerm('granted');
+    await refreshCalendars();
+    return true;
+  }, [refreshCalendars]);
+
+  // ---- Premier lancement ------------------------------------------------------
+  useEffect(() => {
+    (async () => {
+      await setupNotifications();
+      setHistory(await loadHistory());
+      const saved = await loadDestination();
+
+      // 1) Agenda (comme demandé : au premier lancement)
+      const granted = await requestCalendarAccess();
+      let list: CalendarOption[] = [];
+      if (granted) list = await refreshCalendars();
+
+      // 2) Notifications (Android 13+)
+      const n = await askNotificationPermission();
+      setNotifOk(n.granted);
+
+      // Destination enregistrée encore valide ?
+      if (saved?.kind === 'calendar' && !(granted && list.find((c) => c.id === saved.id))) {
+        setDest(null);
+      } else {
+        setDest(saved);
+      }
+      if (!saved && granted && list.length > 0) setMenuOpen(true); // choisir son compte
+      if (!saved && !granted) setDest({ kind: 'local' });
+
+      // Vagues créées avec la v1.0 : programmer leurs rappels
+      const migrated = await scheduleMissingReminders();
+      if (migrated) setHistory(migrated);
+
+      await registerSyncTask();
+      const h = await loadHistory();
+      await nudgePendingSyncs(h);
+      const r = await checkPendingSyncs();
+      setHistory(r.history);
+    })();
+  }, [requestCalendarAccess, refreshCalendars]);
+
+  // ---- Retour dans l'appli (après Paramètres / ajout de compte) -----------
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', async (state) => {
+      setAppActive(state === 'active');
+      if (state !== 'active') return;
+      setNotifOk(await notificationsAllowed());
+      const res = await hasPermission();
+      if (res) {
+        setPerm('granted');
+        await refreshCalendars();
+      }
+      const r = await checkPendingSyncs();
+      setHistory(r.history);
+    });
+    return () => sub.remove();
+  }, [refreshCalendars]);
+
+  // ---- Suivi de synchro pendant que l'appli est ouverte ----------------------
+  useEffect(() => {
+    if (!appActive || pendingCount === 0) return;
+    const t = setInterval(async () => {
+      const r = await checkPendingSyncs();
+      if (r.changed) {
+        setHistory(r.history);
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+    }, 5000);
+    return () => clearInterval(t);
+  }, [appActive, pendingCount]);
+
+  // ---- Menu agenda ------------------------------------------------------------
+  const openSettings = (what: string) => {
+    Alert.alert(`${what} refusé`, "Autorisez-le dans les paramètres de l'application Eier.", [
+      { text: 'Plus tard', style: 'cancel' },
+      { text: 'Ouvrir les paramètres', onPress: () => Linking.openSettings() },
+    ]);
+  };
+
+  const onAskPermission = async () => {
+    if (perm === 'blocked') return openSettings("L'accès à l'agenda");
+    await requestCalendarAccess();
+  };
+
+  const onChoose = async (d: Destination) => {
+    await saveDestination(d);
+    setDest(d);
+    setMenuOpen(false);
+    Haptics.selectionAsync();
+  };
+
+  const onAddAccount = async () => {
+    setMenuOpen(false);
+    try {
+      await Linking.sendIntent('android.settings.ADD_ACCOUNT_SETTINGS');
+    } catch {
+      Linking.openSettings();
+    }
+  };
+
+  // ---- Export .ics --------------------------------------------------------------
+  const exportWaves = async (waves: Wave[]) => {
+    try {
+      await shareIcs(waves.map((w) => w.j0));
+      const ids = new Set(waves.map((w) => w.id));
+      const now = new Date().toISOString();
+      setHistory(await saveHistory(historyRef.current.map((w) => (ids.has(w.id) ? { ...w, exportedAt: now } : w))));
+    } catch (e) {
+      Alert.alert('Export impossible', String((e as Error)?.message ?? e));
+    }
+  };
+
+  // ---- Ajout d'une vague -------------------------------------------------------
+  const confirmDuplicate = () =>
+    new Promise<boolean>((resolve) => {
+      if (!existing) return resolve(true);
+      Alert.alert(
+        'Vague déjà ajoutée',
+        `Le lot du ${formatDay(j0)} existe déjà (ajouté le ${new Date(existing.addedAt).toLocaleDateString('fr-FR')}).\n\nL'ajouter quand même ?`,
+        [
+          { text: 'Annuler', style: 'cancel', onPress: () => resolve(false) },
+          { text: 'Oui, en double', style: 'destructive', onPress: () => resolve(true) },
+        ],
+        { cancelable: true, onDismiss: () => resolve(false) },
+      );
+    });
+
+  const saveWave = async (w: Wave) => {
+    const next = await saveHistory([...historyRef.current, w]);
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setHistory(next);
+    setExpanded(new Set([w.id]));
+  };
+
+  const addLocal = async () => {
+    const wave: Wave = {
+      id: newWaveId(),
+      key: dayKey(j0),
+      j0,
+      addedAt: new Date().toISOString(),
+      destination: 'local',
+      events: [],
+      notificationIds: await scheduleWaveReminders(j0),
+      sync: 'local',
+    };
+    await saveWave(wave);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    Alert.alert(
+      'Vague enregistrée 🐣',
+      `Le lot du ${formatDay(j0)} est enregistré dans l'appli${notifOk ? ` : vous serez prévenu à ${REMINDER_HOUR}h00 le jour de chaque étape, même sans Internet` : ''}.\n\nPour l'ajouter à Google Agenda, exportez-le en fichier .ics.`,
+      [
+        { text: 'Plus tard', style: 'cancel' },
+        { text: 'Exporter maintenant', onPress: () => exportWaves([wave]) },
+      ],
+    );
+  };
+
+  const addToCalendar = async (d: Extract<Destination, { kind: 'calendar' }>) => {
+    const events = await addWaveToCalendar(d.id, j0);
+    let accountType: string | null = null;
+    try {
+      accountType = await requestCalendarSync(d.id); // envoi immédiat vers Google
+    } catch {
+      // best effort
+    }
+    const wave: Wave = {
+      id: newWaveId(),
+      key: dayKey(j0),
+      j0,
+      addedAt: new Date().toISOString(),
+      destination: 'calendar',
+      calendarId: d.id,
+      calendarTitle: d.title,
+      calendarAccount: d.account,
+      events,
+      notificationIds: await scheduleWaveReminders(j0),
+      sync: accountType === 'LOCAL' ? 'device' : 'pending',
+    };
+    await saveWave(wave);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    Alert.alert(
+      'Vague ajoutée 🐣',
+      `4 événements créés dans « ${d.account || d.title} ».` +
+        (wave.sync === 'pending' ? '\n\nVous serez notifié dès que la synchronisation avec Google Agenda sera faite.' : ''),
+    );
+  };
+
+  const addWave = async () => {
+    if (!(await confirmDuplicate())) return;
+
+    // Pas encore de destination : proposer le choix si des agendas existent.
+    if (!dest && perm === 'granted' && calendars.length > 0) return setMenuOpen(true);
+
+    setBusy(true);
+    try {
+      if (dest?.kind === 'calendar') {
+        if (perm !== 'granted' && !(await requestCalendarAccess())) {
+          return Alert.alert(
+            "Pas d'accès à l'agenda",
+            "Voulez-vous enregistrer la vague dans l'appli uniquement ? Vous pourrez l'exporter en .ics.",
+            [
+              { text: 'Annuler', style: 'cancel' },
+              { text: "Enregistrer dans l'appli", onPress: addLocal },
+            ],
+          );
+        }
+        try {
+          await addToCalendar(dest);
+        } catch (e) {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+          Alert.alert(
+            "Impossible d'écrire dans l'agenda",
+            `${(e as Error)?.message ?? e}\n\nEnregistrer la vague dans l'appli uniquement (exportable en .ics) ?`,
+            [
+              { text: 'Annuler', style: 'cancel' },
+              { text: "Enregistrer dans l'appli", onPress: addLocal },
+            ],
+          );
+        }
+      } else {
+        await addLocal();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // ---- Historique ---------------------------------------------------------------
+  const toggle = (id: string) => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setExpanded((prev) => {
+      const n = new Set(prev);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  };
+
+  const drop = async (w: Wave, alsoCalendar: boolean) => {
+    await removeReminders(w);
+    if (alsoCalendar) await deleteEvents(w.events.map((e) => e.eventId));
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setHistory(await saveHistory(historyRef.current.filter((x) => x.id !== w.id)));
+  };
+
+  const removeWave = (w: Wave) => {
+    const inCal = w.destination === 'calendar' && w.events.length > 0 && w.sync !== 'missing';
+    Alert.alert(
+      `Supprimer le lot du ${formatDay(w.j0)} ?`,
+      inCal
+        ? "Les rappels de l'appli seront annulés. Supprimer aussi les 4 événements de l'agenda ?"
+        : "Les rappels de l'appli seront annulés." +
+            (w.exportedAt ? ' Les événements déjà importés via .ics restent dans votre agenda.' : ''),
+      [
+        { text: 'Annuler', style: 'cancel' },
+        ...(inCal ? [{ text: "Garder dans l'agenda", onPress: () => drop(w, false) }] : []),
+        {
+          text: inCal ? "Supprimer de l'agenda" : 'Supprimer',
+          style: 'destructive' as const,
+          onPress: () => drop(w, inCal),
+        },
+      ],
+    );
+  };
+
+  // ---- Date ------------------------------------------------------------------------
+  const onDateChange = (e: DateTimePickerEvent, date?: Date) => {
+    setShowPicker(Platform.OS === 'ios');
+    if (e.type === 'set' && date) setJ0(dayFromDate(date));
+  };
+
+  // ---- Rendu -----------------------------------------------------------------------
+  return (
+    <SafeAreaView style={s.safe} edges={['top', 'left', 'right', 'bottom']}>
+      {/* En-tête */}
+      <View style={s.header}>
+        <Text style={s.logo}>🥚</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={s.title}>Eier</Text>
+          <Text style={s.subtitle}>Rappels d'incubation</Text>
+        </View>
+        <Pressable
+          onPress={async () => {
+            if (perm === 'granted') await refreshCalendars();
+            setMenuOpen(true);
+          }}
+          style={({ pressed }) => [s.calBtn, pressed && s.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel={`Agenda : ${destLabel}. Ouvrir le menu.`}
+          hitSlop={8}
+        >
+          <Icon name={dest?.kind === 'calendar' ? 'calendar-account' : 'calendar-blank-outline'} size={28} color={C.text} />
+          <View
+            style={[
+              s.calBadge,
+              { backgroundColor: dest?.kind === 'calendar' ? (dest.color ?? C.primary) : C.muted },
+            ]}
+          />
+        </Pressable>
+      </View>
+
+      <ScrollView contentContainerStyle={s.scroll}>
+        {/* Date J0 */}
+        <Text style={s.label}>Mise en incubateur (J0)</Text>
+        <Pressable
+          onPress={() => setShowPicker(true)}
+          style={({ pressed }) => [s.dateBtn, pressed && s.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel={`Date de mise en incubateur : ${formatDayLong(j0)}. Toucher pour changer.`}
+        >
+          <Text style={s.dateBig}>{formatDay(j0)}</Text>
+          <Text style={s.dateSmall}>
+            {isToday ? "Aujourd'hui · " : ''}
+            {formatDayLong(j0)}
+          </Text>
+          <Text style={s.dateHint}>Toucher pour changer</Text>
+        </Pressable>
+        {!isToday && (
+          <Pressable onPress={() => setJ0(today)} hitSlop={12} style={s.todayLink}>
+            <Text style={s.todayLinkText}>↺ Revenir à aujourd'hui</Text>
+          </Pressable>
+        )}
+        {showPicker && (
+          <DateTimePicker
+            value={dayToLocalDate(j0)}
+            mode="date"
+            display={Platform.OS === 'ios' ? 'inline' : 'default'}
+            onChange={onDateChange}
+          />
+        )}
+
+        {existing && (
+          <View style={s.warn}>
+            <Text style={s.warnText}>⚠️ Le lot du {formatDay(j0)} est déjà dans vos vagues.</Text>
+          </View>
+        )}
+
+        {/* Bouton principal */}
+        <Pressable
+          onPress={addWave}
+          disabled={busy}
+          style={({ pressed }) => [s.primary, (pressed || busy) && s.primaryPressed]}
+          accessibilityRole="button"
+        >
+          {busy ? (
+            <ActivityIndicator color={C.onPrimary} size="large" />
+          ) : (
+            <Text style={s.primaryText}>Ajouter une vague d'incubation</Text>
+          )}
+        </Pressable>
+        <Pressable onPress={() => setMenuOpen(true)} style={s.destRow} hitSlop={8}>
+          <Icon
+            name={destIsGoogle ? 'google' : dest?.kind === 'calendar' ? 'calendar-outline' : 'cellphone'}
+            size={16}
+            color={C.muted}
+          />
+          <Text style={s.destText} numberOfLines={1}>
+            {dest?.kind === 'calendar' ? `${destIsGoogle ? 'Google Agenda' : 'Agenda'} · ${destLabel}` : destLabel}
+          </Text>
+        </Pressable>
+
+        {!notifOk && (
+          <Pressable
+            onPress={async () => {
+              const r = await askNotificationPermission();
+              setNotifOk(r.granted);
+              if (!r.granted && !r.canAskAgain) openSettings('Les notifications');
+            }}
+            style={s.notifWarn}
+          >
+            <Icon name="bell-off-outline" size={22} color={C.warnText} />
+            <Text style={s.notifWarnText}>
+              Notifications désactivées : vous ne serez pas prévenu le jour J. Toucher pour activer.
+            </Text>
+          </Pressable>
+        )}
+
+        {/* Vagues */}
+        <Text style={[s.label, { marginTop: 30 }]}>Mes vagues</Text>
+        {history.length === 0 ? (
+          <Text style={s.empty}>Aucune vague pour l'instant.</Text>
+        ) : (
+          history.map((w) => (
+            <WaveCard
+              key={w.id}
+              wave={w}
+              today={today}
+              expanded={expanded.has(w.id)}
+              onToggle={() => toggle(w.id)}
+              onExport={() => exportWaves([w])}
+              onDelete={() => removeWave(w)}
+            />
+          ))
+        )}
+      </ScrollView>
+
+      <AccountMenu
+        visible={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        permission={perm}
+        calendars={calendars}
+        destination={dest}
+        waveCount={history.length}
+        onChoose={onChoose}
+        onAskPermission={onAskPermission}
+        onAddAccount={onAddAccount}
+        onExport={() => {
+          setMenuOpen(false);
+          exportWaves(history);
+        }}
+      />
+    </SafeAreaView>
+  );
+}
+
+const s = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: C.bg },
+  scroll: { paddingHorizontal: 20, paddingBottom: 40 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 18 },
+  logo: { fontSize: 40 },
+  title: { fontSize: 32, fontWeight: '800', color: C.text, letterSpacing: -0.5 },
+  subtitle: { fontSize: 15, color: C.muted, marginTop: -2 },
+  calBtn: {
+    width: 56,
+    height: 56,
+    borderRadius: 18,
+    backgroundColor: C.card,
     alignItems: 'center',
     justifyContent: 'center',
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
   },
+  calBadge: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: C.card,
+  },
+
+  label: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: C.muted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+    marginBottom: 10,
+  },
+  pressed: { opacity: 0.6 },
+
+  dateBtn: {
+    backgroundColor: C.card,
+    borderRadius: 24,
+    paddingVertical: 22,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: C.primarySoft,
+  },
+  dateBig: { fontSize: 44, fontWeight: '800', color: C.text, fontVariant: ['tabular-nums'] },
+  dateSmall: { fontSize: 17, color: C.text, marginTop: 4, textAlign: 'center' },
+  dateHint: { fontSize: 14, color: C.primary, marginTop: 8, fontWeight: '600' },
+  todayLink: { alignSelf: 'center', paddingVertical: 10 },
+  todayLinkText: { color: C.primary, fontSize: 16, fontWeight: '600' },
+
+  warn: { backgroundColor: C.warnBg, borderRadius: 14, padding: 14, marginTop: 16 },
+  warnText: { color: C.warnText, fontSize: 15, fontWeight: '600' },
+
+  primary: {
+    backgroundColor: C.primary,
+    borderRadius: 24,
+    minHeight: 84,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+    marginTop: 20,
+    elevation: 3,
+    shadowColor: C.primary,
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+  },
+  primaryPressed: { backgroundColor: C.primaryDark },
+  primaryText: { color: C.onPrimary, fontSize: 22, fontWeight: '800', textAlign: 'center' },
+  destRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 12 },
+  destText: { fontSize: 14, color: C.muted, flexShrink: 1 },
+
+  notifWarn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: C.warnBg,
+    borderRadius: 14,
+    padding: 14,
+    marginTop: 16,
+  },
+  notifWarnText: { flex: 1, color: C.warnText, fontSize: 14, fontWeight: '600' },
+
+  empty: { fontSize: 16, color: C.muted, paddingVertical: 8 },
 });

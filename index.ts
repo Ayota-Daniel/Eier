@@ -1,3 +1,4 @@
+import './src/lib/sync'; // définit la tâche de fond de suivi de synchro
 import { registerRootComponent } from 'expo';
 
 import App from './App';

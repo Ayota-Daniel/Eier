@@ -1,12 +1,27 @@
 {
-  "name": "eier-tmp",
-  "version": "1.0.0",
+  "name": "eier",
+  "version": "1.1.0",
   "main": "index.ts",
   "dependencies": {
+    "@expo/vector-icons": "^15.0.2",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-native-community/datetimepicker": "9.2.1",
     "expo": "~58.1.0",
+    "expo-background-task": "~58.0.13",
+    "expo-build-properties": "~58.0.12",
+    "expo-calendar": "~58.0.8",
+    "expo-file-system": "~58.0.15",
+    "expo-font": "~58.0.12",
+    "expo-haptics": "~58.0.8",
+    "expo-notifications": "~58.1.10",
+    "expo-sharing": "~58.0.24",
+    "expo-splash-screen": "~58.0.15",
     "expo-status-bar": "~58.0.5",
+    "expo-system-ui": "~58.0.7",
+    "expo-task-manager": "~58.0.14",
     "react": "19.3.0",
-    "react-native": "0.88.1"
+    "react-native": "0.88.1",
+    "react-native-safe-area-context": "~5.11.1"
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
@@ -14,9 +29,12 @@
   },
   "scripts": {
     "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
-    "web": "expo start --web"
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "web": "expo start --web",
+    "typecheck": "tsc --noEmit",
+    "prebuild:android": "expo prebuild --platform android --clean",
+    "build:apk": "expo prebuild --platform android --clean && cd android && ./gradlew assembleRelease && cd .. && mkdir -p dist && cp android/app/build/outputs/apk/release/app-release.apk dist/Eier-$npm_package_version.apk"
   },
   "private": true
 }

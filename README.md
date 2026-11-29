@@ -1,0 +1,421 @@
+# 🥚 Eier — rappels d'incubation
+
+Application mobile Android (React Native + Expo + TypeScript), en français, qui enregistre
+**en un seul clic** les 4 étapes d'une vague d'incubation, vous **prévient le matin de chaque
+étape** (même sans Internet), et peut les écrire directement dans votre **Google Agenda**.
+
+- Aucun compte à créer, aucune connexion Google dans l'appli, aucune clé API.
+- Fonctionne **avec** un compte Google sur le téléphone (écriture directe + confirmation de synchro)
+  **ou sans** (vagues gardées dans l'appli, exportables en fichier `.ics`).
+- Rien ne quitte votre téléphone, sauf ce qu'Android synchronise lui-même avec votre agenda.
+
+<p align="center">
+  <img src="docs/ecran-principal.png" width="200" alt="Écran principal">
+  <img src="docs/vague-accordeon.png" width="200" alt="Vague dépliée">
+  <img src="docs/menu-agenda.png" width="200" alt="Menu agenda">
+  <img src="docs/notif-synchro.png" width="200" alt="Notification de synchro">
+</p>
+
+---
+
+## Sommaire
+
+1. [Ce que fait l'appli](#1-ce-que-fait-lappli)
+2. [Installer / mettre à jour l'APK](#2-installer--mettre-à-jour-lapk)
+3. [Utilisation pas à pas](#3-utilisation-pas-à-pas)
+4. [Le menu agenda (en haut à droite)](#4-le-menu-agenda-en-haut-à-droite)
+5. [Utiliser l'appli sans compte Google](#5-utiliser-lappli-sans-compte-google)
+6. [Notifications](#6-notifications)
+7. [Mes vagues (accordéons) et doublons](#7-mes-vagues-accordéons-et-doublons)
+8. [Dépannage](#8-dépannage)
+9. [Pour les développeurs](#9-pour-les-développeurs)
+10. [Recompiler l'APK release](#10-recompiler-lapk-release)
+11. [Personnaliser](#11-personnaliser)
+12. [Structure du projet et détails techniques](#12-structure-du-projet-et-détails-techniques)
+13. [Historique des versions](#13-historique-des-versions)
+
+---
+
+## 1. Ce que fait l'appli
+
+Vous choisissez la date de mise en incubateur (**J0**, par défaut aujourd'hui) et appuyez sur
+**« Ajouter une vague d'incubation »**. L'appli crée les 4 étapes :
+
+| Étape              | Date      | Exemple (J0 = 29/11/2026) |
+|--------------------|-----------|---------------------------|
+| 🔦 Mirage 1         | J0 + 7 j  | dim. 6 déc. 2026          |
+| 🔦 Mirage 2         | J0 + 14 j | dim. 13 déc. 2026         |
+| 🧺 Mise en éclosoir | J0 + 18 j | jeu. 17 déc. 2026         |
+| 🐣 Éclosion         | J0 + 21 j | dim. 20 déc. 2026         |
+
+Selon l'**agenda de destination** choisi dans le menu 📅 :
+
+- **Un agenda Google** → 4 événements « journée entière » sont écrits dans l'agenda du
+  téléphone, avec un rappel à 8h00 le jour même. Android les envoie vers Google Agenda et
+  **l'appli vous notifie quand la synchronisation est confirmée**.
+- **Sans agenda** → la vague est enregistrée dans l'appli uniquement ; vous l'exportez en
+  `.ics` quand vous voulez pour l'importer vous-même dans Google Agenda.
+
+Dans les deux cas, **l'appli vous envoie sa propre notification à 8h00 le jour de chaque
+étape**, même sans Internet.
+
+Titres des événements (la date J0 sert de numéro de lot) :
+
+```
+Mirage 1 (Lot 29/11/2026)
+Mirage 2 (Lot 29/11/2026)
+Mise en éclosoir (Lot 29/11/2026)
+Éclosion (Lot 29/11/2026)
+```
+
+---
+
+## 2. Installer / mettre à jour l'APK
+
+Fichier à installer : **`dist/Eier-1.1.0.apk`** (Android 7.0 ou plus récent).
+
+1. Copiez l'APK sur le téléphone (câble USB, Google Drive, e-mail à vous-même…).
+2. Ouvrez-le depuis l'application **Fichiers** (ou la notification de téléchargement).
+3. Si Android le demande, **autorisez l'installation d'applications inconnues** pour l'appli
+   qui ouvre le fichier. Si Play Protect avertit (« appli inconnue »), choisissez
+   **Installer quand même**.
+4. Appuyez sur **Installer** (ou **Mettre à jour** si la 1.0 est déjà installée).
+
+**Mise à jour depuis la 1.0 :** installez simplement la 1.1.0 par-dessus. **Vos vagues sont
+conservées** : elles apparaissent sous forme d'accordéons, et l'appli programme
+automatiquement leurs notifications du jour J au premier lancement.
+
+> Depuis un ordinateur, avec le débogage USB : `adb install -r dist/Eier-1.1.0.apk`
+
+---
+
+## 3. Utilisation pas à pas
+
+### Premier lancement
+
+1. Android demande **l'accès à votre agenda** → *Autoriser* (ou refuser si vous voulez
+   utiliser l'appli sans compte Google — voir §5).
+2. Sur Android 13 et plus, Android demande l'autorisation d'**envoyer des notifications** →
+   *Autoriser* (indispensable pour être prévenu le jour J).
+3. Si des agendas existent, le **menu 📅** s'ouvre : choisissez votre agenda Google
+   (votre adresse Gmail) ou **Sans agenda**. Ce choix est mémorisé.
+
+### Ajouter une vague
+
+1. La date affichée en grand est **J0**. Touchez-la pour la changer ;
+   « ↺ Revenir à aujourd'hui » remet la date du jour.
+2. Appuyez sur **« Ajouter une vague d'incubation »**.
+3. Sous le bouton, une petite ligne rappelle où la vague sera enregistrée
+   (ex. *Google Agenda · vous@gmail.com* ou *Sur ce téléphone uniquement*).
+4. La nouvelle vague apparaît dépliée dans **Mes vagues**.
+
+---
+
+## 4. Le menu agenda (en haut à droite)
+
+L'icône 📅 en haut à droite ouvre un menu déroulant. Une pastille de couleur sur l'icône
+indique l'agenda actif (grise = sans agenda).
+
+| Élément du menu | Rôle |
+|---|---|
+| **Liste des agendas** | Tous les agendas modifiables du téléphone, comptes **Google** en premier. Touchez-en un pour **changer de compte**. Une coche ✓ marque l'agenda actif. |
+| **Sans agenda** | Garder les vagues dans l'appli uniquement (voir §5). |
+| **Ajouter un compte Google** | Ouvre l'écran Android *Ajouter un compte*. En revenant dans Eier, le nouveau compte apparaît dans la liste. |
+| **Autoriser l'accès à l'agenda** | Affiché si l'accès a été refusé. Si vous aviez coché « Ne plus demander », l'appli propose d'ouvrir les Paramètres. |
+| **Exporter mes vagues (.ics)** | Crée **un seul fichier** avec toutes vos vagues et ouvre le menu de partage Android. |
+
+Changer d'agenda n'affecte que les **prochaines** vagues ; les vagues déjà ajoutées restent
+dans l'agenda où elles ont été écrites.
+
+---
+
+## 5. Utiliser l'appli sans compte Google
+
+Choisissez **Sans agenda** dans le menu 📅 (c'est aussi le mode automatique si vous refusez
+l'accès à l'agenda). Alors :
+
+- les vagues sont enregistrées **dans l'appli** (pastille « Dans l'appli ») ;
+- vous recevez quand même les **notifications du jour J** ;
+- pour les mettre dans Google Agenda vous-même :
+  - **une vague** : dépliez-la → **Exporter .ics** ;
+  - **toutes les vagues** : menu 📅 → **Exporter mes vagues (.ics)**.
+
+Le fichier `.ics` contient des événements journée entière avec une alarme à 8h00. Ensuite :
+
+- ouvrez-le avec **Google Agenda** s'il est proposé dans le menu de partage ;
+- ou envoyez-le vers **Drive / e-mail**, puis sur ordinateur : Google Agenda → ⚙️
+  **Paramètres** → **Importation et exportation** → **Importer**.
+
+Une fois exportée, la vague affiche « · exporté .ics ».
+
+> ⚠️ Limite de Google : à l'**import d'un .ics**, Google Agenda ignore souvent les alarmes du
+> fichier et applique ses notifications par défaut pour les événements « journée entière ».
+> Ce n'est pas grave : **les notifications d'Eier fonctionnent de toute façon**.
+
+---
+
+## 6. Notifications
+
+Eier envoie deux types de notifications (réglables séparément dans Paramètres Android →
+Applis → Eier → Notifications) :
+
+| Canal | Quand | Exemple |
+|---|---|---|
+| **Rappels d'incubation** | À **8h00 le jour de chaque étape** | « 🔦 Mirage 1 aujourd'hui — Lot 29/11/2026 — J7 de l'incubation. » |
+| **Synchronisation agenda** | Quand Google a confirmé la réception des 4 événements | « ✅ Vague synchronisée — Lot 29/11/2026 : les 4 étapes sont dans « vous@gmail.com ». » |
+
+**Rappels du jour J (hors connexion).** Ils sont programmés dans le téléphone lui-même
+(AlarmManager d'Android) au moment où vous ajoutez la vague : **aucune connexion Internet
+n'est nécessaire**, l'appli n'a pas besoin d'être ouverte, et ils sont reprogrammés
+automatiquement après un redémarrage. Les étapes déjà passées ne sont pas programmées.
+Supprimer une vague annule ses rappels.
+
+> Android peut décaler ces rappels de quelques minutes pour économiser la batterie (l'appli
+> ne demande volontairement pas la permission « alarmes exactes »).
+
+**Confirmation de synchro.** Quand vous ajoutez une vague dans un agenda Google, l'appli :
+1. demande à Android de synchroniser **immédiatement** ce compte ;
+2. surveille l'état des 4 événements : un événement est confirmé quand Google lui a attribué
+   son identifiant serveur ;
+3. affiche la notification « ✅ Vague synchronisée » et la pastille passe de
+   « Synchro en attente » à « Synchronisé ».
+
+La vérification se fait toutes les 5 s tant que l'appli est ouverte, à chaque retour dans
+l'appli, et **en tâche de fond environ toutes les 15 minutes** quand elle est fermée (au
+rythme décidé par Android). Si vous ajoutez une vague hors connexion, vous serez donc notifié
+peu après le retour du réseau.
+
+> **Double rappel ?** Pour une vague écrite dans Google Agenda, vous pouvez recevoir à 8h00
+> à la fois le rappel de l'appli Google Agenda et celui d'Eier. C'est voulu : le rappel de
+> l'agenda sert aussi sur vos autres appareils (ordinateur…), celui d'Eier garantit l'alerte
+> sur le téléphone. Vous pouvez couper l'un des deux dans les réglages de notifications.
+
+---
+
+## 7. Mes vagues (accordéons) et doublons
+
+Chaque vague est une carte repliable :
+
+- **Replié** : « Lot JJ/MM/AAAA », la **prochaine étape** (ex. *🔦 Mirage 1 · dim. 6 déc.
+  (dans 7 j)*), et une pastille d'état :
+
+  | Pastille | Signification |
+  |---|---|
+  | ☁️✓ **Synchronisé** (vert) | Confirmé dans Google Agenda |
+  | ☁️↑ **Synchro en attente** (orange) | Écrit sur le téléphone, pas encore confirmé par Google (pas de réseau ?) |
+  | 📅 **Agenda du téléphone** | Écrit dans un agenda local au téléphone (pas de compte en ligne) |
+  | 📱 **Dans l'appli** | Mode sans agenda |
+  | 📅✕ **Retiré de l'agenda** | Les événements ont été supprimés dans l'agenda |
+
+- **Déplié** (touchez la carte) : les 4 étapes avec leur date ; les étapes passées sont
+  grisées avec ✓, celle du jour est marquée **Aujourd'hui**. En dessous, les boutons
+  **Exporter .ics** et **Supprimer**.
+
+**Supprimer** annule les notifications de la vague. Pour une vague écrite dans un agenda, vous
+choisissez entre **Supprimer de l'agenda** (les 4 événements sont effacés) ou **Garder dans
+l'agenda**.
+
+**Doublons** : si la date J0 choisie correspond déjà à une vague, un bandeau ⚠️ s'affiche et
+l'appli demande confirmation avant d'en créer une seconde.
+
+Les vagues sont stockées sur le téléphone : elles sont effacées si vous désinstallez l'appli
+ou videz ses données.
+
+---
+
+## 8. Dépannage
+
+| Problème | Solution |
+|---|---|
+| Pas de notification à 8h | Paramètres → Applis → Eier → Notifications : autorisées ? Désactivez l'optimisation de batterie pour Eier si votre téléphone (Xiaomi, Huawei, Oppo…) bloque les alarmes des applis. Un bandeau 🔕 dans l'appli signale si les notifications sont coupées. |
+| Reste en « Synchro en attente » | Vérifiez Internet et Paramètres → Comptes → Google → *Synchroniser l'agenda*. La pastille passe au vert dès que Google a reçu les événements. |
+| Mon compte Google n'apparaît pas dans le menu | Menu 📅 → *Ajouter un compte Google*, puis vérifiez que la synchro **Agenda** est activée pour ce compte. |
+| « Accès non autorisé » | Menu 📅 → *Autoriser l'accès à l'agenda* (ou Paramètres → Applis → Eier → Autorisations → Agenda). |
+| Les événements sont sur le téléphone mais pas sur l'ordinateur | Vous avez choisi un agenda local (« Téléphone »). Choisissez l'agenda portant votre adresse Gmail dans le menu 📅. |
+| Doublon dans l'agenda | Dépliez la vague en trop → Supprimer → *Supprimer de l'agenda*. |
+
+---
+
+## 9. Pour les développeurs
+
+### Stack
+
+- **Expo SDK 58** (React Native 0.88, React 19.3), **TypeScript**
+- `expo-calendar` : nouvelle API objet (`getCalendars`, `ExpoCalendar.get(id).createEvent`,
+  `ExpoCalendarEvent.get(id).delete`), qui écrit via `CalendarContract` d'Android
+- `expo-notifications` : rappels du jour J (canal *rappels*) et notification de synchro (canal *synchro*)
+- `expo-background-task` + `expo-task-manager` : vérification de la synchro appli fermée (WorkManager)
+- **Module natif local `modules/eier-sync`** (Kotlin) : lit `_SYNC_ID` / `DIRTY` des
+  événements et déclenche `ContentResolver.requestSync`
+- `expo-file-system` (`File` / `Paths`) + `expo-sharing` : export `.ics`
+- `@react-native-async-storage/async-storage` : agenda choisi + vagues
+- `@react-native-community/datetimepicker`, `@expo/vector-icons`, `expo-haptics`,
+  `react-native-safe-area-context`, `expo-splash-screen`, `expo-system-ui`, `expo-build-properties`
+
+### Prérequis
+
+- Node.js ≥ 20 et npm
+- **JDK 17** (Gradle/AGP ne supportent pas les JDK très récents)
+- Android SDK (platform 36, build-tools 36), installé par exemple avec Android Studio
+
+```bash
+export JAVA_HOME=/chemin/vers/jdk-17
+export ANDROID_HOME=$HOME/Android/Sdk
+```
+
+### Lancer en développement
+
+```bash
+npm install
+```
+
+```bash
+npx expo run:android
+```
+
+> ⚠️ **Expo Go ne suffit pas** : l'appli contient des modules natifs (agenda, module
+> `eier-sync`, tâche de fond). Il faut un build de développement (`npx expo run:android`)
+> sur un téléphone en débogage USB ou un émulateur.
+
+### Vérifications
+
+```bash
+npm run typecheck
+```
+
+```bash
+npx expo-doctor
+```
+
+---
+
+## 10. Recompiler l'APK release
+
+```bash
+npm run build:apk
+```
+
+Ce script régénère `android/` depuis `app.json` (`expo prebuild --clean`), compile avec Gradle
+(`assembleRelease`) et copie le résultat dans `dist/Eier-<version>.apk`.
+
+**Avant de publier une nouvelle version**, augmentez dans `app.json` `version` et
+`android.versionCode` (et `version` dans `package.json`), sinon Android refusera la mise à jour.
+
+### Signature
+
+L'APK est signé avec **votre propre clé** grâce à
+[`plugins/withReleaseSigning.js`](plugins/withReleaseSigning.js), qui lit `keystore.properties` :
+
+```properties
+storeFile=../../eier-release.keystore
+storePassword=********
+keyAlias=eier
+keyPassword=********
+```
+
+- `eier-release.keystore` et `keystore.properties` sont à la racine du projet.
+  **Sauvegardez-les et ne les publiez jamais** (ils sont dans `.gitignore`).
+- Toutes les versions doivent être signées **avec la même clé**, sinon il faut désinstaller
+  l'ancienne (et perdre l'historique des vagues) pour installer la nouvelle.
+- Sans `keystore.properties`, le build release est signé avec la clé de debug.
+
+### Minification (R8)
+
+Expo SDK 58 active la minification du build release. Les règles ProGuard nécessaires
+(WorkManager/Room pour la tâche de fond, module `eier-sync`) sont déclarées dans `app.json`
+via `expo-build-properties` → `android.extraProguardRules`. Sans elles, l'appli plante au
+démarrage (`WorkDatabase_Impl.<init>` supprimé par R8).
+
+---
+
+## 11. Personnaliser
+
+Dans [`src/lib/stages.ts`](src/lib/stages.ts) :
+
+- **Heure des rappels** : `REMINDER_HOUR = 8`.
+- **Étapes et délais** : tableau `STAGES`. Exemple pour des œufs de cane (28 jours) :
+  ```ts
+  { key: 'mirage1', label: 'Mirage 1', offsetDays: 7, emoji: '🔦' },
+  { key: 'mirage2', label: 'Mirage 2', offsetDays: 14, emoji: '🔦' },
+  { key: 'eclosoir', label: 'Mise en éclosoir', offsetDays: 25, emoji: '🧺' },
+  { key: 'eclosion', label: 'Éclosion', offsetDays: 28, emoji: '🐣' },
+  ```
+- **Format du titre** : fonction `eventTitle`.
+
+Couleurs : [`src/theme.ts`](src/theme.ts). Textes des notifications :
+[`src/lib/notifications.ts`](src/lib/notifications.ts).
+
+---
+
+## 12. Structure du projet et détails techniques
+
+```
+eier/
+├── App.tsx                       # Écran principal : en-tête + bouton menu 📅, date J0, ajout, Mes vagues
+├── index.ts                      # Point d'entrée (charge aussi la définition de la tâche de fond)
+├── app.json                      # Config Expo : nom, package app.eier.incubation, permissions, plugins
+├── plugins/withReleaseSigning.js # Signature release avec votre clé
+├── modules/eier-sync/            # Module natif Kotlin : état de synchro + requestSync
+│   ├── android/src/main/java/app/eier/sync/EierSyncModule.kt
+│   └── index.ts
+├── src/
+│   ├── theme.ts
+│   ├── components/
+│   │   ├── AccountMenu.tsx       # Menu déroulant agenda / compte / export
+│   │   └── WaveCard.tsx          # Accordéon d'une vague
+│   └── lib/
+│       ├── stages.ts             # Étapes, calcul des dates (jours civils, sans souci de fuseau)
+│       ├── calendar.ts           # Permission, liste des agendas, création/suppression d'événements
+│       ├── notifications.ts      # Canaux, rappels du jour J, notification de synchro
+│       ├── sync.ts               # Suivi de la synchro + tâche de fond + migration des rappels
+│       ├── ics.ts                # Fichier .ics (RFC 5545, VALARM), un ou plusieurs lots
+│       └── storage.ts            # Agenda choisi + vagues (AsyncStorage) + migration v1.0
+├── assets/                       # Icône œuf, icône adaptative, splash, icône de notification
+├── docs/                         # Captures d'écran
+└── dist/Eier-1.1.0.apk           # APK release signé
+```
+
+**Points techniques**
+
+- **Événements journée entière** : `CalendarContract` exige début/fin à minuit **UTC** et le
+  fuseau `UTC`. Les dates sont manipulées comme des jours civils (année/mois/jour) pour éviter
+  tout décalage d'un jour.
+- **Rappel de l'agenda à 8h** : pour un événement journée entière, Android compte les rappels
+  depuis minuit *heure locale* ; `relativeOffset = +480` (stocké `MINUTES = -480`) = 8h00 le
+  jour même.
+- **Détection de la synchro** : un événement est synchronisé quand `_SYNC_ID` est renseigné
+  (identifiant attribué par Google) et `DIRTY = 0`. Un agenda de type `LOCAL` ne se synchronise
+  jamais : la vague passe en « Agenda du téléphone ».
+- **Atomicité** : si la création d'un des 4 événements échoue, ceux déjà créés sont supprimés.
+- **Migration 1.0 → 1.1** : les anciennes entrées (`method: 'calendar' | 'ics'`) sont
+  converties au chargement ; leurs rappels sont programmés au premier lancement.
+- **Permissions** : `READ_CALENDAR`, `WRITE_CALENDAR`, `POST_NOTIFICATIONS`, plus celles des
+  notifications planifiées et de WorkManager (réveil, redémarrage). Les permissions de
+  stockage et de superposition sont retirées (`android.blockedPermissions`).
+
+### Tests effectués (émulateur Android 11, APK release 1.1.0)
+
+- Mise à jour 1.0 → 1.1.0 par-dessus : le lot existant est conservé et migré, et ses 4 rappels
+  sont programmés (vérifié dans `dumpsys alarm` : 6, 13, 17 et 20 déc. à 08:00).
+- Menu 📅 : liste des agendas (Google en premier), changement de compte, « Sans agenda »,
+  export.
+- Agenda de type Google : 4 événements créés (`dirty=1`), puis synchro serveur simulée
+  (`_sync_id` renseigné, `dirty=0`) → notification « ✅ Vague synchronisée » et pastille
+  « Synchronisé ».
+- Horloge avancée au 6/12 à 07:59:50 → notification « 🔦 Mirage 1 aujourd'hui » reçue à 08:00
+  sans ouvrir l'appli.
+- Mode sans agenda : vague enregistrée, rappels programmés, proposition d'export.
+- Accordéon : dépliage/repliage, étapes, boutons Exporter / Supprimer.
+
+Non testé : la synchro avec un **vrai** compte Google (l'émulateur n'en a pas), et la tâche de
+fond déclenchée naturellement par Android après 15 min.
+
+---
+
+## 13. Historique des versions
+
+- **1.1.0** : menu agenda en haut à droite (choix/changement de compte, ajout de compte, export) ;
+  mode sans compte Google ; vagues en accordéons avec prochaine étape et état de synchro ;
+  notifications locales du jour J (hors connexion) ; notification de synchro Google confirmée ;
+  export .ics de toutes les vagues ; migration automatique des données 1.0.
+- **1.0.0** : première version (ajout de 4 événements, export .ics, historique simple).
