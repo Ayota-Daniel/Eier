@@ -13,6 +13,10 @@ import {
   icsDate,
   planWave,
 } from './stages';
+import type { Species } from './species';
+
+/** Un lot à exporter : date J0 + espèce. */
+export type IcsLot = { j0: Day; species: Species };
 
 /** Échappement des textes iCalendar. */
 function esc(s: string): string {
@@ -49,7 +53,7 @@ function stampUtc(d: Date): string {
 }
 
 /** Un ou plusieurs lots dans un seul fichier. */
-export function buildIcs(lots: Day[]): string {
+export function buildIcs(lots: IcsLot[]): string {
   const now = stampUtc(new Date());
   const lines: string[] = [
     'BEGIN:VCALENDAR',
@@ -59,16 +63,16 @@ export function buildIcs(lots: Day[]): string {
     'METHOD:PUBLISH',
   ];
 
-  const unique = [...new Map(lots.map((d) => [dayKey(d), d])).values()];
-  for (const j0 of unique) for (const ev of planWave(j0)) {
+  const unique = [...new Map(lots.map((l) => [`${dayKey(l.j0)}-${l.species.id}`, l])).values()];
+  for (const { j0, species } of unique) for (const ev of planWave(j0, species)) {
     lines.push(
       'BEGIN:VEVENT',
-      `UID:eier-${dayKey(j0)}-${ev.stage.key}@eier.app`,
+      `UID:eier-${dayKey(j0)}-${species.id}-${ev.stage.key}@eier.app`,
       `DTSTAMP:${now}`,
       `DTSTART;VALUE=DATE:${icsDate(ev.day)}`,
       `DTEND;VALUE=DATE:${icsDate(addDays(ev.day, 1))}`,
       `SUMMARY:${esc(ev.title)}`,
-      `DESCRIPTION:${esc(eventDescription(ev.stage, j0))}`,
+      `DESCRIPTION:${esc(eventDescription(ev.stage, j0, species))}`,
       'TRANSP:TRANSPARENT',
       'BEGIN:VALARM',
       'ACTION:DISPLAY',
@@ -84,9 +88,9 @@ export function buildIcs(lots: Day[]): string {
 }
 
 /** Écrit le fichier .ics dans le cache de l'appli et ouvre la feuille de partage. */
-export async function shareIcs(lots: Day[]): Promise<void> {
+export async function shareIcs(lots: IcsLot[]): Promise<void> {
   if (lots.length === 0) throw new Error('Aucune vague à exporter.');
-  const name = lots.length === 1 ? `eier-lot-${dayKey(lots[0])}.ics` : `eier-${lots.length}-lots.ics`;
+  const name = lots.length === 1 ? `eier-lot-${dayKey(lots[0].j0)}-${lots[0].species.id}.ics` : `eier-${lots.length}-lots.ics`;
   const file = new File(Paths.cache, name);
   if (file.exists) file.delete();
   file.create();

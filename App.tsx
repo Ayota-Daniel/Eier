@@ -18,7 +18,17 @@ import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/dat
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 
-import { Day, REMINDER_HOUR, dayFromDate, dayKey, dayToLocalDate, formatDay, formatDayLong } from './src/lib/stages';
+import {
+  Day,
+  REMINDER_HOUR,
+  dayFromDate,
+  dayKey,
+  dayToLocalDate,
+  formatDay,
+  formatDayLong,
+  formatDayShort,
+  planWave,
+} from './src/lib/stages';
 import {
   CalendarOption,
   addWaveToCalendar,
@@ -34,9 +44,11 @@ import {
   Wave,
   loadDestination,
   loadHistory,
+  loadLastSpecies,
   newWaveId,
   saveDestination,
   saveHistory,
+  saveLastSpecies,
 } from './src/lib/storage';
 import {
   askNotificationPermission,
@@ -53,6 +65,8 @@ import {
 } from './src/lib/sync';
 import { requestCalendarSync } from './modules/eier-sync';
 import { AccountMenu } from './src/components/AccountMenu';
+import { SpeciesCard, SpeciesSheet } from './src/components/SpeciesPicker';
+import { DEFAULT_SPECIES_ID, Species, getSpecies, shortName } from './src/lib/species';
 import { WaveCard } from './src/components/WaveCard';
 import { C } from './src/theme';
 
@@ -70,6 +84,8 @@ export default function App() {
 function Main() {
   const [j0, setJ0] = useState<Day>(() => dayFromDate(new Date()));
   const [showPicker, setShowPicker] = useState(false);
+  const [speciesId, setSpeciesId] = useState(DEFAULT_SPECIES_ID);
+  const [speciesOpen, setSpeciesOpen] = useState(false);
   const [perm, setPerm] = useState<PermState>('unknown');
   const [notifOk, setNotifOk] = useState(true);
   const [dest, setDest] = useState<Destination | null>(null);
@@ -84,7 +100,8 @@ function Main() {
 
   const today = dayFromDate(new Date());
   const isToday = dayKey(j0) === dayKey(today);
-  const existing = history.find((w) => w.key === dayKey(j0));
+  const species = getSpecies(speciesId);
+  const existing = history.find((w) => w.key === dayKey(j0) && w.speciesId === species.id);
   const pendingCount = history.filter((w) => w.sync === 'pending').length;
   const destLabel =
     dest?.kind === 'calendar' ? dest.account || dest.title : 'Sur ce téléphone uniquement';
@@ -118,6 +135,8 @@ function Main() {
     (async () => {
       await setupNotifications();
       setHistory(await loadHistory());
+      const lastSp = await loadLastSpecies();
+      if (lastSp) setSpeciesId(getSpecies(lastSp).id);
       const saved = await loadDestination();
 
       // 1) Agenda (comme demandé : au premier lancement)
@@ -212,7 +231,7 @@ function Main() {
   // ---- Export .ics --------------------------------------------------------------
   const exportWaves = async (waves: Wave[]) => {
     try {
-      await shareIcs(waves.map((w) => w.j0));
+      await shareIcs(waves.map((w) => ({ j0: w.j0, species: getSpecies(w.speciesId) })));
       const ids = new Set(waves.map((w) => w.id));
       const now = new Date().toISOString();
       setHistory(await saveHistory(historyRef.current.map((w) => (ids.has(w.id) ? { ...w, exportedAt: now } : w))));
@@ -227,7 +246,7 @@ function Main() {
       if (!existing) return resolve(true);
       Alert.alert(
         'Vague déjà ajoutée',
-        `Le lot du ${formatDay(j0)} existe déjà (ajouté le ${new Date(existing.addedAt).toLocaleDateString('fr-FR')}).\n\nL'ajouter quand même ?`,
+        `Le lot ${shortName(species)} du ${formatDay(j0)} existe déjà (ajouté le ${new Date(existing.addedAt).toLocaleDateString('fr-FR')}).\n\nL'ajouter quand même ?`,
         [
           { text: 'Annuler', style: 'cancel', onPress: () => resolve(false) },
           { text: 'Oui, en double', style: 'destructive', onPress: () => resolve(true) },
@@ -248,17 +267,18 @@ function Main() {
       id: newWaveId(),
       key: dayKey(j0),
       j0,
+      speciesId: species.id,
       addedAt: new Date().toISOString(),
       destination: 'local',
       events: [],
-      notificationIds: await scheduleWaveReminders(j0),
+      notificationIds: await scheduleWaveReminders(j0, species),
       sync: 'local',
     };
     await saveWave(wave);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     Alert.alert(
       'Vague enregistrée 🐣',
-      `Le lot du ${formatDay(j0)} est enregistré dans l'appli${notifOk ? ` : vous serez prévenu à ${REMINDER_HOUR}h00 le jour de chaque étape, même sans Internet` : ''}.\n\nPour l'ajouter à Google Agenda, exportez-le en fichier .ics.`,
+      `Le lot ${shortName(species)} du ${formatDay(j0)} est enregistré dans l'appli${notifOk ? ` : vous serez prévenu à ${REMINDER_HOUR}h00 le jour de chaque étape, même sans Internet` : ''}.\n\nPour l'ajouter à Google Agenda, exportez-le en fichier .ics.`,
       [
         { text: 'Plus tard', style: 'cancel' },
         { text: 'Exporter maintenant', onPress: () => exportWaves([wave]) },
@@ -267,7 +287,7 @@ function Main() {
   };
 
   const addToCalendar = async (d: Extract<Destination, { kind: 'calendar' }>) => {
-    const events = await addWaveToCalendar(d.id, j0);
+    const events = await addWaveToCalendar(d.id, j0, species);
     let accountType: string | null = null;
     try {
       accountType = await requestCalendarSync(d.id); // envoi immédiat vers Google
@@ -278,20 +298,21 @@ function Main() {
       id: newWaveId(),
       key: dayKey(j0),
       j0,
+      speciesId: species.id,
       addedAt: new Date().toISOString(),
       destination: 'calendar',
       calendarId: d.id,
       calendarTitle: d.title,
       calendarAccount: d.account,
       events,
-      notificationIds: await scheduleWaveReminders(j0),
+      notificationIds: await scheduleWaveReminders(j0, species),
       sync: accountType === 'LOCAL' ? 'device' : 'pending',
     };
     await saveWave(wave);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     Alert.alert(
       'Vague ajoutée 🐣',
-      `4 événements créés dans « ${d.account || d.title} ».` +
+      `${species.emoji} ${shortName(species)} : 4 événements créés dans « ${d.account || d.title} » (éclosion le ${formatDayShort(planWave(j0, species)[3].day)}).` +
         (wave.sync === 'pending' ? '\n\nVous serez notifié dès que la synchronisation avec Google Agenda sera faite.' : ''),
     );
   };
@@ -440,9 +461,13 @@ function Main() {
           />
         )}
 
+        <SpeciesCard species={species} j0={j0} onPress={() => setSpeciesOpen(true)} />
+
         {existing && (
           <View style={s.warn}>
-            <Text style={s.warnText}>⚠️ Le lot du {formatDay(j0)} est déjà dans vos vagues.</Text>
+            <Text style={s.warnText}>
+              ⚠️ Un lot {shortName(species)} du {formatDay(j0)} est déjà dans vos vagues.
+            </Text>
           </View>
         )}
 
@@ -504,6 +529,18 @@ function Main() {
           ))
         )}
       </ScrollView>
+
+      <SpeciesSheet
+        visible={speciesOpen}
+        selectedId={species.id}
+        onClose={() => setSpeciesOpen(false)}
+        onSelect={(sp: Species) => {
+          setSpeciesId(sp.id);
+          saveLastSpecies(sp.id);
+          setSpeciesOpen(false);
+          Haptics.selectionAsync();
+        }}
+      />
 
       <AccountMenu
         visible={menuOpen}

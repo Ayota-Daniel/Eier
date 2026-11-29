@@ -13,6 +13,7 @@ import * as BackgroundTask from 'expo-background-task';
 import { getEventsSyncStatus, requestCalendarSync } from '../../modules/eier-sync';
 import { cancelReminders, notifySynced, scheduleWaveReminders } from './notifications';
 import { Wave, loadHistory, saveHistory } from './storage';
+import { getSpecies } from './species';
 
 export const SYNC_TASK = 'eier-sync-check';
 
@@ -41,7 +42,7 @@ export async function checkPendingSyncs(): Promise<{ history: Wave[]; changed: b
       w.sync = 'synced';
       w.syncedAt = new Date().toISOString();
       changed = true;
-      await notifySynced(w.j0, w.calendarAccount || w.calendarTitle);
+      await notifySynced(w.j0, getSpecies(w.speciesId), w.calendarAccount || w.calendarTitle);
     }
   }
 
@@ -67,7 +68,7 @@ export async function scheduleMissingReminders(): Promise<Wave[] | null> {
   let changed = false;
   for (const w of history) {
     if (w.notificationIds !== undefined) continue;
-    w.notificationIds = await scheduleWaveReminders(w.j0);
+    w.notificationIds = await scheduleWaveReminders(w.j0, getSpecies(w.speciesId));
     changed = true;
   }
   return changed ? saveHistory(history) : null;

@@ -1,7 +1,8 @@
 # 🥚 Eier — rappels d'incubation
 
 Application mobile Android (React Native + Expo + TypeScript), en français, qui enregistre
-**en un seul clic** les 4 étapes d'une vague d'incubation, vous **prévient le matin de chaque
+**en un seul clic** les 4 étapes d'une vague d'incubation — calculées **selon l'espèce**
+(poule, caille, canard, oie, dinde, faisan, autruche… 24 espèces) —, vous **prévient le matin de chaque
 étape** (même sans Internet), et peut les écrire directement dans votre **Google Agenda**.
 
 - Aucun compte à créer, aucune connexion Google dans l'appli, aucune clé API.
@@ -11,6 +12,7 @@ Application mobile Android (React Native + Expo + TypeScript), en français, qui
 
 <p align="center">
   <img src="docs/ecran-principal.png" width="200" alt="Écran principal">
+  <img src="docs/choix-espece.png" width="200" alt="Choix de l'espèce">
   <img src="docs/vague-accordeon.png" width="200" alt="Vague dépliée">
   <img src="docs/menu-agenda.png" width="200" alt="Menu agenda">
   <img src="docs/notif-synchro.png" width="200" alt="Notification de synchro">
@@ -38,15 +40,61 @@ Application mobile Android (React Native + Expo + TypeScript), en français, qui
 
 ## 1. Ce que fait l'appli
 
-Vous choisissez la date de mise en incubateur (**J0**, par défaut aujourd'hui) et appuyez sur
-**« Ajouter une vague d'incubation »**. L'appli crée les 4 étapes :
+Vous choisissez la date de mise en incubateur (**J0**, par défaut aujourd'hui) et
+**l'espèce** incubée, puis appuyez sur **« Ajouter une vague d'incubation »**. L'appli
+planifie les 4 étapes **selon l'espèce** : Mirage 1, Mirage 2, Mise en éclosoir, Éclosion.
 
-| Étape              | Date      | Exemple (J0 = 29/11/2026) |
-|--------------------|-----------|---------------------------|
-| 🔦 Mirage 1         | J0 + 7 j  | dim. 6 déc. 2026          |
-| 🔦 Mirage 2         | J0 + 14 j | dim. 13 déc. 2026         |
-| 🧺 Mise en éclosoir | J0 + 18 j | jeu. 17 déc. 2026         |
-| 🐣 Éclosion         | J0 + 21 j | dim. 20 déc. 2026         |
+Exemple pour une poule avec J0 = 29/11/2026 : Mirage 1 le dim. 6 déc. (J7), Mirage 2 le
+dim. 13 déc. (J14), mise en éclosoir le jeu. 17 déc. (J18), éclosion le dim. 20 déc. (J21).
+
+### Espèces prises en charge (24)
+
+| Espèce | Mirage 1 | Mirage 2 | Éclosoir | Éclosion | Fourchette |
+|---|---|---|---|---|---|
+| **Poules et cailles** | | | | | |
+| 🐔 Poule (toutes races) | J7 | J14 | J18 | **J21** | 20–22 |
+| 🐦 Caille japonaise (Coturnix) | J6 | J11 | J14 | **J17** | 16–18 |
+| 🐦 Caille de Chine | J5 | J11 | J13 | **J16** | 16–17 |
+| 🐦 Colin de Virginie | J8 | J15 | J20 | **J23** | 23–24 |
+| **Gibier et volailles de parc** | | | | | |
+| 🐦 Faisan de Colchide | J8 | J16 | J21 | **J24** | 23–25 |
+| 🐦 Faisan doré / Lady Amherst | J8 | J15 | J20 | **J23** | 22–23 |
+| 🐦 Perdrix grise | J8 | J16 | J21 | **J24** | 23–25 |
+| 🐦 Perdrix rouge / Choukar | J8 | J15 | J20 | **J23** | 23–24 |
+| 🐦 Pintade | J9 | J18 | J24 | **J27** | 26–28 |
+| 🦃 Dinde | J9 | J19 | J25 | **J28** | 28 |
+| 🦚 Paon | J9 | J19 | J25 | **J28** | 28–30 |
+| **Palmipèdes** | | | | | |
+| 🦆 Canard (Pékin, Rouen, Coureur, Khaki…) | J9 | J19 | J25 | **J28** | 27–29 |
+| 🦆 Canard Call (appelant) | J9 | J18 | J24 | **J27** | 26–28 |
+| 🦆 Canard mandarin / carolin | J10 | J20 | J27 | **J30** | 28–31 |
+| 🦆 Canard de Barbarie | J12 | J23 | J32 | **J35** | 33–37 |
+| 🦆 Oie | J10 | J20 | J27 | **J30** | 28–34 |
+| 🦢 Cygne | J12 | J24 | J33 | **J36** | 35–38 |
+| **Ratites** | | | | | |
+| 🥚 Autruche | J14 | J28 | J39 | **J42** | 41–43 |
+| 🥚 Nandou | J12 | J25 | J34 | **J37** | 35–42 |
+| 🥚 Émeu | J17 | J33 | J47 | **J50** | 48–56 |
+| **Pigeons et oiseaux de cage** | | | | | |
+| 🕊️ Pigeon | J5 | J12 | J15 | **J18** | 17–19 |
+| 🦜 Perruche ondulée | J5 | J12 | J15 | **J18** | 17–20 |
+| 🦜 Calopsitte | J5 | J13 | J17 | **J20** | 18–21 |
+| 🦜 Inséparable | J8 | J15 | J20 | **J23** | 22–25 |
+
+**D'où viennent ces chiffres ?** La durée d'éclosion est la valeur typique en incubateur,
+recoupée entre plusieurs tableaux de référence :
+[Mississippi State University Extension](https://extension.msstate.edu/agriculture/livestock/poultry/incubation-duration-periods),
+[MSU – gibier et petites volailles](https://extension.msstate.edu/agriculture/livestock/poultry/hatchery-management-guide-for-game-bird-and-small-poultry-flock-owners),
+[MSD Veterinary Manual](https://www.msdvetmanual.com/multimedia/table/approximate-incubation-periods),
+[Penn State Extension](https://abe.psu.edu/programs/4-h/get-involved/teachers/embryology/teacher-resources/supporting-subject-matter/incubation/incubation-period-of-other-species)
+et des tableaux d'éleveurs francophones. Les sources varient d'un ou deux jours selon la race,
+la température et l'humidité : la colonne *Fourchette* l'indique.
+
+Les autres étapes suivent la règle de la poule (7 / 14 / 18 / 21) appliquée à chaque espèce :
+**Mirage 1 ≈ ⅓** de l'incubation, **Mirage 2 ≈ ⅔**, **mise en éclosoir 3 jours avant
+l'éclosion** (arrêt du retournement, humidité augmentée), avec quelques ajustements (mirage plus
+précoce pour cailles, pigeons et oiseaux de cage ; J14/J28 pour l'autruche). Ce sont des
+repères : adaptez-les à votre expérience (voir §11).
 
 Selon l'**agenda de destination** choisi dans le menu 📅 :
 
@@ -59,33 +107,37 @@ Selon l'**agenda de destination** choisi dans le menu 📅 :
 Dans les deux cas, **l'appli vous envoie sa propre notification à 8h00 le jour de chaque
 étape**, même sans Internet.
 
-Titres des événements (la date J0 sert de numéro de lot) :
+Titres des événements (espèce + date J0 comme numéro de lot) :
 
 ```
-Mirage 1 (Lot 29/11/2026)
-Mirage 2 (Lot 29/11/2026)
-Mise en éclosoir (Lot 29/11/2026)
-Éclosion (Lot 29/11/2026)
+Mirage 1 · Poule (Lot 29/11/2026)
+Mirage 2 · Poule (Lot 29/11/2026)
+Mise en éclosoir · Poule (Lot 29/11/2026)
+Éclosion · Poule (Lot 29/11/2026)
 ```
+
+L'espèce est dans le titre pour distinguer deux lots démarrés le même jour (ex. poules et
+cailles mises en incubateur ensemble).
 
 ---
 
 ## 2. Installer / mettre à jour l'APK
 
-Fichier à installer : **`dist/Eier-1.1.0.apk`** (Android 7.0 ou plus récent).
+Fichier à installer : **`dist/Eier-1.2.0.apk`** (Android 7.0 ou plus récent).
 
 1. Copiez l'APK sur le téléphone (câble USB, Google Drive, e-mail à vous-même…).
 2. Ouvrez-le depuis l'application **Fichiers** (ou la notification de téléchargement).
 3. Si Android le demande, **autorisez l'installation d'applications inconnues** pour l'appli
    qui ouvre le fichier. Si Play Protect avertit (« appli inconnue »), choisissez
    **Installer quand même**.
-4. Appuyez sur **Installer** (ou **Mettre à jour** si la 1.0 est déjà installée).
+4. Appuyez sur **Installer** (ou **Mettre à jour** si une version précédente est installée).
 
-**Mise à jour depuis la 1.0 :** installez simplement la 1.1.0 par-dessus. **Vos vagues sont
-conservées** : elles apparaissent sous forme d'accordéons, et l'appli programme
-automatiquement leurs notifications du jour J au premier lancement.
+**Mise à jour depuis la 1.0 ou la 1.1 :** installez simplement la 1.2.0 par-dessus. **Vos
+vagues sont conservées.** Les vagues créées avant la 1.2 sont considérées comme des vagues de
+**poule** (seule espèce gérée jusque-là) ; celles de la 1.0 reçoivent aussi leurs notifications
+du jour J au premier lancement.
 
-> Depuis un ordinateur, avec le débogage USB : `adb install -r dist/Eier-1.1.0.apk`
+> Depuis un ordinateur, avec le débogage USB : `adb install -r dist/Eier-1.2.0.apk`
 
 ---
 
@@ -104,10 +156,13 @@ automatiquement leurs notifications du jour J au premier lancement.
 
 1. La date affichée en grand est **J0**. Touchez-la pour la changer ;
    « ↺ Revenir à aujourd'hui » remet la date du jour.
-2. Appuyez sur **« Ajouter une vague d'incubation »**.
-3. Sous le bouton, une petite ligne rappelle où la vague sera enregistrée
+2. Dans la carte **Espèce**, touchez **Changer** pour choisir l'espèce (liste classée par
+   familles, avec pour chacune la date d'éclosion, des mirages et de l'éclosoir). L'appli
+   retient la dernière espèce choisie. La carte affiche aussitôt les 4 dates prévues.
+3. Appuyez sur **« Ajouter une vague d'incubation »**.
+4. Sous le bouton, une petite ligne rappelle où la vague sera enregistrée
    (ex. *Google Agenda · vous@gmail.com* ou *Sur ce téléphone uniquement*).
-4. La nouvelle vague apparaît dépliée dans **Mes vagues**.
+5. La nouvelle vague apparaît dépliée dans **Mes vagues**, avec son espèce.
 
 ---
 
@@ -330,16 +385,25 @@ démarrage (`WorkDatabase_Impl.<init>` supprimé par R8).
 
 ## 11. Personnaliser
 
+**Espèces et délais** : [`src/lib/species.ts`](src/lib/species.ts). Chaque espèce est une
+ligne ; `plan(durée)` applique la règle ⅓ / ⅔ / éclosion − 3, et les surcharges permettent
+d'ajuster une étape. Exemples :
+
+```ts
+// Ajouter une espèce (ici le faisan vénéré, ~25 jours)
+{ id: 'faisan-venere', name: 'Faisan vénéré', emoji: '🐦', group: 'Gibier et volailles de parc',
+  days: plan(25), range: '24–25' },
+
+// Imposer ses propres jours de mirage pour la poule (ex. J10 et J17)
+{ id: 'poule', ..., days: plan(21, { mirage1: 10, mirage2: 17 }), ... },
+```
+
+> Ne changez pas l'`id` d'une espèce existante : il est enregistré dans les vagues.
+
 Dans [`src/lib/stages.ts`](src/lib/stages.ts) :
 
 - **Heure des rappels** : `REMINDER_HOUR = 8`.
-- **Étapes et délais** : tableau `STAGES`. Exemple pour des œufs de cane (28 jours) :
-  ```ts
-  { key: 'mirage1', label: 'Mirage 1', offsetDays: 7, emoji: '🔦' },
-  { key: 'mirage2', label: 'Mirage 2', offsetDays: 14, emoji: '🔦' },
-  { key: 'eclosoir', label: 'Mise en éclosoir', offsetDays: 25, emoji: '🧺' },
-  { key: 'eclosion', label: 'Éclosion', offsetDays: 28, emoji: '🐣' },
-  ```
+- **Noms des étapes** : tableau `STAGE_DEFS`.
 - **Format du titre** : fonction `eventTitle`.
 
 Couleurs : [`src/theme.ts`](src/theme.ts). Textes des notifications :
@@ -362,8 +426,10 @@ eier/
 │   ├── theme.ts
 │   ├── components/
 │   │   ├── AccountMenu.tsx       # Menu déroulant agenda / compte / export
+│   │   ├── SpeciesPicker.tsx     # Carte « Espèce » + aperçu des dates + liste de choix
 │   │   └── WaveCard.tsx          # Accordéon d'une vague
 │   └── lib/
+│       ├── species.ts            # Catalogue des 24 espèces et de leurs jours clés
 │       ├── stages.ts             # Étapes, calcul des dates (jours civils, sans souci de fuseau)
 │       ├── calendar.ts           # Permission, liste des agendas, création/suppression d'événements
 │       ├── notifications.ts      # Canaux, rappels du jour J, notification de synchro
@@ -372,7 +438,7 @@ eier/
 │       └── storage.ts            # Agenda choisi + vagues (AsyncStorage) + migration v1.0
 ├── assets/                       # Icône œuf, icône adaptative, splash, icône de notification
 ├── docs/                         # Captures d'écran
-└── dist/Eier-1.1.0.apk           # APK release signé
+└── dist/Eier-1.2.0.apk           # APK release signé (non versionné dans Git)
 ```
 
 **Points techniques**
@@ -387,13 +453,26 @@ eier/
   (identifiant attribué par Google) et `DIRTY = 0`. Un agenda de type `LOCAL` ne se synchronise
   jamais : la vague passe en « Agenda du téléphone ».
 - **Atomicité** : si la création d'un des 4 événements échoue, ceux déjà créés sont supprimés.
-- **Migration 1.0 → 1.1** : les anciennes entrées (`method: 'calendar' | 'ics'`) sont
-  converties au chargement ; leurs rappels sont programmés au premier lancement.
+- **Migrations** : les entrées 1.0 (`method: 'calendar' | 'ics'`) sont converties au
+  chargement et leurs rappels programmés au premier lancement ; les vagues sans `speciesId`
+  (avant 1.2) sont des vagues de poule.
+- **Doublons** : une vague est un doublon si la date J0 **et** l'espèce sont identiques.
 - **Permissions** : `READ_CALENDAR`, `WRITE_CALENDAR`, `POST_NOTIFICATIONS`, plus celles des
   notifications planifiées et de WorkManager (réveil, redémarrage). Les permissions de
   stockage et de superposition sont retirées (`android.blockedPermissions`).
 
-### Tests effectués (émulateur Android 11, APK release 1.1.0)
+### Tests effectués (émulateur Android 11, APK release)
+
+**1.2.0**
+
+- Mise à jour 1.1.0 → 1.2.0 par-dessus : les vagues existantes sont conservées et affichées
+  comme « Poule (toutes races) ».
+- Choix de la caille japonaise, ajout dans un agenda : titres
+  « Mirage 1 · Caille japonaise (Lot 29/11/2026) »… aux dates J6, J11, J14, J17
+  (5, 10, 13 et 16 déc.) ; rappels de 8h00 programmés à ces dates.
+- Aperçu des dates mis à jour selon l'espèce ; bandeau de doublon propre à l'espèce.
+
+**1.1.0**
 
 - Mise à jour 1.0 → 1.1.0 par-dessus : le lot existant est conservé et migré, et ses 4 rappels
   sont programmés (vérifié dans `dumpsys alarm` : 6, 13, 17 et 20 déc. à 08:00).
@@ -414,6 +493,10 @@ fond déclenchée naturellement par Android après 15 min.
 
 ## 13. Historique des versions
 
+- **1.2.0** : choix de l'**espèce** (24 espèces : poules, cailles, gibier, pintade, dinde,
+  paon, canards, oie, cygne, ratites, pigeon, oiseaux de cage) ; dates des mirages, de
+  l'éclosoir et de l'éclosion propres à chaque espèce ; aperçu des dates avant l'ajout ;
+  espèce dans les titres, notifications et l'export .ics ; dernière espèce mémorisée.
 - **1.1.0** : menu agenda en haut à droite (choix/changement de compte, ajout de compte, export) ;
   mode sans compte Google ; vagues en accordéons avec prochaine étape et état de synchro ;
   notifications locales du jour J (hors connexion) ; notification de synchro Google confirmée ;

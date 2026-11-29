@@ -17,6 +17,7 @@ import {
   eventDescription,
   planWave,
 } from './stages';
+import type { Species } from './species';
 
 export type CalendarOption = {
   id: string;
@@ -87,17 +88,17 @@ export type CreatedEvent = { stageKey: string; eventId: string };
  * Crée les 4 événements de la vague. En cas d'échec en cours de route,
  * les événements déjà créés sont supprimés (pas de vague à moitié ajoutée).
  */
-export async function addWaveToCalendar(calendarId: string, j0: Day): Promise<CreatedEvent[]> {
+export async function addWaveToCalendar(calendarId: string, j0: Day, species: Species): Promise<CreatedEvent[]> {
   const calendar = await ExpoCalendar.get(calendarId);
   const created: CreatedEvent[] = [];
   const createdObjs: ExpoCalendarEvent[] = [];
 
   try {
-    for (const ev of planWave(j0)) {
+    for (const ev of planWave(j0, species)) {
       const bounds = allDayBounds(ev.day);
       const obj = await calendar.createEvent({
         title: ev.title,
-        notes: eventDescription(ev.stage, j0),
+        notes: eventDescription(ev.stage, j0, species),
         allDay: true,
         ...bounds,
         // Pour un événement journée entière, le décalage est compté depuis

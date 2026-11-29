@@ -8,6 +8,7 @@
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { Day, formatDay, lotLabel, planWave, reminderDate } from './stages';
+import { Species, shortName } from './species';
 
 const CHANNEL_REMINDERS = 'rappels';
 const CHANNEL_SYNC = 'synchro';
@@ -51,19 +52,19 @@ export async function askNotificationPermission(): Promise<{ granted: boolean; c
 }
 
 /** Programme les rappels des étapes à venir. Retourne les identifiants des notifications. */
-export async function scheduleWaveReminders(j0: Day): Promise<string[]> {
+export async function scheduleWaveReminders(j0: Day, species: Species): Promise<string[]> {
   await setupNotifications();
   const now = Date.now();
   const ids: string[] = [];
-  for (const ev of planWave(j0)) {
+  for (const ev of planWave(j0, species)) {
     const when = reminderDate(ev.day);
     if (when.getTime() <= now) continue; // étape déjà passée
     try {
       const id = await Notifications.scheduleNotificationAsync({
         content: {
           title: `${ev.stage.emoji} ${ev.stage.label} aujourd'hui`,
-          body: `${lotLabel(j0)} — J${ev.stage.offsetDays} de l'incubation.`,
-          data: { lot: formatDay(j0), stage: ev.stage.key },
+          body: `${shortName(species)} · ${lotLabel(j0)} — J${ev.stage.offsetDays} de l'incubation.`,
+          data: { lot: formatDay(j0), stage: ev.stage.key, species: species.id },
         },
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DATE,
@@ -89,13 +90,13 @@ export async function cancelReminders(ids: string[] | undefined): Promise<void> 
   }
 }
 
-export async function notifySynced(j0: Day, calendarName?: string): Promise<void> {
+export async function notifySynced(j0: Day, species: Species, calendarName?: string): Promise<void> {
   await setupNotifications();
   try {
     await Notifications.scheduleNotificationAsync({
       content: {
         title: '✅ Vague synchronisée',
-        body: `${lotLabel(j0)} : les 4 étapes sont dans ${calendarName ? `« ${calendarName} »` : 'Google Agenda'}.`,
+        body: `${shortName(species)} · ${lotLabel(j0)} : les 4 étapes sont dans ${calendarName ? `« ${calendarName} »` : 'Google Agenda'}.`,
       },
       trigger: { channelId: CHANNEL_SYNC },
     });

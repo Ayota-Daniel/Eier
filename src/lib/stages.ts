@@ -4,6 +4,7 @@
  * Toutes les dates sont manipulées comme des « jours civils » (année, mois, jour)
  * pour éviter tout décalage lié aux fuseaux horaires ou au passage heure d'été/hiver.
  */
+import { Species, shortName } from './species';
 
 export type Stage = {
   key: 'mirage1' | 'mirage2' | 'eclosoir' | 'eclosion';
@@ -12,12 +13,17 @@ export type Stage = {
   emoji: string;
 };
 
-export const STAGES: Stage[] = [
-  { key: 'mirage1', label: 'Mirage 1', offsetDays: 7, emoji: '🔦' },
-  { key: 'mirage2', label: 'Mirage 2', offsetDays: 14, emoji: '🔦' },
-  { key: 'eclosoir', label: 'Mise en éclosoir', offsetDays: 18, emoji: '🧺' },
-  { key: 'eclosion', label: 'Éclosion', offsetDays: 21, emoji: '🐣' },
+const STAGE_DEFS: Omit<Stage, 'offsetDays'>[] = [
+  { key: 'mirage1', label: 'Mirage 1', emoji: '🔦' },
+  { key: 'mirage2', label: 'Mirage 2', emoji: '🔦' },
+  { key: 'eclosoir', label: 'Mise en éclosoir', emoji: '🧺' },
+  { key: 'eclosion', label: 'Éclosion', emoji: '🐣' },
 ];
+
+/** Les 4 étapes avec leurs délais propres à l'espèce (voir species.ts). */
+export function stagesFor(species: Species): Stage[] {
+  return STAGE_DEFS.map((d) => ({ ...d, offsetDays: species.days[d.key] }));
+}
 
 /** Heure du rappel le matin même de chaque étape (heure locale du téléphone). */
 export const REMINDER_HOUR = 8;
@@ -84,24 +90,25 @@ export function lotLabel(j0: Day): string {
   return `Lot ${formatDay(j0)}`;
 }
 
-/** « Mirage 1 (Lot 29/11/2026) » */
-export function eventTitle(stage: Stage, j0: Day): string {
-  return `${stage.label} (${lotLabel(j0)})`;
+/** « Mirage 1 · Poule (Lot 29/11/2026) » */
+export function eventTitle(stage: Stage, j0: Day, species: Species): string {
+  return `${stage.label} · ${shortName(species)} (${lotLabel(j0)})`;
 }
 
 export type PlannedEvent = { stage: Stage; day: Day; title: string };
 
-export function planWave(j0: Day): PlannedEvent[] {
-  return STAGES.map((stage) => ({
+export function planWave(j0: Day, species: Species): PlannedEvent[] {
+  return stagesFor(species).map((stage) => ({
     stage,
     day: addDays(j0, stage.offsetDays),
-    title: eventTitle(stage, j0),
+    title: eventTitle(stage, j0, species),
   }));
 }
 
-export function eventDescription(stage: Stage, j0: Day): string {
+export function eventDescription(stage: Stage, j0: Day, species: Species): string {
   return (
-    `${stage.label} — J${stage.offsetDays} de la vague mise en incubateur le ${formatDay(j0)}.\n` +
+    `${stage.label} — J${stage.offsetDays} — ${species.name}.\n` +
+    `Vague mise en incubateur le ${formatDay(j0)} (éclosion prévue à J${species.days.eclosion}, ${species.range} j).\n` +
     `Ajouté par l'application Eier.`
   );
 }
@@ -117,8 +124,8 @@ export function compareDays(a: Day, b: Day): number {
 }
 
 /** Prochaine étape à venir (aujourd'hui inclus), ou null si la vague est terminée. */
-export function nextStage(j0: Day, today: Day): PlannedEvent | null {
-  return planWave(j0).find((p) => compareDays(p.day, today) >= 0) ?? null;
+export function nextStage(j0: Day, species: Species, today: Day): PlannedEvent | null {
+  return planWave(j0, species).find((p) => compareDays(p.day, today) >= 0) ?? null;
 }
 
 /** Nombre de jours entre deux jours civils (b - a). */

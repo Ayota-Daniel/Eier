@@ -5,9 +5,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { CreatedEvent } from './calendar';
 import { Day, dayKey } from './stages';
+import { DEFAULT_SPECIES_ID } from './species';
 
 const KEY_DEST = 'eier.calendar.v1';
 const KEY_HISTORY = 'eier.history.v1';
+const KEY_SPECIES = 'eier.species.v1';
 
 /** Où écrire les vagues : un agenda du téléphone, ou nulle part (mode local). */
 export type Destination =
@@ -29,6 +31,8 @@ export type Wave = {
   /** Date J0 au format AAAA-MM-JJ */
   key: string;
   j0: Day;
+  /** Espèce incubée (voir species.ts). Absent sur les vagues des versions < 1.2 = poule. */
+  speciesId: string;
   addedAt: string; // ISO
   destination: 'local' | 'calendar';
   calendarId?: string;
@@ -65,12 +69,13 @@ export async function saveDestination(d: Destination): Promise<void> {
 
 /** Convertit les vagues enregistrées par la v1.0 (champ `method`). */
 function migrate(w: any): Wave {
-  if (w.destination) return w as Wave;
+  if (w.destination) return { ...w, speciesId: w.speciesId ?? DEFAULT_SPECIES_ID } as Wave;
   const fromCal = w.method === 'calendar';
   return {
     id: w.addedAt ?? String(Math.random()),
     key: w.key ?? dayKey(w.j0),
     j0: w.j0,
+    speciesId: DEFAULT_SPECIES_ID,
     addedAt: w.addedAt,
     destination: fromCal ? 'calendar' : 'local',
     calendarTitle: w.calendarTitle,
@@ -115,4 +120,18 @@ export async function updateWaves(patch: (w: Wave) => Wave | null): Promise<Wave
 
 export function newWaveId(): string {
   return `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+}
+
+// ---- Dernière espèce choisie ------------------------------------------------------
+
+export async function loadLastSpecies(): Promise<string | null> {
+  try {
+    return await AsyncStorage.getItem(KEY_SPECIES);
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLastSpecies(id: string): Promise<void> {
+  await AsyncStorage.setItem(KEY_SPECIES, id);
 }

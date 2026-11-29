@@ -6,6 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
 import { Day, compareDays, daysBetween, formatDay, formatDayShort, nextStage, planWave } from '../lib/stages';
 import type { SyncState, Wave } from '../lib/storage';
+import { getSpecies } from '../lib/species';
 import { C } from '../theme';
 
 type Props = {
@@ -32,8 +33,9 @@ function relative(n: number): string {
 }
 
 export function WaveCard({ wave, today, expanded, onToggle, onExport, onDelete }: Props) {
-  const plan = planWave(wave.j0);
-  const next = nextStage(wave.j0, today);
+  const species = getSpecies(wave.speciesId);
+  const plan = planWave(wave.j0, species);
+  const next = nextStage(wave.j0, species, today);
   const st = STATUS[wave.sync];
 
   return (
@@ -43,10 +45,13 @@ export function WaveCard({ wave, today, expanded, onToggle, onExport, onDelete }
         style={({ pressed }) => [s.head, pressed && { opacity: 0.7 }]}
         accessibilityRole="button"
         accessibilityState={{ expanded }}
-        accessibilityLabel={`Lot du ${formatDay(wave.j0)}`}
+        accessibilityLabel={`Lot du ${formatDay(wave.j0)}, ${species.name}`}
       >
         <View style={{ flex: 1 }}>
           <Text style={s.lot}>Lot {formatDay(wave.j0)}</Text>
+          <Text style={s.species} numberOfLines={1}>
+            {species.emoji} {species.name}
+          </Text>
           <Text style={s.next} numberOfLines={1}>
             {next
               ? `${next.stage.emoji} ${next.stage.label} · ${formatDayShort(next.day)} (${relative(daysBetween(today, next.day))})`
@@ -116,6 +121,7 @@ const s = StyleSheet.create({
   card: { backgroundColor: C.card, borderRadius: 20, marginBottom: 12, overflow: 'hidden' },
   head: { flexDirection: 'row', alignItems: 'center', padding: 18, gap: 10 },
   lot: { fontSize: 20, fontWeight: '800', color: C.text },
+  species: { fontSize: 15, color: C.muted, fontWeight: '600', marginTop: 2 },
   next: { fontSize: 15, color: C.text, marginTop: 4 },
   chip: {
     flexDirection: 'row',
