@@ -4,16 +4,19 @@
  * Toutes les dates sont manipulées comme des « jours civils » (année, mois, jour)
  * pour éviter tout décalage lié aux fuseaux horaires ou au passage heure d'été/hiver.
  */
-import { Species, shortName } from './species';
+import { Species, StageKey, hatchLabel, shortName, stageSpan } from './species';
 
 export type Stage = {
-  key: 'mirage1' | 'mirage2' | 'eclosoir' | 'eclosion';
+  key: StageKey;
   label: string;
+  /** Jour de l'événement (premier jour de la fenêtre). */
   offsetDays: number;
+  /** Fenêtre affichée : « J5–7 » ou « J7 ». */
+  span: string;
   emoji: string;
 };
 
-const STAGE_DEFS: Omit<Stage, 'offsetDays'>[] = [
+const STAGE_DEFS: Omit<Stage, 'offsetDays' | 'span'>[] = [
   { key: 'mirage1', label: 'Mirage 1', emoji: '🔦' },
   { key: 'mirage2', label: 'Mirage 2', emoji: '🔦' },
   { key: 'eclosoir', label: 'Mise en éclosoir', emoji: '🧺' },
@@ -22,7 +25,7 @@ const STAGE_DEFS: Omit<Stage, 'offsetDays'>[] = [
 
 /** Les 4 étapes avec leurs délais propres à l'espèce (voir species.ts). */
 export function stagesFor(species: Species): Stage[] {
-  return STAGE_DEFS.map((d) => ({ ...d, offsetDays: species.days[d.key] }));
+  return STAGE_DEFS.map((d) => ({ ...d, offsetDays: species.days[d.key], span: stageSpan(species, d.key) }));
 }
 
 /** Heure du rappel le matin même de chaque étape (heure locale du téléphone). */
@@ -107,8 +110,9 @@ export function planWave(j0: Day, species: Species): PlannedEvent[] {
 
 export function eventDescription(stage: Stage, j0: Day, species: Species): string {
   return (
-    `${stage.label} — J${stage.offsetDays} — ${species.name}.\n` +
-    `Vague mise en incubateur le ${formatDay(j0)} (éclosion prévue à J${species.days.eclosion}, ${species.range} j).\n` +
+    `${stage.label} — ${stage.span} — ${species.name}.\n` +
+    (stage.span !== `J${stage.offsetDays}` ? `Fenêtre de ${stage.span} : rappel posé au premier jour.\n` : '') +
+    `Vague mise en incubateur le ${formatDay(j0)} (éclosion prévue à ${hatchLabel(species)}).\n` +
     `Ajouté par l'application Eier.`
   );
 }

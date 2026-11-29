@@ -5,7 +5,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { CreatedEvent } from './calendar';
 import { Day, dayKey } from './stages';
-import { DEFAULT_SPECIES_ID } from './species';
+import { DEFAULT_SPECIES_ID, LEGACY_DAYS_V120, StageDays, getSpecies } from './species';
 
 const KEY_DEST = 'eier.calendar.v1';
 const KEY_HISTORY = 'eier.history.v1';
@@ -33,6 +33,9 @@ export type Wave = {
   j0: Day;
   /** Espèce incubée (voir species.ts). Absent sur les vagues des versions < 1.2 = poule. */
   speciesId: string;
+  /** Jours des étapes au moment de la création (le catalogue peut changer ensuite). */
+  days?: StageDays;
+  until?: Partial<StageDays>;
   addedAt: string; // ISO
   destination: 'local' | 'calendar';
   calendarId?: string;
@@ -68,14 +71,23 @@ export async function saveDestination(d: Destination): Promise<void> {
 // ---- Historique ------------------------------------------------------------
 
 /** Convertit les vagues enregistrées par la v1.0 (champ `method`). */
+/** Jours utilisés par les versions ≤ 1.2.0, qui ne les enregistraient pas dans la vague. */
+function legacyDays(speciesId: string): StageDays {
+  return LEGACY_DAYS_V120[speciesId] ?? getSpecies(speciesId).days;
+}
+
 function migrate(w: any): Wave {
-  if (w.destination) return { ...w, speciesId: w.speciesId ?? DEFAULT_SPECIES_ID } as Wave;
+  if (w.destination) {
+    const speciesId = w.speciesId ?? DEFAULT_SPECIES_ID;
+    return { ...w, speciesId, days: w.days ?? legacyDays(speciesId) } as Wave;
+  }
   const fromCal = w.method === 'calendar';
   return {
     id: w.addedAt ?? String(Math.random()),
     key: w.key ?? dayKey(w.j0),
     j0: w.j0,
     speciesId: DEFAULT_SPECIES_ID,
+    days: legacyDays(DEFAULT_SPECIES_ID),
     addedAt: w.addedAt,
     destination: fromCal ? 'calendar' : 'local',
     calendarTitle: w.calendarTitle,

@@ -7,8 +7,15 @@
  */
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
+
 import { Day, formatDay, lotLabel, planWave, reminderDate } from './stages';
 import { Species, shortName } from './species';
+
+// AndroidImportance est réexporté via « export * » : le plugin ESLint import ne le voit pas.
+// eslint-disable-next-line import/namespace
+const HIGH = Notifications.AndroidImportance.HIGH;
+// eslint-disable-next-line import/namespace
+const DEFAULT = Notifications.AndroidImportance.DEFAULT;
 
 const CHANNEL_REMINDERS = 'rappels';
 const CHANNEL_SYNC = 'synchro';
@@ -30,13 +37,13 @@ export async function setupNotifications(): Promise<void> {
     await Notifications.setNotificationChannelAsync(CHANNEL_REMINDERS, {
       name: "Rappels d'incubation",
       description: 'Le matin de chaque étape (mirage, éclosoir, éclosion)',
-      importance: Notifications.AndroidImportance.HIGH,
+      importance: HIGH,
       vibrationPattern: [0, 250, 150, 250],
     });
     await Notifications.setNotificationChannelAsync(CHANNEL_SYNC, {
       name: 'Synchronisation agenda',
       description: 'Confirmation que les événements sont arrivés dans Google Agenda',
-      importance: Notifications.AndroidImportance.DEFAULT,
+      importance: DEFAULT,
     });
   }
 }
@@ -63,7 +70,7 @@ export async function scheduleWaveReminders(j0: Day, species: Species): Promise<
       const id = await Notifications.scheduleNotificationAsync({
         content: {
           title: `${ev.stage.emoji} ${ev.stage.label} aujourd'hui`,
-          body: `${shortName(species)} · ${lotLabel(j0)} — J${ev.stage.offsetDays} de l'incubation.`,
+          body: `${shortName(species)} · ${lotLabel(j0)} — ${ev.stage.span === `J${ev.stage.offsetDays}` ? `J${ev.stage.offsetDays} de l'incubation.` : `J${ev.stage.offsetDays} (fenêtre ${ev.stage.span}).`}`,
           data: { lot: formatDay(j0), stage: ev.stage.key, species: species.id },
         },
         trigger: {

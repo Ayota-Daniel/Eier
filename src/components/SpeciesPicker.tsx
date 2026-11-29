@@ -5,7 +5,7 @@
 import { Modal, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
-import { Species, speciesByGroup } from '../lib/species';
+import { Species, hatchLabel, speciesByGroup, stageSpan } from '../lib/species';
 import { Day, formatDayShort, planWave } from '../lib/stages';
 import { C } from '../theme';
 
@@ -27,7 +27,7 @@ export function SpeciesCard({ species, j0, onPress }: { species: Species; j0: Da
             {species.name}
           </Text>
           <Text style={s.cardMeta}>
-            Éclosion à J{species.days.eclosion} ({species.range} j)
+            Éclosion à {hatchLabel(species)}
           </Text>
         </View>
         <Text style={s.change}>Changer</Text>
@@ -39,7 +39,7 @@ export function SpeciesCard({ species, j0, onPress }: { species: Species; j0: Da
               {p.stage.emoji} {p.stage.label}
             </Text>
             <Text style={s.cellDate}>
-              J{p.stage.offsetDays} · {formatDayShort(p.day)}
+              {p.stage.span} · {formatDayShort(p.day)}
             </Text>
           </View>
         ))}
@@ -91,8 +91,8 @@ export function SpeciesSheet({
                   <View style={{ flex: 1 }}>
                     <Text style={s.rowName}>{item.name}</Text>
                     <Text style={s.rowMeta}>
-                      Éclosion J{item.days.eclosion} ({item.range}) · mirages J{item.days.mirage1} et J
-                      {item.days.mirage2} · éclosoir J{item.days.eclosoir}
+                      Mirages {stageSpan(item, 'mirage1')} et {stageSpan(item, 'mirage2')} · éclosoir{' '}
+                      {stageSpan(item, 'eclosoir')} · éclosion {hatchLabel(item)}
                     </Text>
                   </View>
                   {sel && <Icon name="check-circle" size={24} color={C.primary} />}

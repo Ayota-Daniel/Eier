@@ -6,7 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
 import { Day, compareDays, daysBetween, formatDay, formatDayShort, nextStage, planWave } from '../lib/stages';
 import type { SyncState, Wave } from '../lib/storage';
-import { getSpecies } from '../lib/species';
+import { speciesForWave } from '../lib/species';
 import { C } from '../theme';
 
 type Props = {
@@ -33,7 +33,7 @@ function relative(n: number): string {
 }
 
 export function WaveCard({ wave, today, expanded, onToggle, onExport, onDelete }: Props) {
-  const species = getSpecies(wave.speciesId);
+  const species = speciesForWave(wave);
   const plan = planWave(wave.j0, species);
   const next = nextStage(wave.j0, species, today);
   const st = STATUS[wave.sync];
@@ -78,11 +78,11 @@ export function WaveCard({ wave, today, expanded, onToggle, onExport, onDelete }
                 <Text style={s.stepEmoji}>{p.stage.emoji}</Text>
                 <View style={{ flex: 1 }}>
                   <Text style={s.stepName}>{p.stage.label}</Text>
-                  <Text style={s.stepMeta}>J+{p.stage.offsetDays}</Text>
+                  <Text style={s.stepMeta}>{p.stage.span}</Text>
                 </View>
                 {isToday ? (
                   <View style={s.todayPill}>
-                    <Text style={s.todayText}>Aujourd'hui</Text>
+                    <Text style={s.todayText}>Aujourd’hui</Text>
                   </View>
                 ) : (
                   <Text style={s.stepDate}>{formatDayShort(p.day)}</Text>

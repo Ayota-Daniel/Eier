@@ -66,7 +66,7 @@ import {
 import { requestCalendarSync } from './modules/eier-sync';
 import { AccountMenu } from './src/components/AccountMenu';
 import { SpeciesCard, SpeciesSheet } from './src/components/SpeciesPicker';
-import { DEFAULT_SPECIES_ID, Species, getSpecies, shortName } from './src/lib/species';
+import { DEFAULT_SPECIES_ID, Species, getSpecies, shortName, speciesForWave } from './src/lib/species';
 import { WaveCard } from './src/components/WaveCard';
 import { C } from './src/theme';
 
@@ -231,7 +231,7 @@ function Main() {
   // ---- Export .ics --------------------------------------------------------------
   const exportWaves = async (waves: Wave[]) => {
     try {
-      await shareIcs(waves.map((w) => ({ j0: w.j0, species: getSpecies(w.speciesId) })));
+      await shareIcs(waves.map((w) => ({ j0: w.j0, species: speciesForWave(w) })));
       const ids = new Set(waves.map((w) => w.id));
       const now = new Date().toISOString();
       setHistory(await saveHistory(historyRef.current.map((w) => (ids.has(w.id) ? { ...w, exportedAt: now } : w))));
@@ -268,6 +268,8 @@ function Main() {
       key: dayKey(j0),
       j0,
       speciesId: species.id,
+      days: species.days,
+      until: species.until,
       addedAt: new Date().toISOString(),
       destination: 'local',
       events: [],
@@ -299,6 +301,8 @@ function Main() {
       key: dayKey(j0),
       j0,
       speciesId: species.id,
+      days: species.days,
+      until: species.until,
       addedAt: new Date().toISOString(),
       destination: 'calendar',
       calendarId: d.id,

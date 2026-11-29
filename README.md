@@ -2,7 +2,7 @@
 
 Application mobile Android (React Native + Expo + TypeScript), en français, qui enregistre
 **en un seul clic** les 4 étapes d'une vague d'incubation — calculées **selon l'espèce**
-(poule, caille, canard, oie, dinde, faisan, autruche… 24 espèces) —, vous **prévient le matin de chaque
+(poule, caille, canard, oie, dinde, faisan, autruche… 25 espèces) —, vous **prévient le matin de chaque
 étape** (même sans Internet), et peut les écrire directement dans votre **Google Agenda**.
 
 - Aucun compte à créer, aucune connexion Google dans l'appli, aucune clé API.
@@ -47,54 +47,60 @@ planifie les 4 étapes **selon l'espèce** : Mirage 1, Mirage 2, Mise en écloso
 Exemple pour une poule avec J0 = 29/11/2026 : Mirage 1 le dim. 6 déc. (J7), Mirage 2 le
 dim. 13 déc. (J14), mise en éclosoir le jeu. 17 déc. (J18), éclosion le dim. 20 déc. (J21).
 
-### Espèces prises en charge (24)
+### Espèces prises en charge (25)
 
-| Espèce | Mirage 1 | Mirage 2 | Éclosoir | Éclosion | Fourchette |
-|---|---|---|---|---|---|
-| **Poules et cailles** | | | | | |
-| 🐔 Poule (toutes races) | J7 | J14 | J18 | **J21** | 20–22 |
-| 🐦 Caille japonaise (Coturnix) | J6 | J11 | J14 | **J17** | 16–18 |
-| 🐦 Caille de Chine | J5 | J11 | J13 | **J16** | 16–17 |
-| 🐦 Colin de Virginie | J8 | J15 | J20 | **J23** | 23–24 |
-| **Gibier et volailles de parc** | | | | | |
-| 🐦 Faisan de Colchide | J8 | J16 | J21 | **J24** | 23–25 |
-| 🐦 Faisan doré / Lady Amherst | J8 | J15 | J20 | **J23** | 22–23 |
-| 🐦 Perdrix grise | J8 | J16 | J21 | **J24** | 23–25 |
-| 🐦 Perdrix rouge / Choukar | J8 | J15 | J20 | **J23** | 23–24 |
-| 🐦 Pintade | J9 | J18 | J24 | **J27** | 26–28 |
-| 🦃 Dinde | J9 | J19 | J25 | **J28** | 28 |
-| 🦚 Paon | J9 | J19 | J25 | **J28** | 28–30 |
-| **Palmipèdes** | | | | | |
-| 🦆 Canard (Pékin, Rouen, Coureur, Khaki…) | J9 | J19 | J25 | **J28** | 27–29 |
-| 🦆 Canard Call (appelant) | J9 | J18 | J24 | **J27** | 26–28 |
-| 🦆 Canard mandarin / carolin | J10 | J20 | J27 | **J30** | 28–31 |
-| 🦆 Canard de Barbarie | J12 | J23 | J32 | **J35** | 33–37 |
-| 🦆 Oie | J10 | J20 | J27 | **J30** | 28–34 |
-| 🦢 Cygne | J12 | J24 | J33 | **J36** | 35–38 |
-| **Ratites** | | | | | |
-| 🥚 Autruche | J14 | J28 | J39 | **J42** | 41–43 |
-| 🥚 Nandou | J12 | J25 | J34 | **J37** | 35–42 |
-| 🥚 Émeu | J17 | J33 | J47 | **J50** | 48–56 |
-| **Pigeons et oiseaux de cage** | | | | | |
-| 🕊️ Pigeon | J5 | J12 | J15 | **J18** | 17–19 |
-| 🦜 Perruche ondulée | J5 | J12 | J15 | **J18** | 17–20 |
-| 🦜 Calopsitte | J5 | J13 | J17 | **J20** | 18–21 |
-| 🦜 Inséparable | J8 | J15 | J20 | **J23** | 22–25 |
+Les **12 espèces les plus incubées** (en gras ci-dessous) suivent le calendrier fourni par
+l'éleveur. Quand une étape s'étale sur plusieurs jours (ex. « J5–7 »), **l'événement et le
+rappel sont posés le premier jour de la fenêtre** ; la fenêtre complète est affichée dans
+l'appli, dans la description de l'événement et dans la notification.
 
-**D'où viennent ces chiffres ?** La durée d'éclosion est la valeur typique en incubateur,
-recoupée entre plusieurs tableaux de référence :
-[Mississippi State University Extension](https://extension.msstate.edu/agriculture/livestock/poultry/incubation-duration-periods),
+| Espèce | Mirage 1 | Mirage 2 | Éclosoir | Éclosion |
+|---|---|---|---|---|
+| **Poules et cailles** | | | | |
+| 🐔 **Poule** (toutes races) | J7 | J14 | J18 | **J21** |
+| 🐦 **Caille du Japon** (Coturnix) | J5–7 | J11 | J14–15 | **J17–18** |
+| 🐦 Caille de Chine | J5 | J11 | J13 | **J16** (16–17) |
+| 🐦 **Colin de Virginie** | J7 | J14 | J20 | **J23–24** |
+| **Gibier et volailles de parc** | | | | |
+| 🐦 **Faisan commun** (de Colchide) | J8 | J16 | J21 | **J23–25** |
+| 🐦 Faisan doré / Lady Amherst | J8 | J15 | J20 | **J23** (22–23) |
+| 🐦 **Perdrix choukar** | J7 | J14 | J20–21 | **J23–24** |
+| 🐦 Perdrix rouge | J8 | J15 | J20 | **J23** (23–24) |
+| 🐦 Perdrix grise | J8 | J16 | J21 | **J24** (23–25) |
+| 🐦 **Pintade** | J8 | J18 | J24–25 | **J26–28** |
+| 🦃 **Dinde** | J7 | J14 | J25 | **J28** |
+| 🦚 **Paon** | J7 | J14 | J25 | **J28–30** |
+| **Palmipèdes** | | | | |
+| 🦆 **Canard commun** (Pékin, Rouen…) | J7 | J14 | J25 | **J28** |
+| 🦆 Canard Call (appelant) | J9 | J18 | J24 | **J27** (26–28) |
+| 🦆 Canard mandarin / carolin | J10 | J20 | J27 | **J30** (28–31) |
+| 🦆 **Canard de Barbarie** | J10 | J21 | J31–32 | **J35–37** |
+| 🦆 **Oie** | J10 | J20 | J25–30 | **J28–34** |
+| 🦢 Cygne | J12 | J24 | J33 | **J36** (35–38) |
+| **Ratites** | | | | |
+| 🥚 Autruche | J14 | J28 | J39 | **J42** (41–43) |
+| 🥚 Nandou | J12 | J25 | J34 | **J37** (35–42) |
+| 🥚 Émeu | J17 | J33 | J47 | **J50** (48–56) |
+| **Pigeons et oiseaux de cage** | | | | |
+| 🕊️ **Pigeon** | J5 | J10 | J15 | **J17–18** |
+| 🦜 Perruche ondulée | J5 | J12 | J15 | **J18** (17–20) |
+| 🦜 Calopsitte | J5 | J13 | J17 | **J20** (18–21) |
+| 🦜 Inséparable | J8 | J15 | J20 | **J23** (22–25) |
+
+**Espèces hors calendrier éleveur** (non grasses) : la durée d'éclosion est la valeur typique
+en incubateur, recoupée entre plusieurs tableaux de référence
+([Mississippi State University Extension](https://extension.msstate.edu/agriculture/livestock/poultry/incubation-duration-periods),
 [MSU – gibier et petites volailles](https://extension.msstate.edu/agriculture/livestock/poultry/hatchery-management-guide-for-game-bird-and-small-poultry-flock-owners),
 [MSD Veterinary Manual](https://www.msdvetmanual.com/multimedia/table/approximate-incubation-periods),
-[Penn State Extension](https://abe.psu.edu/programs/4-h/get-involved/teachers/embryology/teacher-resources/supporting-subject-matter/incubation/incubation-period-of-other-species)
-et des tableaux d'éleveurs francophones. Les sources varient d'un ou deux jours selon la race,
-la température et l'humidité : la colonne *Fourchette* l'indique.
+[Penn State Extension](https://abe.psu.edu/programs/4-h/get-involved/teachers/embryology/teacher-resources/supporting-subject-matter/incubation/incubation-period-of-other-species)) ;
+la fourchette observée est entre parenthèses. Leurs autres étapes suivent la règle de la poule :
+**Mirage 1 ≈ ⅓**, **Mirage 2 ≈ ⅔**, **éclosoir 3 jours avant l'éclosion**. Adaptez-les à
+votre expérience (voir §11).
 
-Les autres étapes suivent la règle de la poule (7 / 14 / 18 / 21) appliquée à chaque espèce :
-**Mirage 1 ≈ ⅓** de l'incubation, **Mirage 2 ≈ ⅔**, **mise en éclosoir 3 jours avant
-l'éclosion** (arrêt du retournement, humidité augmentée), avec quelques ajustements (mirage plus
-précoce pour cailles, pigeons et oiseaux de cage ; J14/J28 pour l'autruche). Ce sont des
-repères : adaptez-les à votre expérience (voir §11).
+> **Vagues créées avant la 1.2.1** : elles gardent les dates avec lesquelles elles ont été
+> créées (ce sont celles de leurs événements d'agenda et de leurs rappels). Seules les
+> nouvelles vagues utilisent le calendrier ci-dessus. Pour qu'un ancien lot suive le nouveau
+> calendrier, supprimez-le (en supprimant aussi ses événements) et ajoutez-le à nouveau.
 
 Selon l'**agenda de destination** choisi dans le menu 📅 :
 
@@ -123,7 +129,7 @@ cailles mises en incubateur ensemble).
 
 ## 2. Installer / mettre à jour l'APK
 
-Fichier à installer : **`dist/Eier-1.2.0.apk`** (Android 7.0 ou plus récent).
+Fichier à installer : **`dist/Eier-1.2.1.apk`** (Android 7.0 ou plus récent).
 
 1. Copiez l'APK sur le téléphone (câble USB, Google Drive, e-mail à vous-même…).
 2. Ouvrez-le depuis l'application **Fichiers** (ou la notification de téléchargement).
@@ -132,12 +138,12 @@ Fichier à installer : **`dist/Eier-1.2.0.apk`** (Android 7.0 ou plus récent).
    **Installer quand même**.
 4. Appuyez sur **Installer** (ou **Mettre à jour** si une version précédente est installée).
 
-**Mise à jour depuis la 1.0 ou la 1.1 :** installez simplement la 1.2.0 par-dessus. **Vos
+**Mise à jour depuis une version précédente :** installez simplement la 1.2.1 par-dessus. **Vos
 vagues sont conservées.** Les vagues créées avant la 1.2 sont considérées comme des vagues de
 **poule** (seule espèce gérée jusque-là) ; celles de la 1.0 reçoivent aussi leurs notifications
 du jour J au premier lancement.
 
-> Depuis un ordinateur, avec le débogage USB : `adb install -r dist/Eier-1.2.0.apk`
+> Depuis un ordinateur, avec le débogage USB : `adb install -r dist/Eier-1.2.1.apk`
 
 ---
 
@@ -339,6 +345,10 @@ npm run typecheck
 ```
 
 ```bash
+npm run lint
+```
+
+```bash
 npx expo-doctor
 ```
 
@@ -386,19 +396,20 @@ démarrage (`WorkDatabase_Impl.<init>` supprimé par R8).
 ## 11. Personnaliser
 
 **Espèces et délais** : [`src/lib/species.ts`](src/lib/species.ts). Chaque espèce est une
-ligne ; `plan(durée)` applique la règle ⅓ / ⅔ / éclosion − 3, et les surcharges permettent
-d'ajuster une étape. Exemples :
+ligne. `d(m1, m2, éclosoir, éclosion)` saisit les 4 jours directement, `until` donne la fin
+d'une fenêtre, et `plan(durée)` applique la règle ⅓ / ⅔ / éclosion − 3. Exemples :
 
 ```ts
 // Ajouter une espèce (ici le faisan vénéré, ~25 jours)
 { id: 'faisan-venere', name: 'Faisan vénéré', emoji: '🐦', group: 'Gibier et volailles de parc',
   days: plan(25), range: '24–25' },
 
-// Imposer ses propres jours de mirage pour la poule (ex. J10 et J17)
-{ id: 'poule', ..., days: plan(21, { mirage1: 10, mirage2: 17 }), ... },
+// Jours précis, avec fenêtres (ici la caille du Japon : mirage 1 J5–7, éclosion J17–18)
+{ id: 'caille-japonaise', ..., days: d(5, 11, 14, 17), until: { mirage1: 7, eclosoir: 15, eclosion: 18 } },
 ```
 
-> Ne changez pas l'`id` d'une espèce existante : il est enregistré dans les vagues.
+> Ne changez pas l'`id` d'une espèce existante : il est enregistré dans les vagues. Chaque
+> vague mémorise aussi ses jours : modifier le catalogue ne touche que les nouvelles vagues.
 
 Dans [`src/lib/stages.ts`](src/lib/stages.ts) :
 
@@ -429,7 +440,7 @@ eier/
 │   │   ├── SpeciesPicker.tsx     # Carte « Espèce » + aperçu des dates + liste de choix
 │   │   └── WaveCard.tsx          # Accordéon d'une vague
 │   └── lib/
-│       ├── species.ts            # Catalogue des 24 espèces et de leurs jours clés
+│       ├── species.ts            # Catalogue des 25 espèces et de leurs jours clés
 │       ├── stages.ts             # Étapes, calcul des dates (jours civils, sans souci de fuseau)
 │       ├── calendar.ts           # Permission, liste des agendas, création/suppression d'événements
 │       ├── notifications.ts      # Canaux, rappels du jour J, notification de synchro
@@ -438,7 +449,7 @@ eier/
 │       └── storage.ts            # Agenda choisi + vagues (AsyncStorage) + migration v1.0
 ├── assets/                       # Icône œuf, icône adaptative, splash, icône de notification
 ├── docs/                         # Captures d'écran
-└── dist/Eier-1.2.0.apk           # APK release signé (non versionné dans Git)
+└── dist/Eier-1.2.1.apk           # APK release signé (non versionné dans Git)
 ```
 
 **Points techniques**
@@ -462,6 +473,14 @@ eier/
   stockage et de superposition sont retirées (`android.blockedPermissions`).
 
 ### Tests effectués (émulateur Android 11, APK release)
+
+**1.2.1**
+
+- Mise à jour 1.2.0 → 1.2.1 par-dessus : le lot caille créé en 1.2.0 garde ses dates
+  (J6 / J11 / J14 / J17), identiques à ses événements d'agenda.
+- Nouveau lot Caille du Japon : aperçu « J5–7 · J11 · J14–15 · J17–18 », événements le 4, 10,
+  13 et 16 déc. (premier jour de chaque fenêtre), description « Fenêtre de J5–7 : rappel posé
+  au premier jour ».
 
 **1.2.0**
 
@@ -493,6 +512,9 @@ fond déclenchée naturellement par Android après 15 min.
 
 ## 13. Historique des versions
 
+- **1.2.1** : calendrier de l'éleveur pour les 12 espèces les plus incubées (fenêtres de
+  plusieurs jours affichées, rappel au premier jour) ; perdrix choukar ajoutée ; chaque vague
+  mémorise ses jours ; lint ESLint configuré.
 - **1.2.0** : choix de l'**espèce** (24 espèces : poules, cailles, gibier, pintade, dinde,
   paon, canards, oie, cygne, ratites, pigeon, oiseaux de cage) ; dates des mirages, de
   l'éclosoir et de l'éclosion propres à chaque espèce ; aperçu des dates avant l'ajout ;
