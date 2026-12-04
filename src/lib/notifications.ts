@@ -87,6 +87,15 @@ export async function scheduleWaveReminders(j0: Day, species: Species): Promise<
   return ids;
 }
 
+/** Annule tous les rappels programmés par l'appli (avant de tout reprogrammer). */
+export async function cancelAllReminders(): Promise<void> {
+  try {
+    await Notifications.cancelAllScheduledNotificationsAsync();
+  } catch {
+    // rien à annuler
+  }
+}
+
 export async function cancelReminders(ids: string[] | undefined): Promise<void> {
   for (const id of ids ?? []) {
     try {

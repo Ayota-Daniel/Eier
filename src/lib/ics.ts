@@ -77,7 +77,7 @@ export function buildIcs(lots: IcsLot[]): string {
       'BEGIN:VALARM',
       'ACTION:DISPLAY',
       `DESCRIPTION:${esc(ev.title)}`,
-      // Début d'un événement journée entière = minuit ; +8h = 8h00 le matin même.
+      // Début d'un événement journée entière = minuit ; +6h = 6h00 le matin même.
       `TRIGGER;RELATED=START:PT${REMINDER_HOUR}H`,
       'END:VALARM',
       'END:VEVENT',

@@ -4,7 +4,7 @@
  */
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
-import { Day, compareDays, daysBetween, formatDay, formatDayShort, nextStage, planWave } from '../lib/stages';
+import { Day, REMINDER_HOUR, compareDays, daysBetween, formatDay, formatDayShort, nextStage, planWave } from '../lib/stages';
 import type { SyncState, Wave } from '../lib/storage';
 import { speciesForWave } from '../lib/species';
 import { C } from '../theme';
@@ -92,6 +92,13 @@ export function WaveCard({ wave, today, expanded, onToggle, onExport, onDelete }
             );
           })}
 
+          <Text style={s.info}>
+            {!next
+              ? '🔔 Toutes les notifications de ce lot sont passées'
+              : (wave.notificationIds?.length ?? 0) > 0
+                ? `🔔 Notification Eier à ${REMINDER_HOUR}h00 le jour de chaque étape à venir`
+                : '🔕 Pas de notification Eier programmée (autorisez les notifications)'}
+          </Text>
           <Text style={s.info}>
             {wave.destination === 'calendar'
               ? `📅 ${wave.calendarAccount || wave.calendarTitle || 'Agenda'}`

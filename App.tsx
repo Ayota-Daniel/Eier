@@ -61,7 +61,8 @@ import {
   nudgePendingSyncs,
   registerSyncTask,
   removeReminders,
-  scheduleMissingReminders,
+  rearmReminders,
+  applyReminderHour,
 } from './src/lib/sync';
 import { requestCalendarSync } from './modules/eier-sync';
 import { AccountMenu } from './src/components/AccountMenu';
@@ -157,9 +158,10 @@ function Main() {
       if (!saved && granted && list.length > 0) setMenuOpen(true); // choisir son compte
       if (!saved && !granted) setDest({ kind: 'local' });
 
-      // Vagues créées avec la v1.0 : programmer leurs rappels
-      const migrated = await scheduleMissingReminders();
-      if (migrated) setHistory(migrated);
+      // Heure de rappel changée (8h → 6h en 1.3.0) : alarmes des événements d'agenda existants
+      await applyReminderHour(granted);
+      // Réarmer toutes les notifications (Android peut les avoir effacées)
+      setHistory(await rearmReminders());
 
       await registerSyncTask();
       const h = await loadHistory();
@@ -180,6 +182,9 @@ function Main() {
         setPerm('granted');
         await refreshCalendars();
       }
+      // Notifications ou agenda autorisés entre-temps, alarmes effacées : tout réarmer
+      await applyReminderHour(res);
+      await rearmReminders();
       const r = await checkPendingSyncs();
       setHistory(r.history);
     });
@@ -269,6 +274,7 @@ function Main() {
       j0,
       speciesId: species.id,
       days: species.days,
+      reminderHour: REMINDER_HOUR,
       until: species.until,
       addedAt: new Date().toISOString(),
       destination: 'local',
@@ -302,6 +308,7 @@ function Main() {
       j0,
       speciesId: species.id,
       days: species.days,
+      reminderHour: REMINDER_HOUR,
       until: species.until,
       addedAt: new Date().toISOString(),
       destination: 'calendar',
@@ -467,14 +474,6 @@ function Main() {
 
         <SpeciesCard species={species} j0={j0} onPress={() => setSpeciesOpen(true)} />
 
-        {existing && (
-          <View style={s.warn}>
-            <Text style={s.warnText}>
-              ⚠️ Un lot {shortName(species)} du {formatDay(j0)} est déjà dans vos vagues.
-            </Text>
-          </View>
-        )}
-
         {/* Bouton principal */}
         <Pressable
           onPress={addWave}
@@ -621,8 +620,6 @@ const s = StyleSheet.create({
   todayLink: { alignSelf: 'center', paddingVertical: 10 },
   todayLinkText: { color: C.primary, fontSize: 16, fontWeight: '600' },
 
-  warn: { backgroundColor: C.warnBg, borderRadius: 14, padding: 14, marginTop: 16 },
-  warnText: { color: C.warnText, fontSize: 15, fontWeight: '600' },
 
   primary: {
     backgroundColor: C.primary,

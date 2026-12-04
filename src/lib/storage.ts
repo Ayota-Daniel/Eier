@@ -44,6 +44,8 @@ export type Wave = {
   events: CreatedEvent[];
   /** Notifications locales programmées. `undefined` = pas encore programmées (migration). */
   notificationIds?: string[];
+  /** Heure des rappels (notifications + alarmes d'agenda) au moment de leur programmation. Absent = 8h (≤ 1.2.1). */
+  reminderHour?: number;
   sync: SyncState;
   syncedAt?: string;
   exportedAt?: string;

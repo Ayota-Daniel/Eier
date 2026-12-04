@@ -57,7 +57,7 @@ l'appli, dans la description de l'événement et dans la notification.
 | Espèce | Mirage 1 | Mirage 2 | Éclosoir | Éclosion |
 |---|---|---|---|---|
 | **Poules et cailles** | | | | |
-| 🐔 **Poule** (toutes races) | J7 | J14 | J18 | **J21** |
+| 🐔 **Poule** | J7 | J14 | J18 | **J21** |
 | 🐦 **Caille du Japon** (Coturnix) | J5–7 | J11 | J14–15 | **J17–18** |
 | 🐦 Caille de Chine | J5 | J11 | J13 | **J16** (16–17) |
 | 🐦 **Colin de Virginie** | J7 | J14 | J20 | **J23–24** |
@@ -105,12 +105,12 @@ votre expérience (voir §11).
 Selon l'**agenda de destination** choisi dans le menu 📅 :
 
 - **Un agenda Google** → 4 événements « journée entière » sont écrits dans l'agenda du
-  téléphone, avec un rappel à 8h00 le jour même. Android les envoie vers Google Agenda et
+  téléphone, avec un rappel à 6h00 le jour même. Android les envoie vers Google Agenda et
   **l'appli vous notifie quand la synchronisation est confirmée**.
 - **Sans agenda** → la vague est enregistrée dans l'appli uniquement ; vous l'exportez en
   `.ics` quand vous voulez pour l'importer vous-même dans Google Agenda.
 
-Dans les deux cas, **l'appli vous envoie sa propre notification à 8h00 le jour de chaque
+Dans les deux cas, **l'appli vous envoie sa propre notification à 6h00 le jour de chaque
 étape**, même sans Internet.
 
 Titres des événements (espèce + date J0 comme numéro de lot) :
@@ -129,7 +129,7 @@ cailles mises en incubateur ensemble).
 
 ## 2. Installer / mettre à jour l'APK
 
-Fichier à installer : **`dist/Eier-1.2.1.apk`** (Android 7.0 ou plus récent).
+Fichier à installer : **`dist/Eier-1.3.0.apk`** (Android 7.0 ou plus récent).
 
 1. Copiez l'APK sur le téléphone (câble USB, Google Drive, e-mail à vous-même…).
 2. Ouvrez-le depuis l'application **Fichiers** (ou la notification de téléchargement).
@@ -138,12 +138,12 @@ Fichier à installer : **`dist/Eier-1.2.1.apk`** (Android 7.0 ou plus récent).
    **Installer quand même**.
 4. Appuyez sur **Installer** (ou **Mettre à jour** si une version précédente est installée).
 
-**Mise à jour depuis une version précédente :** installez simplement la 1.2.1 par-dessus. **Vos
+**Mise à jour depuis une version précédente :** installez simplement la 1.3.0 par-dessus. **Vos
 vagues sont conservées.** Les vagues créées avant la 1.2 sont considérées comme des vagues de
 **poule** (seule espèce gérée jusque-là) ; celles de la 1.0 reçoivent aussi leurs notifications
 du jour J au premier lancement.
 
-> Depuis un ordinateur, avec le débogage USB : `adb install -r dist/Eier-1.2.1.apk`
+> Depuis un ordinateur, avec le débogage USB : `adb install -r dist/Eier-1.3.0.apk`
 
 ---
 
@@ -201,7 +201,7 @@ l'accès à l'agenda). Alors :
   - **une vague** : dépliez-la → **Exporter .ics** ;
   - **toutes les vagues** : menu 📅 → **Exporter mes vagues (.ics)**.
 
-Le fichier `.ics` contient des événements journée entière avec une alarme à 8h00. Ensuite :
+Le fichier `.ics` contient des événements journée entière avec une alarme à 6h00. Ensuite :
 
 - ouvrez-le avec **Google Agenda** s'il est proposé dans le menu de partage ;
 - ou envoyez-le vers **Drive / e-mail**, puis sur ordinateur : Google Agenda → ⚙️
@@ -222,7 +222,7 @@ Applis → Eier → Notifications) :
 
 | Canal | Quand | Exemple |
 |---|---|---|
-| **Rappels d'incubation** | À **8h00 le jour de chaque étape** | « 🔦 Mirage 1 aujourd'hui — Lot 29/11/2026 — J7 de l'incubation. » |
+| **Rappels d'incubation** | À **6h00 le jour de chaque étape** | « 🔦 Mirage 1 aujourd'hui — Lot 29/11/2026 — J7 de l'incubation. » |
 | **Synchronisation agenda** | Quand Google a confirmé la réception des 4 événements | « ✅ Vague synchronisée — Lot 29/11/2026 : les 4 étapes sont dans « vous@gmail.com ». » |
 
 **Rappels du jour J (hors connexion).** Ils sont programmés dans le téléphone lui-même
@@ -231,8 +231,25 @@ n'est nécessaire**, l'appli n'a pas besoin d'être ouverte, et ils sont reprogr
 automatiquement après un redémarrage. Les étapes déjà passées ne sont pas programmées.
 Supprimer une vague annule ses rappels.
 
-> Android peut décaler ces rappels de quelques minutes pour économiser la batterie (l'appli
-> ne demande volontairement pas la permission « alarmes exactes »).
+**Heure exacte.** Depuis la 1.3.0, Eier déclare la permission « alarmes et rappels »
+(`USE_EXACT_ALARM` / `SCHEDULE_EXACT_ALARM`, accordée automatiquement à l'installation) :
+Android déclenche le rappel à l'heure pile au lieu de le décaler pour économiser la batterie.
+Sur certaines marques (Xiaomi, Tecno/Infinix, Huawei, Oppo…), autorisez aussi Eier à
+fonctionner en arrière-plan / désactivez l'optimisation de batterie pour Eier, sinon un
+« nettoyeur » peut supprimer ses alarmes.
+
+**Réarmement automatique.** Android efface les alarmes d'une appli « forcée à l'arrêt » — ce
+que font certains téléphones quand on la balaie des applis récentes ou via leur nettoyeur.
+Eier reprogramme donc **tous** ses rappels à chaque ouverture et à chaque passage de sa tâche
+de fond : ouvrir l'appli de temps en temps suffit à tout remettre en place.
+
+Dans chaque lot déplié, une ligne indique l'état : *🔔 Notification Eier à 6h00 le jour de
+chaque étape à venir*, ou *🔕 Pas de notification Eier programmée* si les notifications sont
+refusées (elles sont reprogrammées automatiquement dès que vous les autorisez).
+
+**Passage de 8h à 6h (1.3.0).** À la première ouverture après la mise à jour, Eier reprogramme
+les notifications des lots existants à 6h00 et met aussi à 6h00 le rappel de leurs événements
+d'agenda (y compris dans Google Agenda, après synchronisation).
 
 **Confirmation de synchro.** Quand vous ajoutez une vague dans un agenda Google, l'appli :
 1. demande à Android de synchroniser **immédiatement** ce compte ;
@@ -246,7 +263,7 @@ l'appli, et **en tâche de fond environ toutes les 15 minutes** quand elle est f
 rythme décidé par Android). Si vous ajoutez une vague hors connexion, vous serez donc notifié
 peu après le retour du réseau.
 
-> **Double rappel ?** Pour une vague écrite dans Google Agenda, vous pouvez recevoir à 8h00
+> **Double rappel ?** Pour une vague écrite dans Google Agenda, vous pouvez recevoir à 6h00
 > à la fois le rappel de l'appli Google Agenda et celui d'Eier. C'est voulu : le rappel de
 > l'agenda sert aussi sur vos autres appareils (ordinateur…), celui d'Eier garantit l'alerte
 > sur le téléphone. Vous pouvez couper l'un des deux dans les réglages de notifications.
@@ -276,8 +293,8 @@ Chaque vague est une carte repliable :
 choisissez entre **Supprimer de l'agenda** (les 4 événements sont effacés) ou **Garder dans
 l'agenda**.
 
-**Doublons** : si la date J0 choisie correspond déjà à une vague, un bandeau ⚠️ s'affiche et
-l'appli demande confirmation avant d'en créer une seconde.
+**Doublons** : si un lot de la même espèce existe déjà à la date J0 choisie, l'appli demande
+confirmation au moment d'appuyer sur « Ajouter une vague d'incubation ».
 
 Les vagues sont stockées sur le téléphone : elles sont effacées si vous désinstallez l'appli
 ou videz ses données.
@@ -288,7 +305,7 @@ ou videz ses données.
 
 | Problème | Solution |
 |---|---|
-| Pas de notification à 8h | Paramètres → Applis → Eier → Notifications : autorisées ? Désactivez l'optimisation de batterie pour Eier si votre téléphone (Xiaomi, Huawei, Oppo…) bloque les alarmes des applis. Un bandeau 🔕 dans l'appli signale si les notifications sont coupées. |
+| Pas de notification à 6h | Paramètres → Applis → Eier → Notifications : autorisées ? Désactivez l'optimisation de batterie pour Eier si votre téléphone (Xiaomi, Huawei, Oppo…) bloque les alarmes des applis. Un bandeau 🔕 dans l'appli signale si les notifications sont coupées. |
 | Reste en « Synchro en attente » | Vérifiez Internet et Paramètres → Comptes → Google → *Synchroniser l'agenda*. La pastille passe au vert dès que Google a reçu les événements. |
 | Mon compte Google n'apparaît pas dans le menu | Menu 📅 → *Ajouter un compte Google*, puis vérifiez que la synchro **Agenda** est activée pour ce compte. |
 | « Accès non autorisé » | Menu 📅 → *Autoriser l'accès à l'agenda* (ou Paramètres → Applis → Eier → Autorisations → Agenda). |
@@ -449,7 +466,7 @@ eier/
 │       └── storage.ts            # Agenda choisi + vagues (AsyncStorage) + migration v1.0
 ├── assets/                       # Icône œuf, icône adaptative, splash, icône de notification
 ├── docs/                         # Captures d'écran
-└── dist/Eier-1.2.1.apk           # APK release signé (non versionné dans Git)
+└── dist/Eier-1.3.0.apk           # APK release signé (non versionné dans Git)
 ```
 
 **Points techniques**
@@ -457,8 +474,8 @@ eier/
 - **Événements journée entière** : `CalendarContract` exige début/fin à minuit **UTC** et le
   fuseau `UTC`. Les dates sont manipulées comme des jours civils (année/mois/jour) pour éviter
   tout décalage d'un jour.
-- **Rappel de l'agenda à 8h** : pour un événement journée entière, Android compte les rappels
-  depuis minuit *heure locale* ; `relativeOffset = +480` (stocké `MINUTES = -480`) = 8h00 le
+- **Rappel de l'agenda à 6h** : pour un événement journée entière, Android compte les rappels
+  depuis minuit *heure locale* ; `relativeOffset = +360` (stocké `MINUTES = -360`) = 6h00 le
   jour même.
 - **Détection de la synchro** : un événement est synchronisé quand `_SYNC_ID` est renseigné
   (identifiant attribué par Google) et `DIRTY = 0`. Un agenda de type `LOCAL` ne se synchronise
@@ -473,6 +490,18 @@ eier/
   stockage et de superposition sont retirées (`android.blockedPermissions`).
 
 ### Tests effectués (émulateur Android 11, APK release)
+
+**1.3.0**
+
+- Mise à jour 1.2.1 → 1.3.0 par-dessus : notifications des lots existants reprogrammées à
+  06:00 (vérifié dans `dumpsys alarm`, alarmes exactes `RTC_WAKEUP`), rappel des événements
+  d'agenda existants passé de 480 à 360 min.
+- Nouveau lot : événements avec rappel 360 min, notification « Mirage 1 aujourd'hui » reçue à
+  06:00 après avance de l'horloge.
+- Plus de bandeau de doublon ; espèce affichée « Poule ».
+- Alarmes effacées par un arrêt forcé (`am force-stop`) → réarmées à la réouverture de l'appli
+  (18 alarmes, sans doublon après plusieurs retours dans l'appli) ; notification reçue à 06:00
+  appli fermée.
 
 **1.2.1**
 
@@ -512,6 +541,10 @@ fond déclenchée naturellement par Android après 15 min.
 
 ## 13. Historique des versions
 
+- **1.3.0** : rappels à **6h00** (notifications de l'appli et rappels de l'agenda, lots
+  existants compris) ; alarmes exactes ; état des notifications affiché dans chaque lot ;
+  rappels réarmés à chaque ouverture (après un arrêt forcé ou une autorisation tardive) ; bandeau de doublon retiré ;
+  « Poule » au lieu de « Poule (toutes races) ».
 - **1.2.1** : calendrier de l'éleveur pour les 12 espèces les plus incubées (fenêtres de
   plusieurs jours affichées, rappel au premier jour) ; perdrix choukar ajoutée ; chaque vague
   mémorise ses jours ; lint ESLint configuré.

@@ -29,7 +29,7 @@ export function stagesFor(species: Species): Stage[] {
 }
 
 /** Heure du rappel le matin même de chaque étape (heure locale du téléphone). */
-export const REMINDER_HOUR = 8;
+export const REMINDER_HOUR = 6;
 
 /** Jour civil, indépendant du fuseau horaire. `month` va de 1 à 12. */
 export type Day = { year: number; month: number; day: number };
@@ -117,7 +117,7 @@ export function eventDescription(stage: Stage, j0: Day, species: Species): strin
   );
 }
 
-/** Date/heure locale du rappel pour un jour donné (ex. 8h00 le matin). */
+/** Date/heure locale du rappel pour un jour donné (ex. 6h00 le matin). */
 export function reminderDate(d: Day): Date {
   return new Date(d.year, d.month - 1, d.day, REMINDER_HOUR, 0, 0, 0);
 }

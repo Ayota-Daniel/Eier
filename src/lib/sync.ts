@@ -11,11 +11,24 @@
 import * as TaskManager from 'expo-task-manager';
 import * as BackgroundTask from 'expo-background-task';
 import { getEventsSyncStatus, requestCalendarSync } from '../../modules/eier-sync';
-import { cancelReminders, notifySynced, scheduleWaveReminders } from './notifications';
+import { cancelAllReminders, cancelReminders, notificationsAllowed, notifySynced, scheduleWaveReminders } from './notifications';
+import { setEventsReminder } from './calendar';
+import { REMINDER_HOUR } from './stages';
 import { Wave, loadHistory, saveHistory } from './storage';
 import { speciesForWave } from './species';
 
 export const SYNC_TASK = 'eier-sync-check';
+
+/**
+ * Exécute les reprogrammations l'une après l'autre : au démarrage, le retour au premier plan
+ * (après une demande de permission) peut les relancer en même temps → doublons de notifications.
+ */
+let queue: Promise<unknown> = Promise.resolve();
+function serial<T>(fn: () => Promise<T>): Promise<T> {
+  const run = queue.then(fn, fn);
+  queue = run.catch(() => undefined);
+  return run;
+}
 
 /** Vérifie les vagues en attente. Notifie et enregistre celles qui viennent d'être synchronisées. */
 export async function checkPendingSyncs(): Promise<{ history: Wave[]; changed: boolean }> {
@@ -62,13 +75,47 @@ export async function nudgePendingSyncs(history: Wave[]): Promise<void> {
   }
 }
 
-/** Programme les rappels des vagues qui n'en ont pas encore (vagues venant de la v1.0). */
-export async function scheduleMissingReminders(): Promise<Wave[] | null> {
+/**
+ * Réarme TOUS les rappels de l'appli à partir de l'historique.
+ *
+ * Android efface les alarmes d'une appli quand elle est « forcée à l'arrêt » — ce que font
+ * certains téléphones (Tecno, Infinix, Xiaomi…) quand on la balaie des applis récentes ou
+ * via leur « nettoyeur ». On reprogramme donc tout à chaque ouverture de l'appli et à chaque
+ * passage de la tâche de fond. Couvre aussi : vagues de la v1.0 sans rappels, rappels créés
+ * pendant que les notifications étaient refusées, changement d'heure de rappel.
+ */
+export function rearmReminders(): Promise<Wave[]> {
+  return serial(rearmRemindersNow);
+}
+
+async function rearmRemindersNow(): Promise<Wave[]> {
+  const history = await loadHistory();
+  const allowed = await notificationsAllowed();
+  if (allowed) await cancelAllReminders();
+  for (const w of history) {
+    w.notificationIds = allowed ? await scheduleWaveReminders(w.j0, speciesForWave(w)) : [];
+  }
+  return saveHistory(history);
+}
+
+/**
+ * Met à REMINDER_HOUR l'alarme des événements d'agenda des vagues créées avec une autre heure
+ * (8h avant la 1.3.0). Nécessite l'accès à l'agenda ; sinon réessayé au prochain lancement.
+ */
+export function applyReminderHour(calendarGranted: boolean): Promise<Wave[] | null> {
+  return serial(() => applyReminderHourNow(calendarGranted));
+}
+
+async function applyReminderHourNow(calendarGranted: boolean): Promise<Wave[] | null> {
   const history = await loadHistory();
   let changed = false;
   for (const w of history) {
-    if (w.notificationIds !== undefined) continue;
-    w.notificationIds = await scheduleWaveReminders(w.j0, speciesForWave(w));
+    if ((w.reminderHour ?? 8) === REMINDER_HOUR) continue;
+    if (w.destination === 'calendar' && w.events.length > 0) {
+      if (!calendarGranted) continue;
+      await setEventsReminder(w.events.map((e) => e.eventId));
+    }
+    w.reminderHour = REMINDER_HOUR;
     changed = true;
   }
   return changed ? saveHistory(history) : null;
@@ -83,6 +130,7 @@ export async function removeReminders(w: Wave): Promise<void> {
 
 TaskManager.defineTask(SYNC_TASK, async () => {
   try {
+    await rearmReminders(); // au cas où Android aurait effacé les alarmes
     const history = await loadHistory();
     if (!history.some((w) => w.sync === 'pending')) return BackgroundTask.BackgroundTaskResult.Success;
     await nudgePendingSyncs(history);

@@ -54,7 +54,7 @@ const d = (mirage1: number, mirage2: number, eclosoir: number, eclosion: number)
 
 export const SPECIES: Species[] = [
   // ---- Poules et cailles ----
-  { id: 'poule', name: 'Poule (toutes races)', emoji: '🐔', group: 'Poules et cailles', days: d(7, 14, 18, 21), note: 'Les poules naines éclosent souvent un jour plus tôt.' },
+  { id: 'poule', name: 'Poule', emoji: '🐔', group: 'Poules et cailles', days: d(7, 14, 18, 21), note: 'Les poules naines éclosent souvent un jour plus tôt.' },
   { id: 'caille-japonaise', name: 'Caille du Japon (Coturnix)', emoji: '🐦', group: 'Poules et cailles', days: d(5, 11, 14, 17), until: { mirage1: 7, eclosoir: 15, eclosion: 18 }, note: 'Coquille tachetée : le mirage demande une lampe puissante.' },
   { id: 'caille-chine', name: 'Caille de Chine', emoji: '🐦', group: 'Poules et cailles', days: plan(16, { mirage1: 5 }), range: '16–17' },
   { id: 'colin-virginie', name: 'Colin de Virginie', emoji: '🐦', group: 'Poules et cailles', days: d(7, 14, 20, 23), until: { eclosion: 24 } },

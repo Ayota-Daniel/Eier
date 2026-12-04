@@ -102,7 +102,7 @@ export async function addWaveToCalendar(calendarId: string, j0: Day, species: Sp
         allDay: true,
         ...bounds,
         // Pour un événement journée entière, le décalage est compté depuis
-        // minuit le jour même : +480 min = rappel à 8h00 le matin de l'étape.
+        // minuit le jour même : +360 min = rappel à 6h00 le matin de l'étape.
         alarms: [{ relativeOffset: REMINDER_HOUR * 60 }],
       });
       createdObjs.push(obj);
@@ -119,6 +119,21 @@ export async function addWaveToCalendar(calendarId: string, j0: Day, species: Sp
     throw e;
   }
   return created;
+}
+
+/**
+ * Met le rappel des événements existants à REMINDER_HOUR (ex. après passage de 8h à 6h).
+ * Les événements supprimés à la main sont ignorés.
+ */
+export async function setEventsReminder(eventIds: string[]): Promise<void> {
+  for (const id of eventIds) {
+    try {
+      const ev = await ExpoCalendarEvent.get(id);
+      await ev.update({ alarms: [{ relativeOffset: REMINDER_HOUR * 60 }] });
+    } catch {
+      // Événement supprimé de l'agenda : rien à faire.
+    }
+  }
 }
 
 /** Supprime les événements d'une vague (ceux qui existent encore). Retourne le nombre supprimé. */
