@@ -1,0 +1,47 @@
+# Vérification du code à chaque push et à chaque pull request :
+# installation propre des dépendances, typecheck TypeScript, lint ESLint.
+# Rien n'est compilé ni signé ici : aucun secret n'est nécessaire.
+name: Vérification
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verifier:
+    name: Typecheck et lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Installer les dépendances (package-lock.json)
+        run: npm ci
+
+      - name: Typecheck (tsc)
+        run: npx tsc --noEmit
+
+      - name: Lint (ESLint)
+        run: npx eslint . --max-warnings 0
+
+      - name: Icônes d'espèces à jour
+        run: |
+          node tools/species-icons/gen-rn.mjs src/lib/speciesIcons.ts
+          git diff --exit-code src/lib/speciesIcons.ts || {
+            echo "::error::src/lib/speciesIcons.ts n'est pas à jour : lancez node tools/species-icons/gen-rn.mjs src/lib/speciesIcons.ts"
+            exit 1
+          }

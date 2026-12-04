@@ -381,6 +381,17 @@ npm run lint
 npx expo-doctor
 ```
 
+**Vérification automatique (GitHub Actions).** Le workflow
+[`.github/workflows/verification.yml`](.github/workflows/verification.yml) se lance à chaque
+push sur `master`/`main` et à chaque pull request : `npm ci`, typecheck, lint (aucun
+avertissement toléré), et contrôle que `src/lib/speciesIcons.ts` correspond bien aux dessins de
+`tools/species-icons/`. Il ne compile pas l'APK et n'a besoin d'aucun secret. Résultat dans
+l'onglet **Actions** du dépôt ; une croix rouge sur un commit indique ce qui casse.
+
+**Versions publiées.** Les APK signés sont joints aux
+[Releases GitHub](https://github.com/Ayota-Daniel/Eier/releases) (compilés en local avec
+`npm run build:apk`, la clé de signature ne quitte pas l'ordinateur).
+
 ---
 
 ## 10. Recompiler l'APK release
