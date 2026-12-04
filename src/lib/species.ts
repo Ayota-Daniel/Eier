@@ -110,6 +110,33 @@ export const LEGACY_DAYS_V120: Record<string, StageDays> = {
 
 export const DEFAULT_SPECIES_ID = 'poule';
 
+/** Les 12 espèces du calendrier de l'éleveur : affichées en premier dans le choix de l'espèce. */
+export const POPULAR_IDS = [
+  'poule',
+  'caille-japonaise',
+  'canard',
+  'oie',
+  'pintade',
+  'dinde',
+  'faisan-colchide',
+  'canard-barbarie',
+  'perdrix-choukar',
+  'colin-virginie',
+  'paon',
+  'pigeon',
+];
+
+/** Libellés courts des familles (filtres). */
+export const GROUP_SHORT: Record<SpeciesGroup, string> = {
+  'Poules et cailles': 'Poules et cailles',
+  'Gibier et volailles de parc': 'Gibier',
+  Palmipèdes: 'Palmipèdes',
+  Ratites: 'Ratites',
+  'Pigeons et oiseaux de cage': 'Pigeons et cage',
+};
+
+export const GROUPS = Object.keys(GROUP_SHORT) as SpeciesGroup[];
+
 const BY_ID = new Map(SPECIES.map((s) => [s.id, s]));
 
 export function getSpecies(id: string | undefined | null): Species {

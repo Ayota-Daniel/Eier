@@ -2,10 +2,10 @@
   "expo": {
     "name": "Eier",
     "slug": "eier",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "backgroundColor": "#F6F1E9",
     "ios": {
       "supportsTablet": true,
@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "app.eier.incubation",
-      "versionCode": 5,
+      "versionCode": 6,
       "adaptiveIcon": {
         "backgroundColor": "#F3D9B8",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -60,7 +60,49 @@
       ],
       "./plugins/withReleaseSigning",
       "expo-background-task",
-      "expo-font",
+      [
+        "expo-font",
+        {
+          "android": {
+            "fonts": [
+              {
+                "fontFamily": "Nunito",
+                "fontDefinitions": [
+                  {
+                    "path": "./assets/fonts/Nunito_400Regular.ttf",
+                    "weight": 400
+                  },
+                  {
+                    "path": "./assets/fonts/Nunito_600SemiBold.ttf",
+                    "weight": 600
+                  },
+                  {
+                    "path": "./assets/fonts/Nunito_700Bold.ttf",
+                    "weight": 700
+                  },
+                  {
+                    "path": "./assets/fonts/Nunito_800ExtraBold.ttf",
+                    "weight": 800
+                  },
+                  {
+                    "path": "./assets/fonts/Nunito_900Black.ttf",
+                    "weight": 900
+                  }
+                ]
+              }
+            ]
+          },
+          "ios": {
+            "fonts": [
+              "./assets/fonts/Nunito_400Regular.ttf",
+              "./assets/fonts/Nunito_600SemiBold.ttf",
+              "./assets/fonts/Nunito_700Bold.ttf",
+              "./assets/fonts/Nunito_800ExtraBold.ttf",
+              "./assets/fonts/Nunito_900Black.ttf"
+            ]
+          }
+        }
+      ],
       [
         "expo-build-properties",
         {

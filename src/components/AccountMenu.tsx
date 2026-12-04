@@ -2,12 +2,13 @@
  * Menu déroulant (en haut à droite) : choix du compte / agenda de destination,
  * ajout d'un compte Google, mode « sans agenda », export .ics.
  */
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
 import { CalendarOption, isGoogleType } from '../lib/calendar';
 import type { Destination } from '../lib/storage';
-import { C } from '../theme';
+import { themedStyles, useTheme } from '../theme';
+import { Text } from './ui';
 
 type Props = {
   visible: boolean;
@@ -24,6 +25,8 @@ type Props = {
 
 export function AccountMenu(p: Props) {
   const insets = useSafeAreaInsets();
+  const s = useStyles();
+  const { c: C } = useTheme();
   const selectedId = p.destination?.kind === 'calendar' ? p.destination.id : null;
   const isLocal = p.destination?.kind === 'local';
 
@@ -102,6 +105,8 @@ function Item(props: {
   disabled?: boolean;
   onPress: () => void;
 }) {
+  const s = useStyles();
+  const { c: C } = useTheme();
   return (
     <Pressable
       onPress={props.onPress}
@@ -114,11 +119,11 @@ function Item(props: {
         {props.dot ? (
           <View style={[s.dot, { backgroundColor: props.dot }]} />
         ) : (
-          <Icon name={props.icon!} size={24} color={props.accent ? C.primary : C.text} />
+          <Icon name={props.icon!} size={24} color={props.accent ? C.link : C.text} />
         )}
       </View>
       <View style={{ flex: 1 }}>
-        <Text style={[s.title, props.accent && { color: C.primary }]} numberOfLines={1}>
+        <Text style={[s.title, props.accent && { color: C.link }]} numberOfLines={1}>
           {props.title}
         </Text>
         {props.subtitle ? (
@@ -132,8 +137,8 @@ function Item(props: {
   );
 }
 
-const s = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(30,20,10,0.25)', alignItems: 'flex-end', paddingHorizontal: 12 },
+const useStyles = themedStyles((C) => ({
+  backdrop: { flex: 1, backgroundColor: C.dark ? 'rgba(0,0,0,0.5)' : 'rgba(30,20,10,0.25)', alignItems: 'flex-end', paddingHorizontal: 12 },
   menu: {
     width: '100%',
     maxWidth: 380,
@@ -157,11 +162,11 @@ const s = StyleSheet.create({
     paddingBottom: 6,
   },
   item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingVertical: 13, minHeight: 60 },
-  itemSelected: { backgroundColor: C.bg },
+  itemSelected: { backgroundColor: C.dark ? C.neutralBg : C.bg },
   iconBox: { width: 28, alignItems: 'center' },
   dot: { width: 16, height: 16, borderRadius: 8 },
   title: { fontSize: 17, fontWeight: '600', color: C.text },
   subtitle: { fontSize: 13, color: C.muted, marginTop: 1 },
   sep: { height: StyleSheet.hairlineWidth, backgroundColor: C.border, marginVertical: 6, marginHorizontal: 18 },
   empty: { fontSize: 15, color: C.muted, paddingHorizontal: 18, paddingVertical: 10 },
-});
+}));

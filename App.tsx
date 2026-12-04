@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -8,15 +8,15 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  StyleSheet,
-  Text,
+  type ScrollViewInstance,
   View,
 } from 'react-native';
-import { StatusBar } from 'expo-status-bar';
+import { StatusBar, setStatusBarStyle } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import * as SystemUI from 'expo-system-ui';
 
 import {
   Day,
@@ -26,8 +26,6 @@ import {
   dayToLocalDate,
   formatDay,
   formatDayLong,
-  formatDayShort,
-  planWave,
 } from './src/lib/stages';
 import {
   CalendarOption,
@@ -69,20 +67,25 @@ import { AccountMenu } from './src/components/AccountMenu';
 import { SpeciesCard, SpeciesSheet } from './src/components/SpeciesPicker';
 import { DEFAULT_SPECIES_ID, Species, getSpecies, shortName, speciesForWave } from './src/lib/species';
 import { WaveCard } from './src/components/WaveCard';
-import { C } from './src/theme';
+import { AddedSheet } from './src/components/AddedSheet';
+import { Text } from './src/components/ui';
+import { ThemeProvider, themedStyles, useTheme } from './src/theme';
 
 type PermState = 'unknown' | 'granted' | 'denied' | 'blocked';
 
 export default function App() {
   return (
     <SafeAreaProvider>
-      <StatusBar style="dark" />
-      <Main />
+      <ThemeProvider>
+        <Main />
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }
 
 function Main() {
+  const { c: C, mode, toggle: toggleTheme } = useTheme();
+  const s = useStyles();
   const [j0, setJ0] = useState<Day>(() => dayFromDate(new Date()));
   const [showPicker, setShowPicker] = useState(false);
   const [speciesId, setSpeciesId] = useState(DEFAULT_SPECIES_ID);
@@ -96,8 +99,13 @@ function Main() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [appActive, setAppActive] = useState(true);
+  const [added, setAdded] = useState<Wave | null>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const cardY = useRef<Record<string, number>>({});
   const historyRef = useRef<Wave[]>([]);
-  historyRef.current = history;
+  useLayoutEffect(() => {
+    historyRef.current = history;
+  }, [history]);
 
   const today = dayFromDate(new Date());
   const isToday = dayKey(j0) === dayKey(today);
@@ -108,6 +116,14 @@ function Main() {
     dest?.kind === 'calendar' ? dest.account || dest.title : 'Sur ce téléphone uniquement';
   const destIsGoogle =
     dest?.kind === 'calendar' && isGoogleType(calendars.find((c) => c.id === dest.id)?.accountType);
+
+  // Fond de la fenêtre native (visible pendant les transitions) aux couleurs du thème
+  useEffect(() => {
+    SystemUI.setBackgroundColorAsync(C.bg).catch(() => {});
+    // Android réapplique le style de la barre d'état après le changement de thème : on repasse derrière.
+    const t = setTimeout(() => setStatusBarStyle(mode === 'dark' ? 'light' : 'dark'), 400);
+    return () => clearTimeout(t);
+  }, [C.bg, mode]);
 
   // ---- Accès agenda -----------------------------------------------------------
   const refreshCalendars = useCallback(async () => {
@@ -284,14 +300,7 @@ function Main() {
     };
     await saveWave(wave);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    Alert.alert(
-      'Vague enregistrée 🐣',
-      `Le lot ${shortName(species)} du ${formatDay(j0)} est enregistré dans l'appli${notifOk ? ` : vous serez prévenu à ${REMINDER_HOUR}h00 le jour de chaque étape, même sans Internet` : ''}.\n\nPour l'ajouter à Google Agenda, exportez-le en fichier .ics.`,
-      [
-        { text: 'Plus tard', style: 'cancel' },
-        { text: 'Exporter maintenant', onPress: () => exportWaves([wave]) },
-      ],
-    );
+    setAdded(wave);
   };
 
   const addToCalendar = async (d: Extract<Destination, { kind: 'calendar' }>) => {
@@ -321,11 +330,7 @@ function Main() {
     };
     await saveWave(wave);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    Alert.alert(
-      'Vague ajoutée 🐣',
-      `${species.emoji} ${shortName(species)} : 4 événements créés dans « ${d.account || d.title} » (éclosion le ${formatDayShort(planWave(j0, species)[3].day)}).` +
-        (wave.sync === 'pending' ? '\n\nVous serez notifié dès que la synchronisation avec Google Agenda sera faite.' : ''),
-    );
+    setAdded(wave);
   };
 
   const addWave = async () => {
@@ -415,13 +420,15 @@ function Main() {
   // ---- Rendu -----------------------------------------------------------------------
   return (
     <SafeAreaView style={s.safe} edges={['top', 'left', 'right', 'bottom']}>
+      <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
       {/* En-tête */}
       <View style={s.header}>
         <Text style={s.logo}>🥚</Text>
         <View style={{ flex: 1 }}>
           <Text style={s.title}>Eier</Text>
-          <Text style={s.subtitle}>Rappels d'incubation</Text>
+          <Text style={s.subtitle}>Rappels d’incubation</Text>
         </View>
+        <View style={s.headBtns}>
         <Pressable
           onPress={async () => {
             if (perm === 'granted') await refreshCalendars();
@@ -440,9 +447,23 @@ function Main() {
             ]}
           />
         </Pressable>
+        <Pressable
+          onPress={() => {
+            Haptics.selectionAsync();
+            toggleTheme();
+          }}
+          style={({ pressed }) => [s.themeBtn, pressed && s.pressed]}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: mode === 'dark' }}
+          accessibilityLabel="Mode sombre"
+          hitSlop={6}
+        >
+          <Icon name={mode === 'dark' ? 'white-balance-sunny' : 'weather-night'} size={22} color={C.text} />
+        </Pressable>
+        </View>
       </View>
 
-      <ScrollView contentContainerStyle={s.scroll}>
+      <ScrollView ref={scrollRef} contentContainerStyle={s.scroll}>
         {/* Date J0 */}
         <Text style={s.label}>Mise en incubateur (J0)</Text>
         <Pressable
@@ -453,14 +474,14 @@ function Main() {
         >
           <Text style={s.dateBig}>{formatDay(j0)}</Text>
           <Text style={s.dateSmall}>
-            {isToday ? "Aujourd'hui · " : ''}
+            {isToday ? 'Aujourd’hui · ' : ''}
             {formatDayLong(j0)}
           </Text>
           <Text style={s.dateHint}>Toucher pour changer</Text>
         </Pressable>
         {!isToday && (
           <Pressable onPress={() => setJ0(today)} hitSlop={12} style={s.todayLink}>
-            <Text style={s.todayLinkText}>↺ Revenir à aujourd'hui</Text>
+            <Text style={s.todayLinkText}>↺ Revenir à aujourd’hui</Text>
           </Pressable>
         )}
         {showPicker && (
@@ -484,7 +505,7 @@ function Main() {
           {busy ? (
             <ActivityIndicator color={C.onPrimary} size="large" />
           ) : (
-            <Text style={s.primaryText}>Ajouter une vague d'incubation</Text>
+            <Text style={s.primaryText}>Ajouter une vague d’incubation</Text>
           )}
         </Pressable>
         <Pressable onPress={() => setMenuOpen(true)} style={s.destRow} hitSlop={8}>
@@ -517,18 +538,24 @@ function Main() {
         {/* Vagues */}
         <Text style={[s.label, { marginTop: 30 }]}>Mes vagues</Text>
         {history.length === 0 ? (
-          <Text style={s.empty}>Aucune vague pour l'instant.</Text>
+          <Text style={s.empty}>Aucune vague pour l’instant.</Text>
         ) : (
           history.map((w) => (
-            <WaveCard
+            <View
               key={w.id}
-              wave={w}
-              today={today}
-              expanded={expanded.has(w.id)}
-              onToggle={() => toggle(w.id)}
-              onExport={() => exportWaves([w])}
-              onDelete={() => removeWave(w)}
-            />
+              onLayout={(e) => {
+                cardY.current[w.id] = e.nativeEvent.layout.y;
+              }}
+            >
+              <WaveCard
+                wave={w}
+                today={today}
+                expanded={expanded.has(w.id)}
+                onToggle={() => toggle(w.id)}
+                onExport={() => exportWaves([w])}
+                onDelete={() => removeWave(w)}
+              />
+            </View>
           ))
         )}
       </ScrollView>
@@ -542,6 +569,29 @@ function Main() {
           saveLastSpecies(sp.id);
           setSpeciesOpen(false);
           Haptics.selectionAsync();
+        }}
+      />
+
+      <AddedSheet
+        wave={added}
+        whereLabel={
+          added?.destination === 'calendar'
+            ? `${isGoogleType(calendars.find((x) => x.id === added.calendarId)?.accountType) ? 'Google Agenda' : "l'agenda"} · ${added.calendarAccount || added.calendarTitle || ''}`
+            : ''
+        }
+        onClose={() => setAdded(null)}
+        onShowLot={() => {
+          setAdded(null);
+          const id = added?.id;
+          setTimeout(() => {
+            const y = id ? cardY.current[id] : undefined;
+            if (y !== undefined) scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+          }, 350);
+        }}
+        onExport={() => {
+          const w = added;
+          setAdded(null);
+          if (w) exportWaves([w]);
         }}
       />
 
@@ -564,13 +614,24 @@ function Main() {
   );
 }
 
-const s = StyleSheet.create({
+const useStyles = themedStyles((C) => ({
   safe: { flex: 1, backgroundColor: C.bg },
   scroll: { paddingHorizontal: 20, paddingBottom: 40 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 18 },
   logo: { fontSize: 40 },
   title: { fontSize: 32, fontWeight: '800', color: C.text, letterSpacing: -0.5 },
   subtitle: { fontSize: 15, color: C.muted, marginTop: -2 },
+  headBtns: { alignItems: 'center', gap: 10 },
+  themeBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: C.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: C.border,
+  },
   calBtn: {
     width: 56,
     height: 56,
@@ -616,9 +677,9 @@ const s = StyleSheet.create({
   },
   dateBig: { fontSize: 44, fontWeight: '800', color: C.text, fontVariant: ['tabular-nums'] },
   dateSmall: { fontSize: 17, color: C.text, marginTop: 4, textAlign: 'center' },
-  dateHint: { fontSize: 14, color: C.primary, marginTop: 8, fontWeight: '600' },
+  dateHint: { fontSize: 14, color: C.link, marginTop: 8, fontWeight: '700' },
   todayLink: { alignSelf: 'center', paddingVertical: 10 },
-  todayLinkText: { color: C.primary, fontSize: 16, fontWeight: '600' },
+  todayLinkText: { color: C.link, fontSize: 16, fontWeight: '700' },
 
 
   primary: {
@@ -630,7 +691,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 20,
     marginTop: 20,
     elevation: 3,
-    shadowColor: C.primary,
+    shadowColor: C.dark ? '#000000' : C.primary,
     shadowOpacity: 0.3,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 6 },
@@ -652,4 +713,4 @@ const s = StyleSheet.create({
   notifWarnText: { flex: 1, color: C.warnText, fontSize: 14, fontWeight: '600' },
 
   empty: { fontSize: 16, color: C.muted, paddingVertical: 8 },
-});
+}));

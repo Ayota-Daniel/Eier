@@ -129,7 +129,7 @@ cailles mises en incubateur ensemble).
 
 ## 2. Installer / mettre à jour l'APK
 
-Fichier à installer : **`dist/Eier-1.3.0.apk`** (Android 7.0 ou plus récent).
+Fichier à installer : **`dist/Eier-1.4.0.apk`** (Android 7.0 ou plus récent).
 
 1. Copiez l'APK sur le téléphone (câble USB, Google Drive, e-mail à vous-même…).
 2. Ouvrez-le depuis l'application **Fichiers** (ou la notification de téléchargement).
@@ -138,12 +138,12 @@ Fichier à installer : **`dist/Eier-1.3.0.apk`** (Android 7.0 ou plus récent).
    **Installer quand même**.
 4. Appuyez sur **Installer** (ou **Mettre à jour** si une version précédente est installée).
 
-**Mise à jour depuis une version précédente :** installez simplement la 1.3.0 par-dessus. **Vos
+**Mise à jour depuis une version précédente :** installez simplement la 1.4.0 par-dessus. **Vos
 vagues sont conservées.** Les vagues créées avant la 1.2 sont considérées comme des vagues de
 **poule** (seule espèce gérée jusque-là) ; celles de la 1.0 reçoivent aussi leurs notifications
 du jour J au premier lancement.
 
-> Depuis un ordinateur, avec le débogage USB : `adb install -r dist/Eier-1.3.0.apk`
+> Depuis un ordinateur, avec le débogage USB : `adb install -r dist/Eier-1.4.0.apk`
 
 ---
 
@@ -162,13 +162,25 @@ du jour J au premier lancement.
 
 1. La date affichée en grand est **J0**. Touchez-la pour la changer ;
    « ↺ Revenir à aujourd'hui » remet la date du jour.
-2. Dans la carte **Espèce**, touchez **Changer** pour choisir l'espèce (liste classée par
-   familles, avec pour chacune la date d'éclosion, des mirages et de l'éclosoir). L'appli
-   retient la dernière espèce choisie. La carte affiche aussitôt les 4 dates prévues.
+2. Dans la carte **Espèce**, touchez **Changer** pour choisir l'espèce. Une feuille s'ouvre
+   avec les espèces **en tuiles** (l'oiseau qui sort de son œuf, et la date d'éclosion) :
+   *Les plus incubées* d'abord, puis les autres. Un champ **Rechercher** (« caille », « oie »,
+   accents facultatifs) et des **filtres par famille** (Poules et cailles, Gibier,
+   Palmipèdes, Ratites, Pigeons et cage) aident à trouver la bonne. L'appli retient la
+   dernière espèce choisie ; la carte affiche aussitôt les 4 dates prévues.
 3. Appuyez sur **« Ajouter une vague d'incubation »**.
 4. Sous le bouton, une petite ligne rappelle où la vague sera enregistrée
    (ex. *Google Agenda · vous@gmail.com* ou *Sur ce téléphone uniquement*).
-5. La nouvelle vague apparaît dépliée dans **Mes vagues**, avec son espèce.
+5. Une **feuille de confirmation** remonte du bas : les 4 dates, l'agenda utilisé, l'heure du
+   rappel. **Parfait** la ferme, **Voir le lot** descend jusqu'au lot (déplié dans
+   **Mes vagues**) ; en mode sans agenda, **Exporter en .ics** est proposé directement.
+
+### Mode sombre
+
+Le bouton 🌙 **sous le bouton agenda** (en haut à droite) bascule en **mode sombre** (bruns
+chauds, pratique pour mirer la nuit sans être ébloui) ; ☀️ revient au mode clair. Le choix
+est mémorisé. Tant que vous n'y avez pas touché, l'appli suit le réglage clair/sombre du
+téléphone.
 
 ---
 
@@ -430,11 +442,22 @@ d'une fenêtre, et `plan(durée)` applique la règle ⅓ / ⅔ / éclosion − 3
 
 Dans [`src/lib/stages.ts`](src/lib/stages.ts) :
 
-- **Heure des rappels** : `REMINDER_HOUR = 8`.
+- **Heure des rappels** : `REMINDER_HOUR = 6`.
 - **Noms des étapes** : tableau `STAGE_DEFS`.
 - **Format du titre** : fonction `eventTitle`.
 
-Couleurs : [`src/theme.ts`](src/theme.ts). Textes des notifications :
+Couleurs (palettes claire `LIGHT` et sombre `DARK`) et police : [`src/theme.ts`](src/theme.ts).
+L'interface est en **Nunito** (fichiers dans `assets/fonts/`, licence OFL, embarqués par le
+plugin `expo-font` dans `app.json`) ; utilisez `Text` / `TextInput` de
+[`src/components/ui.tsx`](src/components/ui.tsx) plutôt que ceux de `react-native`.
+
+**Icônes d'espèces** (pack « Coquille ») : dessinées par
+[`tools/species-icons/species.mjs`](tools/species-icons/species.mjs) (calques de chaque oiseau,
+couleur d'œuf) et peintes par `render.mjs`. Après une modification, régénérez le fichier de
+l'appli : `node tools/species-icons/gen-rn.mjs src/lib/speciesIcons.ts`. Une nouvelle espèce
+sans icône affiche celle de la poule.
+
+Textes des notifications :
 [`src/lib/notifications.ts`](src/lib/notifications.ts).
 
 ---
@@ -451,13 +474,17 @@ eier/
 │   ├── android/src/main/java/app/eier/sync/EierSyncModule.kt
 │   └── index.ts
 ├── src/
-│   ├── theme.ts
+│   ├── theme.ts                  # Palettes clair/sombre, Nunito, choix du thème mémorisé
 │   ├── components/
 │   │   ├── AccountMenu.tsx       # Menu déroulant agenda / compte / export
-│   │   ├── SpeciesPicker.tsx     # Carte « Espèce » + aperçu des dates + liste de choix
-│   │   └── WaveCard.tsx          # Accordéon d'une vague
+│   │   ├── AddedSheet.tsx        # Feuille de confirmation après l'ajout d'une vague
+│   │   ├── SpeciesIcon.tsx       # Icône SVG d'une espèce (react-native-svg)
+│   │   ├── SpeciesPicker.tsx     # Carte « Espèce » + feuille de choix en tuiles
+│   │   ├── WaveCard.tsx          # Accordéon d'une vague
+│   │   └── ui.tsx                # Text / TextInput en Nunito
 │   └── lib/
 │       ├── species.ts            # Catalogue des 25 espèces et de leurs jours clés
+│       ├── speciesIcons.ts       # Icônes SVG des espèces (GÉNÉRÉ par tools/species-icons)
 │       ├── stages.ts             # Étapes, calcul des dates (jours civils, sans souci de fuseau)
 │       ├── calendar.ts           # Permission, liste des agendas, création/suppression d'événements
 │       ├── notifications.ts      # Canaux, rappels du jour J, notification de synchro
@@ -465,8 +492,10 @@ eier/
 │       ├── ics.ts                # Fichier .ics (RFC 5545, VALARM), un ou plusieurs lots
 │       └── storage.ts            # Agenda choisi + vagues (AsyncStorage) + migration v1.0
 ├── assets/                       # Icône œuf, icône adaptative, splash, icône de notification
+│   └── fonts/                    # Nunito 400 → 900 (licence OFL)
+├── tools/species-icons/          # Dessins des 25 oiseaux + générateur des icônes
 ├── docs/                         # Captures d'écran
-└── dist/Eier-1.3.0.apk           # APK release signé (non versionné dans Git)
+└── dist/Eier-1.4.0.apk           # APK release signé (non versionné dans Git)
 ```
 
 **Points techniques**
@@ -541,6 +570,11 @@ fond déclenchée naturellement par Android après 15 min.
 
 ## 13. Historique des versions
 
+- **1.4.0** : nouvelle police **Nunito** ; **icônes dessinées pour les 25 espèces** (l'oiseau
+  sort d'un œuf de la couleur de son espèce) à la place des emoji ; choix de l'espèce **en
+  tuiles** avec recherche et filtres par famille ; **feuille de confirmation** après l'ajout
+  d'une vague ; **mode sombre** (bouton sous le bouton agenda) ; textes secondaires et liens
+  un peu plus contrastés.
 - **1.3.0** : rappels à **6h00** (notifications de l'appli et rappels de l'agenda, lots
   existants compris) ; alarmes exactes ; état des notifications affiché dans chaque lot ;
   rappels réarmés à chaque ouverture (après un arrêt forcé ou une autorisation tardive) ; bandeau de doublon retiré ;
