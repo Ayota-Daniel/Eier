@@ -14,7 +14,7 @@ Application mobile Android (React Native + Expo + TypeScript), en français, qui
   <img src="docs/ecran-principal.png" width="200" alt="Écran principal">
   <img src="docs/choix-espece.png" width="200" alt="Choix de l'espèce">
   <img src="docs/vague-accordeon.png" width="200" alt="Vague dépliée">
-  <img src="docs/menu-agenda.png" width="200" alt="Menu agenda">
+  <img src="docs/menu-agenda.png" width="200" alt="Réglages : agenda">
   <img src="docs/notif-synchro.png" width="200" alt="Notification de synchro">
 </p>
 
@@ -25,7 +25,7 @@ Application mobile Android (React Native + Expo + TypeScript), en français, qui
 1. [Ce que fait l'appli](#1-ce-que-fait-lappli)
 2. [Installer / mettre à jour l'APK](#2-installer--mettre-à-jour-lapk)
 3. [Utilisation pas à pas](#3-utilisation-pas-à-pas)
-4. [Le menu agenda (en haut à droite)](#4-le-menu-agenda-en-haut-à-droite)
+4. [Les Réglages (en haut à droite)](#4-les-réglages-en-haut-à-droite)
 5. [Utiliser l'appli sans compte Google](#5-utiliser-lappli-sans-compte-google)
 6. [Notifications](#6-notifications)
 7. [Mes vagues (accordéons) et doublons](#7-mes-vagues-accordéons-et-doublons)
@@ -102,7 +102,7 @@ votre expérience (voir §11).
 > nouvelles vagues utilisent le calendrier ci-dessus. Pour qu'un ancien lot suive le nouveau
 > calendrier, supprimez-le (en supprimant aussi ses événements) et ajoutez-le à nouveau.
 
-Selon l'**agenda de destination** choisi dans le menu 📅 :
+Selon l'**agenda de destination** choisi dans le Réglages ⚙ :
 
 - **Un agenda Google** → 4 événements « journée entière » sont écrits dans l'agenda du
   téléphone, avec un rappel à 6h00 le jour même. Android les envoie vers Google Agenda et
@@ -129,7 +129,7 @@ cailles mises en incubateur ensemble).
 
 ## 2. Installer / mettre à jour l'APK
 
-Fichier à installer : **`dist/Eier-1.4.0.apk`** (Android 7.0 ou plus récent).
+Fichier à installer : **`dist/Eier-1.4.1.apk`** (Android 7.0 ou plus récent).
 
 1. Copiez l'APK sur le téléphone (câble USB, Google Drive, e-mail à vous-même…).
 2. Ouvrez-le depuis l'application **Fichiers** (ou la notification de téléchargement).
@@ -138,12 +138,12 @@ Fichier à installer : **`dist/Eier-1.4.0.apk`** (Android 7.0 ou plus récent).
    **Installer quand même**.
 4. Appuyez sur **Installer** (ou **Mettre à jour** si une version précédente est installée).
 
-**Mise à jour depuis une version précédente :** installez simplement la 1.4.0 par-dessus. **Vos
+**Mise à jour depuis une version précédente :** installez simplement la 1.4.1 par-dessus. **Vos
 vagues sont conservées.** Les vagues créées avant la 1.2 sont considérées comme des vagues de
 **poule** (seule espèce gérée jusque-là) ; celles de la 1.0 reçoivent aussi leurs notifications
 du jour J au premier lancement.
 
-> Depuis un ordinateur, avec le débogage USB : `adb install -r dist/Eier-1.4.0.apk`
+> Depuis un ordinateur, avec le débogage USB : `adb install -r dist/Eier-1.4.1.apk`
 
 ---
 
@@ -155,7 +155,7 @@ du jour J au premier lancement.
    utiliser l'appli sans compte Google — voir §5).
 2. Sur Android 13 et plus, Android demande l'autorisation d'**envoyer des notifications** →
    *Autoriser* (indispensable pour être prévenu le jour J).
-3. Si des agendas existent, le **menu 📅** s'ouvre : choisissez votre agenda Google
+3. Si des agendas existent, les **Réglages ⚙** s'ouvrent : choisissez votre agenda Google
    (votre adresse Gmail) ou **Sans agenda**. Ce choix est mémorisé.
 
 ### Ajouter une vague
@@ -177,25 +177,26 @@ du jour J au premier lancement.
 
 ### Mode sombre
 
-Le bouton 🌙 **sous le bouton agenda** (en haut à droite) bascule en **mode sombre** (bruns
-chauds, pratique pour mirer la nuit sans être ébloui) ; ☀️ revient au mode clair. Le choix
-est mémorisé. Tant que vous n'y avez pas touché, l'appli suit le réglage clair/sombre du
-téléphone.
+Dans les **Réglages ⚙** → *Apparence* : **Automatique** (suit le réglage clair/sombre du
+téléphone, par défaut), **Clair** ou **Sombre** (bruns chauds, pratique pour mirer la nuit
+sans être ébloui). Le choix est mémorisé.
 
 ---
 
-## 4. Le menu agenda (en haut à droite)
+## 4. Les Réglages (en haut à droite)
 
-L'icône 📅 en haut à droite ouvre un menu déroulant. Une pastille de couleur sur l'icône
-indique l'agenda actif (grise = sans agenda).
+Le bouton **⚙** en haut à droite ouvre les Réglages :
 
-| Élément du menu | Rôle |
-|---|---|
-| **Liste des agendas** | Tous les agendas modifiables du téléphone, comptes **Google** en premier. Touchez-en un pour **changer de compte**. Une coche ✓ marque l'agenda actif. |
-| **Sans agenda** | Garder les vagues dans l'appli uniquement (voir §5). |
-| **Ajouter un compte Google** | Ouvre l'écran Android *Ajouter un compte*. En revenant dans Eier, le nouveau compte apparaît dans la liste. |
-| **Autoriser l'accès à l'agenda** | Affiché si l'accès a été refusé. Si vous aviez coché « Ne plus demander », l'appli propose d'ouvrir les Paramètres. |
-| **Exporter mes vagues (.ics)** | Crée **un seul fichier** avec toutes vos vagues et ouvre le menu de partage Android. |
+| Section | Élément | Rôle |
+|---|---|---|
+| **Agenda de destination** | Liste des agendas | Tous les agendas modifiables du téléphone, comptes **Google** en premier. Touchez-en un pour **changer de compte** ; une coche ✓ marque l'agenda actif. |
+| | **Sans agenda** | Garder les vagues dans l'appli uniquement (voir §5). |
+| | **Ajouter un compte Google** | Ouvre l'écran Android *Ajouter un compte*. En revenant dans Eier, le nouveau compte apparaît dans la liste. |
+| | **Autoriser l'accès à l'agenda** | Affiché si l'accès a été refusé. Si vous aviez coché « Ne plus demander », l'appli propose d'ouvrir les Paramètres. |
+| **Rappels** | **Heure de la notification** | L'heure du rappel le jour de chaque étape (**6h00** par défaut). Touchez pour choisir une autre heure (ex. 18h30) : les notifications de l'appli **et** les rappels des événements d'agenda de toutes vos vagues sont aussitôt déplacés. |
+| | **Activer les notifications** | Affiché si les notifications sont refusées. |
+| **Apparence** | Automatique / Clair / Sombre | Voir « Mode sombre » ci-dessus. |
+| **Sauvegarde** | **Exporter mes vagues (.ics)** | Crée **un seul fichier** avec toutes vos vagues et ouvre le menu de partage Android. |
 
 Changer d'agenda n'affecte que les **prochaines** vagues ; les vagues déjà ajoutées restent
 dans l'agenda où elles ont été écrites.
@@ -204,14 +205,14 @@ dans l'agenda où elles ont été écrites.
 
 ## 5. Utiliser l'appli sans compte Google
 
-Choisissez **Sans agenda** dans le menu 📅 (c'est aussi le mode automatique si vous refusez
+Choisissez **Sans agenda** dans le Réglages ⚙ (c'est aussi le mode automatique si vous refusez
 l'accès à l'agenda). Alors :
 
 - les vagues sont enregistrées **dans l'appli** (pastille « Dans l'appli ») ;
 - vous recevez quand même les **notifications du jour J** ;
 - pour les mettre dans Google Agenda vous-même :
   - **une vague** : dépliez-la → **Exporter .ics** ;
-  - **toutes les vagues** : menu 📅 → **Exporter mes vagues (.ics)**.
+  - **toutes les vagues** : Réglages ⚙ → **Exporter mes vagues (.ics)**.
 
 Le fichier `.ics` contient des événements journée entière avec une alarme à 6h00. Ensuite :
 
@@ -234,7 +235,7 @@ Applis → Eier → Notifications) :
 
 | Canal | Quand | Exemple |
 |---|---|---|
-| **Rappels d'incubation** | À **6h00 le jour de chaque étape** | « 🔦 Mirage 1 aujourd'hui — Lot 29/11/2026 — J7 de l'incubation. » |
+| **Rappels d'incubation** | Le jour de chaque étape, à **6h00** ou à l'heure choisie dans les Réglages | « 🔦 Mirage 1 aujourd'hui — Lot 29/11/2026 — J7 de l'incubation. » |
 | **Synchronisation agenda** | Quand Google a confirmé la réception des 4 événements | « ✅ Vague synchronisée — Lot 29/11/2026 : les 4 étapes sont dans « vous@gmail.com ». » |
 
 **Rappels du jour J (hors connexion).** Ils sont programmés dans le téléphone lui-même
@@ -254,6 +255,11 @@ fonctionner en arrière-plan / désactivez l'optimisation de batterie pour Eier,
 que font certains téléphones quand on la balaie des applis récentes ou via leur nettoyeur.
 Eier reprogramme donc **tous** ses rappels à chaque ouverture et à chaque passage de sa tâche
 de fond : ouvrir l'appli de temps en temps suffit à tout remettre en place.
+
+**Changer l'heure.** Réglages ⚙ → *Rappels* → **Heure de la notification**. Eier reprogramme
+aussitôt les notifications de toutes les vagues et déplace le rappel de leurs événements
+d'agenda (si l'accès à l'agenda est refusé à ce moment-là, c'est fait à la prochaine ouverture
+qui l'autorise). Les prochains fichiers `.ics` utilisent aussi cette heure.
 
 Dans chaque lot déplié, une ligne indique l'état : *🔔 Notification Eier à 6h00 le jour de
 chaque étape à venir*, ou *🔕 Pas de notification Eier programmée* si les notifications sont
@@ -319,9 +325,9 @@ ou videz ses données.
 |---|---|
 | Pas de notification à 6h | Paramètres → Applis → Eier → Notifications : autorisées ? Désactivez l'optimisation de batterie pour Eier si votre téléphone (Xiaomi, Huawei, Oppo…) bloque les alarmes des applis. Un bandeau 🔕 dans l'appli signale si les notifications sont coupées. |
 | Reste en « Synchro en attente » | Vérifiez Internet et Paramètres → Comptes → Google → *Synchroniser l'agenda*. La pastille passe au vert dès que Google a reçu les événements. |
-| Mon compte Google n'apparaît pas dans le menu | Menu 📅 → *Ajouter un compte Google*, puis vérifiez que la synchro **Agenda** est activée pour ce compte. |
-| « Accès non autorisé » | Menu 📅 → *Autoriser l'accès à l'agenda* (ou Paramètres → Applis → Eier → Autorisations → Agenda). |
-| Les événements sont sur le téléphone mais pas sur l'ordinateur | Vous avez choisi un agenda local (« Téléphone »). Choisissez l'agenda portant votre adresse Gmail dans le menu 📅. |
+| Mon compte Google n'apparaît pas dans le menu | Réglages ⚙ → *Ajouter un compte Google*, puis vérifiez que la synchro **Agenda** est activée pour ce compte. |
+| « Accès non autorisé » | Réglages ⚙ → *Autoriser l'accès à l'agenda* (ou Paramètres → Applis → Eier → Autorisations → Agenda). |
+| Les événements sont sur le téléphone mais pas sur l'ordinateur | Vous avez choisi un agenda local (« Téléphone »). Choisissez l'agenda portant votre adresse Gmail dans le Réglages ⚙. |
 | Doublon dans l'agenda | Dépliez la vague en trop → Supprimer → *Supprimer de l'agenda*. |
 
 ---
@@ -453,7 +459,7 @@ d'une fenêtre, et `plan(durée)` applique la règle ⅓ / ⅔ / éclosion − 3
 
 Dans [`src/lib/stages.ts`](src/lib/stages.ts) :
 
-- **Heure des rappels** : `REMINDER_HOUR = 6`.
+- **Heure des rappels par défaut** : `DEFAULT_REMINDER_MINUTES = 6 * 60` (l'utilisateur la change dans les Réglages, stockée par `src/lib/settings.ts`).
 - **Noms des étapes** : tableau `STAGE_DEFS`.
 - **Format du titre** : fonction `eventTitle`.
 
@@ -477,7 +483,7 @@ Textes des notifications :
 
 ```
 eier/
-├── App.tsx                       # Écran principal : en-tête + bouton menu 📅, date J0, ajout, Mes vagues
+├── App.tsx                       # Écran principal : en-tête + bouton Réglages ⚙, date J0, ajout, Mes vagues
 ├── index.ts                      # Point d'entrée (charge aussi la définition de la tâche de fond)
 ├── app.json                      # Config Expo : nom, package app.eier.incubation, permissions, plugins
 ├── plugins/withReleaseSigning.js # Signature release avec votre clé
@@ -487,14 +493,15 @@ eier/
 ├── src/
 │   ├── theme.ts                  # Palettes clair/sombre, Nunito, choix du thème mémorisé
 │   ├── components/
-│   │   ├── AccountMenu.tsx       # Menu déroulant agenda / compte / export
 │   │   ├── AddedSheet.tsx        # Feuille de confirmation après l'ajout d'une vague
+│   │   ├── SettingsSheet.tsx     # Réglages : agenda, heure de la notification, apparence, export
 │   │   ├── SpeciesIcon.tsx       # Icône SVG d'une espèce (react-native-svg)
 │   │   ├── SpeciesPicker.tsx     # Carte « Espèce » + feuille de choix en tuiles
 │   │   ├── WaveCard.tsx          # Accordéon d'une vague
 │   │   └── ui.tsx                # Text / TextInput en Nunito
 │   └── lib/
 │       ├── species.ts            # Catalogue des 25 espèces et de leurs jours clés
+│       ├── settings.ts           # Réglages mémorisés (heure de la notification)
 │       ├── speciesIcons.ts       # Icônes SVG des espèces (GÉNÉRÉ par tools/species-icons)
 │       ├── stages.ts             # Étapes, calcul des dates (jours civils, sans souci de fuseau)
 │       ├── calendar.ts           # Permission, liste des agendas, création/suppression d'événements
@@ -506,7 +513,7 @@ eier/
 │   └── fonts/                    # Nunito 400 → 900 (licence OFL)
 ├── tools/species-icons/          # Dessins des 25 oiseaux + générateur des icônes
 ├── docs/                         # Captures d'écran
-└── dist/Eier-1.4.0.apk           # APK release signé (non versionné dans Git)
+└── dist/Eier-1.4.1.apk           # APK release signé (non versionné dans Git)
 ```
 
 **Points techniques**
@@ -564,7 +571,7 @@ eier/
 
 - Mise à jour 1.0 → 1.1.0 par-dessus : le lot existant est conservé et migré, et ses 4 rappels
   sont programmés (vérifié dans `dumpsys alarm` : 6, 13, 17 et 20 déc. à 08:00).
-- Menu 📅 : liste des agendas (Google en premier), changement de compte, « Sans agenda »,
+- Réglages ⚙ : liste des agendas (Google en premier), changement de compte, « Sans agenda »,
   export.
 - Agenda de type Google : 4 événements créés (`dirty=1`), puis synchro serveur simulée
   (`_sync_id` renseigné, `dirty=0`) → notification « ✅ Vague synchronisée » et pastille
@@ -581,6 +588,9 @@ fond déclenchée naturellement par Android après 15 min.
 
 ## 13. Historique des versions
 
+- **1.4.1** : bouton **Réglages ⚙** à la place du bouton agenda : on y gère l'agenda, le mode
+  sombre (Automatique / Clair / Sombre) et la nouvelle **heure de la notification** réglable
+  (6h00 par défaut), appliquée aux notifications et aux rappels d'agenda de toutes les vagues.
 - **1.4.0** : nouvelle police **Nunito** ; **icônes dessinées pour les 25 espèces** (l'oiseau
   sort d'un œuf de la couleur de son espèce) à la place des emoji ; choix de l'espèce **en
   tuiles** avec recherche et filtres par famille ; **feuille de confirmation** après l'ajout

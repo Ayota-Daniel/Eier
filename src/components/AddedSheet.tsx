@@ -5,7 +5,7 @@
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
-import { REMINDER_HOUR, compareDays, dayFromDate, formatDay, formatDayShort, planWave } from '../lib/stages';
+import { compareDays, dayFromDate, formatDay, formatDayShort, planWave } from '../lib/stages';
 import type { Wave } from '../lib/storage';
 import { speciesForWave } from '../lib/species';
 import { themedStyles, useTheme } from '../theme';
@@ -14,6 +14,8 @@ import { Text } from './ui';
 
 type Props = {
   wave: Wave | null;
+  /** Heure de la notification, ex. « 6h00 ». */
+  reminderLabel: string;
   /** « Google Agenda · eleveur@gmail.com », « Agenda · Personnel »… */
   whereLabel: string;
   onClose: () => void;
@@ -21,7 +23,7 @@ type Props = {
   onExport: () => void;
 };
 
-export function AddedSheet({ wave, whereLabel, onClose, onShowLot, onExport }: Props) {
+export function AddedSheet({ wave, reminderLabel, whereLabel, onClose, onShowLot, onExport }: Props) {
   const s = useStyles();
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
@@ -75,7 +77,7 @@ export function AddedSheet({ wave, whereLabel, onClose, onShowLot, onExport }: P
             <Info icon={local ? 'cellphone' : 'calendar-blank-outline'} text={local ? "Dans l'appli uniquement : exportez-la pour l'ajouter à Google Agenda" : `Dans ${whereLabel}`} />
             <Info
               icon={reminders ? 'bell-outline' : 'bell-off-outline'}
-              text={reminders ? `Rappel à ${REMINDER_HOUR}h00 le jour de chaque étape, même sans Internet` : 'Notifications désactivées : pas de rappel de l’appli'}
+              text={reminders ? `Rappel à ${reminderLabel} le jour de chaque étape, même sans Internet` : 'Notifications désactivées : pas de rappel de l’appli'}
             />
             {wave.sync === 'pending' && (
               <Info icon="cloud-upload-outline" text="Vous serez prévenu dès que Google Agenda sera synchronisé" />

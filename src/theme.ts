@@ -91,36 +91,37 @@ export const DARK: Palette = {
 export const FONT = 'Nunito';
 
 type Mode = 'light' | 'dark';
+/** Choix de l'utilisateur : suivre le téléphone, ou forcer clair / sombre. */
+export type ThemePref = 'system' | Mode;
 const KEY_THEME = 'eier.theme.v1';
 
-type ThemeValue = { c: Palette; mode: Mode; toggle: () => void };
-const ThemeCtx = createContext<ThemeValue>({ c: LIGHT, mode: 'light', toggle: () => {} });
+type ThemeValue = { c: Palette; mode: Mode; pref: ThemePref; setPref: (p: ThemePref) => void };
+const ThemeCtx = createContext<ThemeValue>({ c: LIGHT, mode: 'light', pref: 'system', setPref: () => {} });
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const system = useColorScheme();
-  const [saved, setSaved] = useState<Mode | null>(null);
+  const [pref, setPrefState] = useState<ThemePref>('system');
 
   useEffect(() => {
     AsyncStorage.getItem(KEY_THEME)
       .then((v) => {
         if (v === 'light' || v === 'dark') {
-          setSaved(v);
+          setPrefState(v);
           Appearance.setColorScheme(v); // boîtes de dialogue Android (date, alertes) au même thème
         }
       })
       .catch(() => {});
   }, []);
 
-  const mode: Mode = saved ?? (system === 'dark' ? 'dark' : 'light');
+  const mode: Mode = pref === 'system' ? (system === 'dark' ? 'dark' : 'light') : pref;
 
-  const toggle = useCallback(() => {
-    const next: Mode = mode === 'dark' ? 'light' : 'dark';
-    setSaved(next);
-    Appearance.setColorScheme(next);
-    AsyncStorage.setItem(KEY_THEME, next).catch(() => {});
-  }, [mode]);
+  const setPref = useCallback((p: ThemePref) => {
+    setPrefState(p);
+    Appearance.setColorScheme(p === 'system' ? 'unspecified' : p);
+    (p === 'system' ? AsyncStorage.removeItem(KEY_THEME) : AsyncStorage.setItem(KEY_THEME, p)).catch(() => {});
+  }, []);
 
-  const value = useMemo(() => ({ c: mode === 'dark' ? DARK : LIGHT, mode, toggle }), [mode, toggle]);
+  const value = useMemo(() => ({ c: mode === 'dark' ? DARK : LIGHT, mode, pref, setPref }), [mode, pref, setPref]);
   return createElement(ThemeCtx.Provider, { value }, children);
 }
 

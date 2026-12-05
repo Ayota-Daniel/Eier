@@ -46,6 +46,11 @@ export type Wave = {
   notificationIds?: string[];
   /** Heure des rappels (notifications + alarmes d'agenda) au moment de leur programmation. Absent = 8h (≤ 1.2.1). */
   reminderHour?: number;
+  /**
+   * Heure (minutes après minuit) du rappel posé sur les événements d'agenda de la vague.
+   * Absent : `reminderHour` × 60 (1.3.x), ou 8h00 avant la 1.3.0.
+   */
+  reminderMinutes?: number;
   sync: SyncState;
   syncedAt?: string;
   exportedAt?: string;

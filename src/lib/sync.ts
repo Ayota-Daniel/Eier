@@ -13,7 +13,7 @@ import * as BackgroundTask from 'expo-background-task';
 import { getEventsSyncStatus, requestCalendarSync } from '../../modules/eier-sync';
 import { cancelAllReminders, cancelReminders, notificationsAllowed, notifySynced, scheduleWaveReminders } from './notifications';
 import { setEventsReminder } from './calendar';
-import { REMINDER_HOUR } from './stages';
+import { getReminderMinutes } from './settings';
 import { Wave, loadHistory, saveHistory } from './storage';
 import { speciesForWave } from './species';
 
@@ -91,31 +91,39 @@ export function rearmReminders(): Promise<Wave[]> {
 async function rearmRemindersNow(): Promise<Wave[]> {
   const history = await loadHistory();
   const allowed = await notificationsAllowed();
+  const minutes = await getReminderMinutes();
   if (allowed) await cancelAllReminders();
   for (const w of history) {
-    w.notificationIds = allowed ? await scheduleWaveReminders(w.j0, speciesForWave(w)) : [];
+    w.notificationIds = allowed ? await scheduleWaveReminders(w.j0, speciesForWave(w), minutes) : [];
   }
   return saveHistory(history);
 }
 
-/**
- * Met à REMINDER_HOUR l'alarme des événements d'agenda des vagues créées avec une autre heure
- * (8h avant la 1.3.0). Nécessite l'accès à l'agenda ; sinon réessayé au prochain lancement.
- */
-export function applyReminderHour(calendarGranted: boolean): Promise<Wave[] | null> {
-  return serial(() => applyReminderHourNow(calendarGranted));
+/** Heure de rappel posée sur les événements d'agenda d'une vague (minutes après minuit). */
+export function waveReminderMinutes(w: Wave): number {
+  return w.reminderMinutes ?? (w.reminderHour ?? 8) * 60;
 }
 
-async function applyReminderHourNow(calendarGranted: boolean): Promise<Wave[] | null> {
+/**
+ * Met l'alarme des événements d'agenda à l'heure choisie dans les Réglages, pour les vagues
+ * créées avec une autre heure (8h avant la 1.3.0, ou heure changée depuis). Nécessite l'accès
+ * à l'agenda ; sinon réessayé au prochain lancement.
+ */
+export function applyReminderTime(calendarGranted: boolean): Promise<Wave[] | null> {
+  return serial(() => applyReminderTimeNow(calendarGranted));
+}
+
+async function applyReminderTimeNow(calendarGranted: boolean): Promise<Wave[] | null> {
   const history = await loadHistory();
+  const minutes = await getReminderMinutes();
   let changed = false;
   for (const w of history) {
-    if ((w.reminderHour ?? 8) === REMINDER_HOUR) continue;
+    if (waveReminderMinutes(w) === minutes) continue;
     if (w.destination === 'calendar' && w.events.length > 0) {
       if (!calendarGranted) continue;
-      await setEventsReminder(w.events.map((e) => e.eventId));
+      await setEventsReminder(w.events.map((e) => e.eventId), minutes);
     }
-    w.reminderHour = REMINDER_HOUR;
+    w.reminderMinutes = minutes;
     changed = true;
   }
   return changed ? saveHistory(history) : null;

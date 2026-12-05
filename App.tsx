@@ -20,13 +20,15 @@ import * as SystemUI from 'expo-system-ui';
 
 import {
   Day,
-  REMINDER_HOUR,
   dayFromDate,
   dayKey,
   dayToLocalDate,
   formatDay,
   formatDayLong,
+  formatTime,
+  DEFAULT_REMINDER_MINUTES,
 } from './src/lib/stages';
+import { getReminderMinutes, setReminderMinutes } from './src/lib/settings';
 import {
   CalendarOption,
   addWaveToCalendar,
@@ -60,10 +62,10 @@ import {
   registerSyncTask,
   removeReminders,
   rearmReminders,
-  applyReminderHour,
+  applyReminderTime,
 } from './src/lib/sync';
 import { requestCalendarSync } from './modules/eier-sync';
-import { AccountMenu } from './src/components/AccountMenu';
+import { SettingsSheet } from './src/components/SettingsSheet';
 import { SpeciesCard, SpeciesSheet } from './src/components/SpeciesPicker';
 import { DEFAULT_SPECIES_ID, Species, getSpecies, shortName, speciesForWave } from './src/lib/species';
 import { WaveCard } from './src/components/WaveCard';
@@ -84,7 +86,7 @@ export default function App() {
 }
 
 function Main() {
-  const { c: C, mode, toggle: toggleTheme } = useTheme();
+  const { c: C, mode } = useTheme();
   const s = useStyles();
   const [j0, setJ0] = useState<Day>(() => dayFromDate(new Date()));
   const [showPicker, setShowPicker] = useState(false);
@@ -95,6 +97,7 @@ function Main() {
   const [dest, setDest] = useState<Destination | null>(null);
   const [calendars, setCalendars] = useState<CalendarOption[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [reminderMin, setReminderMin] = useState(DEFAULT_REMINDER_MINUTES);
   const [history, setHistory] = useState<Wave[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -152,6 +155,7 @@ function Main() {
     (async () => {
       await setupNotifications();
       setHistory(await loadHistory());
+      setReminderMin(await getReminderMinutes());
       const lastSp = await loadLastSpecies();
       if (lastSp) setSpeciesId(getSpecies(lastSp).id);
       const saved = await loadDestination();
@@ -174,8 +178,8 @@ function Main() {
       if (!saved && granted && list.length > 0) setMenuOpen(true); // choisir son compte
       if (!saved && !granted) setDest({ kind: 'local' });
 
-      // Heure de rappel changée (8h → 6h en 1.3.0) : alarmes des événements d'agenda existants
-      await applyReminderHour(granted);
+      // Heure de rappel changée (8h → 6h en 1.3.0, ou dans les Réglages) : alarmes d'agenda existantes
+      await applyReminderTime(granted);
       // Réarmer toutes les notifications (Android peut les avoir effacées)
       setHistory(await rearmReminders());
 
@@ -199,7 +203,7 @@ function Main() {
         await refreshCalendars();
       }
       // Notifications ou agenda autorisés entre-temps, alarmes effacées : tout réarmer
-      await applyReminderHour(res);
+      await applyReminderTime(res);
       await rearmReminders();
       const r = await checkPendingSyncs();
       setHistory(r.history);
@@ -235,9 +239,26 @@ function Main() {
 
   const onChoose = async (d: Destination) => {
     await saveDestination(d);
+    if (!dest) setMenuOpen(false); // premier choix : on revient tout de suite à l'écran principal
     setDest(d);
-    setMenuOpen(false);
     Haptics.selectionAsync();
+  };
+
+  const enableNotifications = async () => {
+    const r = await askNotificationPermission();
+    setNotifOk(r.granted);
+    if (r.granted) setHistory(await rearmReminders());
+    else if (!r.canAskAgain) openSettings('Les notifications');
+  };
+
+  // ---- Heure de la notification ------------------------------------------------
+  const onReminderChange = async (m: number) => {
+    if (m === reminderMin) return;
+    await setReminderMinutes(m);
+    setReminderMin(m);
+    Haptics.selectionAsync();
+    await applyReminderTime(perm === 'granted'); // alarmes des événements d'agenda
+    setHistory(await rearmReminders()); // notifications de l'appli
   };
 
   const onAddAccount = async () => {
@@ -290,12 +311,12 @@ function Main() {
       j0,
       speciesId: species.id,
       days: species.days,
-      reminderHour: REMINDER_HOUR,
+      reminderMinutes: reminderMin,
       until: species.until,
       addedAt: new Date().toISOString(),
       destination: 'local',
       events: [],
-      notificationIds: await scheduleWaveReminders(j0, species),
+      notificationIds: await scheduleWaveReminders(j0, species, reminderMin),
       sync: 'local',
     };
     await saveWave(wave);
@@ -304,7 +325,7 @@ function Main() {
   };
 
   const addToCalendar = async (d: Extract<Destination, { kind: 'calendar' }>) => {
-    const events = await addWaveToCalendar(d.id, j0, species);
+    const events = await addWaveToCalendar(d.id, j0, species, reminderMin);
     let accountType: string | null = null;
     try {
       accountType = await requestCalendarSync(d.id); // envoi immédiat vers Google
@@ -317,7 +338,7 @@ function Main() {
       j0,
       speciesId: species.id,
       days: species.days,
-      reminderHour: REMINDER_HOUR,
+      reminderMinutes: reminderMin,
       until: species.until,
       addedAt: new Date().toISOString(),
       destination: 'calendar',
@@ -325,7 +346,7 @@ function Main() {
       calendarTitle: d.title,
       calendarAccount: d.account,
       events,
-      notificationIds: await scheduleWaveReminders(j0, species),
+      notificationIds: await scheduleWaveReminders(j0, species, reminderMin),
       sync: accountType === 'LOCAL' ? 'device' : 'pending',
     };
     await saveWave(wave);
@@ -428,39 +449,19 @@ function Main() {
           <Text style={s.title}>Eier</Text>
           <Text style={s.subtitle}>Rappels d’incubation</Text>
         </View>
-        <View style={s.headBtns}>
         <Pressable
           onPress={async () => {
             if (perm === 'granted') await refreshCalendars();
+            setNotifOk(await notificationsAllowed());
             setMenuOpen(true);
           }}
-          style={({ pressed }) => [s.calBtn, pressed && s.pressed]}
+          style={({ pressed }) => [s.settingsBtn, pressed && s.pressed]}
           accessibilityRole="button"
-          accessibilityLabel={`Agenda : ${destLabel}. Ouvrir le menu.`}
+          accessibilityLabel="Réglages : agenda, heure de la notification, mode sombre"
           hitSlop={8}
         >
-          <Icon name={dest?.kind === 'calendar' ? 'calendar-account' : 'calendar-blank-outline'} size={28} color={C.text} />
-          <View
-            style={[
-              s.calBadge,
-              { backgroundColor: dest?.kind === 'calendar' ? (dest.color ?? C.primary) : C.muted },
-            ]}
-          />
+          <Icon name="cog-outline" size={28} color={C.text} />
         </Pressable>
-        <Pressable
-          onPress={() => {
-            Haptics.selectionAsync();
-            toggleTheme();
-          }}
-          style={({ pressed }) => [s.themeBtn, pressed && s.pressed]}
-          accessibilityRole="switch"
-          accessibilityState={{ checked: mode === 'dark' }}
-          accessibilityLabel="Mode sombre"
-          hitSlop={6}
-        >
-          <Icon name={mode === 'dark' ? 'white-balance-sunny' : 'weather-night'} size={22} color={C.text} />
-        </Pressable>
-        </View>
       </View>
 
       <ScrollView ref={scrollRef} contentContainerStyle={s.scroll}>
@@ -521,11 +522,7 @@ function Main() {
 
         {!notifOk && (
           <Pressable
-            onPress={async () => {
-              const r = await askNotificationPermission();
-              setNotifOk(r.granted);
-              if (!r.granted && !r.canAskAgain) openSettings('Les notifications');
-            }}
+            onPress={enableNotifications}
             style={s.notifWarn}
           >
             <Icon name="bell-off-outline" size={22} color={C.warnText} />
@@ -549,6 +546,7 @@ function Main() {
             >
               <WaveCard
                 wave={w}
+                reminderLabel={formatTime(reminderMin)}
                 today={today}
                 expanded={expanded.has(w.id)}
                 onToggle={() => toggle(w.id)}
@@ -574,6 +572,7 @@ function Main() {
 
       <AddedSheet
         wave={added}
+        reminderLabel={formatTime(reminderMin)}
         whereLabel={
           added?.destination === 'calendar'
             ? `${isGoogleType(calendars.find((x) => x.id === added.calendarId)?.accountType) ? 'Google Agenda' : "l'agenda"} · ${added.calendarAccount || added.calendarTitle || ''}`
@@ -595,7 +594,7 @@ function Main() {
         }}
       />
 
-      <AccountMenu
+      <SettingsSheet
         visible={menuOpen}
         onClose={() => setMenuOpen(false)}
         permission={perm}
@@ -609,6 +608,10 @@ function Main() {
           setMenuOpen(false);
           exportWaves(history);
         }}
+        reminderMinutes={reminderMin}
+        onReminderChange={onReminderChange}
+        notificationsOn={notifOk}
+        onEnableNotifications={enableNotifications}
       />
     </SafeAreaView>
   );
@@ -621,18 +624,7 @@ const useStyles = themedStyles((C) => ({
   logo: { fontSize: 40 },
   title: { fontSize: 32, fontWeight: '800', color: C.text, letterSpacing: -0.5 },
   subtitle: { fontSize: 15, color: C.muted, marginTop: -2 },
-  headBtns: { alignItems: 'center', gap: 10 },
-  themeBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    backgroundColor: C.card,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  calBtn: {
+  settingsBtn: {
     width: 56,
     height: 56,
     borderRadius: 18,
@@ -644,16 +636,6 @@ const useStyles = themedStyles((C) => ({
     shadowOpacity: 0.08,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 2 },
-  },
-  calBadge: {
-    position: 'absolute',
-    top: 10,
-    right: 10,
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    borderWidth: 2,
-    borderColor: C.card,
   },
 
   label: {

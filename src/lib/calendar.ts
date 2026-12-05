@@ -13,7 +13,6 @@ import {
 } from 'expo-calendar';
 import {
   Day,
-  REMINDER_HOUR,
   eventDescription,
   planWave,
 } from './stages';
@@ -88,7 +87,12 @@ export type CreatedEvent = { stageKey: string; eventId: string };
  * Crée les 4 événements de la vague. En cas d'échec en cours de route,
  * les événements déjà créés sont supprimés (pas de vague à moitié ajoutée).
  */
-export async function addWaveToCalendar(calendarId: string, j0: Day, species: Species): Promise<CreatedEvent[]> {
+export async function addWaveToCalendar(
+  calendarId: string,
+  j0: Day,
+  species: Species,
+  reminderMinutes: number,
+): Promise<CreatedEvent[]> {
   const calendar = await ExpoCalendar.get(calendarId);
   const created: CreatedEvent[] = [];
   const createdObjs: ExpoCalendarEvent[] = [];
@@ -102,8 +106,8 @@ export async function addWaveToCalendar(calendarId: string, j0: Day, species: Sp
         allDay: true,
         ...bounds,
         // Pour un événement journée entière, le décalage est compté depuis
-        // minuit le jour même : +360 min = rappel à 6h00 le matin de l'étape.
-        alarms: [{ relativeOffset: REMINDER_HOUR * 60 }],
+        // minuit le jour même : +360 min = rappel à 6h00 le jour de l'étape.
+        alarms: [{ relativeOffset: reminderMinutes }],
       });
       createdObjs.push(obj);
       created.push({ stageKey: ev.stage.key, eventId: obj.id });
@@ -122,14 +126,14 @@ export async function addWaveToCalendar(calendarId: string, j0: Day, species: Sp
 }
 
 /**
- * Met le rappel des événements existants à REMINDER_HOUR (ex. après passage de 8h à 6h).
+ * Met le rappel des événements existants à une nouvelle heure (minutes après minuit).
  * Les événements supprimés à la main sont ignorés.
  */
-export async function setEventsReminder(eventIds: string[]): Promise<void> {
+export async function setEventsReminder(eventIds: string[], reminderMinutes: number): Promise<void> {
   for (const id of eventIds) {
     try {
       const ev = await ExpoCalendarEvent.get(id);
-      await ev.update({ alarms: [{ relativeOffset: REMINDER_HOUR * 60 }] });
+      await ev.update({ alarms: [{ relativeOffset: reminderMinutes }] });
     } catch {
       // Événement supprimé de l'agenda : rien à faire.
     }

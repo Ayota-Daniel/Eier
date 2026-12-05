@@ -4,7 +4,7 @@
  */
 import { Pressable, StyleSheet, View } from 'react-native';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
-import { Day, REMINDER_HOUR, compareDays, daysBetween, formatDay, formatDayShort, nextStage, planWave } from '../lib/stages';
+import { Day, compareDays, daysBetween, formatDay, formatDayShort, nextStage, planWave } from '../lib/stages';
 import type { SyncState, Wave } from '../lib/storage';
 import { speciesForWave } from '../lib/species';
 import { Palette, themedStyles, useTheme } from '../theme';
@@ -13,6 +13,8 @@ import { Text } from './ui';
 
 type Props = {
   wave: Wave;
+  /** Heure de la notification, ex. « 6h00 ». */
+  reminderLabel: string;
   today: Day;
   expanded: boolean;
   onToggle: () => void;
@@ -34,7 +36,7 @@ function relative(n: number): string {
   return `dans ${n} j`;
 }
 
-export function WaveCard({ wave, today, expanded, onToggle, onExport, onDelete }: Props) {
+export function WaveCard({ wave, reminderLabel, today, expanded, onToggle, onExport, onDelete }: Props) {
   const species = speciesForWave(wave);
   const plan = planWave(wave.j0, species);
   const next = nextStage(wave.j0, species, today);
@@ -101,7 +103,7 @@ export function WaveCard({ wave, today, expanded, onToggle, onExport, onDelete }
             {!next
               ? '🔔 Toutes les notifications de ce lot sont passées'
               : (wave.notificationIds?.length ?? 0) > 0
-                ? `🔔 Notification Eier à ${REMINDER_HOUR}h00 le jour de chaque étape à venir`
+                ? `🔔 Notification Eier à ${reminderLabel} le jour de chaque étape à venir`
                 : '🔕 Pas de notification Eier programmée (autorisez les notifications)'}
           </Text>
           <Text style={s.info}>

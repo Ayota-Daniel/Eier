@@ -6,7 +6,6 @@ import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import {
   Day,
-  REMINDER_HOUR,
   addDays,
   dayKey,
   eventDescription,
@@ -14,6 +13,7 @@ import {
   planWave,
 } from './stages';
 import type { Species } from './species';
+import { getReminderMinutes } from './settings';
 
 /** Un lot à exporter : date J0 + espèce. */
 export type IcsLot = { j0: Day; species: Species };
@@ -53,7 +53,7 @@ function stampUtc(d: Date): string {
 }
 
 /** Un ou plusieurs lots dans un seul fichier. */
-export function buildIcs(lots: IcsLot[]): string {
+export function buildIcs(lots: IcsLot[], reminderMinutes: number): string {
   const now = stampUtc(new Date());
   const lines: string[] = [
     'BEGIN:VCALENDAR',
@@ -77,8 +77,8 @@ export function buildIcs(lots: IcsLot[]): string {
       'BEGIN:VALARM',
       'ACTION:DISPLAY',
       `DESCRIPTION:${esc(ev.title)}`,
-      // Début d'un événement journée entière = minuit ; +6h = 6h00 le matin même.
-      `TRIGGER;RELATED=START:PT${REMINDER_HOUR}H`,
+      // Début d'un événement journée entière = minuit ; +6h = 6h00 le jour même.
+      `TRIGGER;RELATED=START:PT${Math.floor(reminderMinutes / 60)}H${reminderMinutes % 60 ? `${reminderMinutes % 60}M` : ''}`,
       'END:VALARM',
       'END:VEVENT',
     );
@@ -94,7 +94,7 @@ export async function shareIcs(lots: IcsLot[]): Promise<void> {
   const file = new File(Paths.cache, name);
   if (file.exists) file.delete();
   file.create();
-  file.write(buildIcs(lots));
+  file.write(buildIcs(lots, await getReminderMinutes()));
 
   if (!(await Sharing.isAvailableAsync())) {
     throw new Error("Le partage de fichiers n'est pas disponible sur cet appareil.");

@@ -1,6 +1,6 @@
 /**
  * Notifications locales de l'appli (fonctionnent sans Internet) :
- * - un rappel à REMINDER_HOUR le jour de chaque étape ;
+ * - un rappel le jour de chaque étape, à l'heure choisie dans les Réglages (6h00 par défaut) ;
  * - une notification quand une vague est confirmée synchronisée avec Google Agenda.
  *
  * Elles sont programmées dans Android (AlarmManager) et survivent au redémarrage du téléphone.
@@ -10,6 +10,7 @@ import * as Notifications from 'expo-notifications';
 
 import { Day, formatDay, lotLabel, planWave, reminderDate } from './stages';
 import { Species, shortName } from './species';
+import { getReminderMinutes } from './settings';
 
 // AndroidImportance est réexporté via « export * » : le plugin ESLint import ne le voit pas.
 // eslint-disable-next-line import/namespace
@@ -36,7 +37,7 @@ export async function setupNotifications(): Promise<void> {
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(CHANNEL_REMINDERS, {
       name: "Rappels d'incubation",
-      description: 'Le matin de chaque étape (mirage, éclosoir, éclosion)',
+      description: 'Le jour de chaque étape (mirage, éclosoir, éclosion)',
       importance: HIGH,
       vibrationPattern: [0, 250, 150, 250],
     });
@@ -59,12 +60,13 @@ export async function askNotificationPermission(): Promise<{ granted: boolean; c
 }
 
 /** Programme les rappels des étapes à venir. Retourne les identifiants des notifications. */
-export async function scheduleWaveReminders(j0: Day, species: Species): Promise<string[]> {
+export async function scheduleWaveReminders(j0: Day, species: Species, minutes?: number): Promise<string[]> {
   await setupNotifications();
+  const at = minutes ?? (await getReminderMinutes());
   const now = Date.now();
   const ids: string[] = [];
   for (const ev of planWave(j0, species)) {
-    const when = reminderDate(ev.day);
+    const when = reminderDate(ev.day, at);
     if (when.getTime() <= now) continue; // étape déjà passée
     try {
       const id = await Notifications.scheduleNotificationAsync({

@@ -29,7 +29,15 @@ export function stagesFor(species: Species): Stage[] {
 }
 
 /** Heure du rappel le matin même de chaque étape (heure locale du téléphone). */
-export const REMINDER_HOUR = 6;
+/** Heure du rappel par défaut, en minutes après minuit (6h00). Réglable dans les Réglages. */
+export const DEFAULT_REMINDER_MINUTES = 6 * 60;
+
+/** 360 → « 6h00 », 1110 → « 18h30 ». */
+export function formatTime(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${h}h${String(m).padStart(2, '0')}`;
+}
 
 /** Jour civil, indépendant du fuseau horaire. `month` va de 1 à 12. */
 export type Day = { year: number; month: number; day: number };
@@ -118,8 +126,8 @@ export function eventDescription(stage: Stage, j0: Day, species: Species): strin
 }
 
 /** Date/heure locale du rappel pour un jour donné (ex. 6h00 le matin). */
-export function reminderDate(d: Day): Date {
-  return new Date(d.year, d.month - 1, d.day, REMINDER_HOUR, 0, 0, 0);
+export function reminderDate(d: Day, minutes: number): Date {
+  return new Date(d.year, d.month - 1, d.day, Math.floor(minutes / 60), minutes % 60, 0, 0);
 }
 
 /** Compare deux jours : <0 si a avant b, 0 si égaux, >0 si a après b. */
