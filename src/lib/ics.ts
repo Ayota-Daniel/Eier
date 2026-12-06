@@ -13,10 +13,9 @@ import {
   planWave,
 } from './stages';
 import type { Species } from './species';
-import { getReminderMinutes } from './settings';
 
 /** Un lot à exporter : date J0 + espèce. */
-export type IcsLot = { j0: Day; species: Species };
+export type IcsLot = { j0: Day; species: Species; reminderMinutes: number };
 
 /** Échappement des textes iCalendar. */
 function esc(s: string): string {
@@ -53,7 +52,7 @@ function stampUtc(d: Date): string {
 }
 
 /** Un ou plusieurs lots dans un seul fichier. */
-export function buildIcs(lots: IcsLot[], reminderMinutes: number): string {
+export function buildIcs(lots: IcsLot[]): string {
   const now = stampUtc(new Date());
   const lines: string[] = [
     'BEGIN:VCALENDAR',
@@ -64,7 +63,7 @@ export function buildIcs(lots: IcsLot[], reminderMinutes: number): string {
   ];
 
   const unique = [...new Map(lots.map((l) => [`${dayKey(l.j0)}-${l.species.id}`, l])).values()];
-  for (const { j0, species } of unique) for (const ev of planWave(j0, species)) {
+  for (const { j0, species, reminderMinutes } of unique) for (const ev of planWave(j0, species)) {
     lines.push(
       'BEGIN:VEVENT',
       `UID:eier-${dayKey(j0)}-${species.id}-${ev.stage.key}@eier.app`,
@@ -94,7 +93,7 @@ export async function shareIcs(lots: IcsLot[]): Promise<void> {
   const file = new File(Paths.cache, name);
   if (file.exists) file.delete();
   file.create();
-  file.write(buildIcs(lots, await getReminderMinutes()));
+  file.write(buildIcs(lots));
 
   if (!(await Sharing.isAvailableAsync())) {
     throw new Error("Le partage de fichiers n'est pas disponible sur cet appareil.");

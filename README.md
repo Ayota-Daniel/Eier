@@ -129,7 +129,7 @@ cailles mises en incubateur ensemble).
 
 ## 2. Installer / mettre à jour l'APK
 
-Fichier à installer : **`dist/Eier-1.4.1.apk`** (Android 7.0 ou plus récent).
+Fichier à installer : **`dist/Eier-1.4.2.apk`** (Android 7.0 ou plus récent).
 
 1. Copiez l'APK sur le téléphone (câble USB, Google Drive, e-mail à vous-même…).
 2. Ouvrez-le depuis l'application **Fichiers** (ou la notification de téléchargement).
@@ -138,12 +138,12 @@ Fichier à installer : **`dist/Eier-1.4.1.apk`** (Android 7.0 ou plus récent).
    **Installer quand même**.
 4. Appuyez sur **Installer** (ou **Mettre à jour** si une version précédente est installée).
 
-**Mise à jour depuis une version précédente :** installez simplement la 1.4.1 par-dessus. **Vos
+**Mise à jour depuis une version précédente :** installez simplement la 1.4.2 par-dessus. **Vos
 vagues sont conservées.** Les vagues créées avant la 1.2 sont considérées comme des vagues de
 **poule** (seule espèce gérée jusque-là) ; celles de la 1.0 reçoivent aussi leurs notifications
 du jour J au premier lancement.
 
-> Depuis un ordinateur, avec le débogage USB : `adb install -r dist/Eier-1.4.1.apk`
+> Depuis un ordinateur, avec le débogage USB : `adb install -r dist/Eier-1.4.2.apk`
 
 ---
 
@@ -168,10 +168,13 @@ du jour J au premier lancement.
    accents facultatifs) et des **filtres par famille** (Poules et cailles, Gibier,
    Palmipèdes, Ratites, Pigeons et cage) aident à trouver la bonne. L'appli retient la
    dernière espèce choisie ; la carte affiche aussitôt les 4 dates prévues.
-3. Appuyez sur **« Ajouter une vague d'incubation »**.
-4. Sous le bouton, une petite ligne rappelle où la vague sera enregistrée
+3. Sous la carte, **Heure du rappel** : l'heure à laquelle vous serez prévenu le jour de chaque
+   étape **de cette vague** (6h00 par défaut, ou l'heure par défaut choisie dans les Réglages).
+   Touchez-la pour en choisir une autre. Chaque vague garde son heure.
+4. Appuyez sur **« Ajouter une vague d'incubation »**.
+5. Sous le bouton, une petite ligne rappelle où la vague sera enregistrée
    (ex. *Google Agenda · vous@gmail.com* ou *Sur ce téléphone uniquement*).
-5. Une **feuille de confirmation** remonte du bas : les 4 dates, l'agenda utilisé, l'heure du
+6. Une **feuille de confirmation** remonte du bas : les 4 dates, l'agenda utilisé, l'heure du
    rappel. **Parfait** la ferme, **Voir le lot** descend jusqu'au lot (déplié dans
    **Mes vagues**) ; en mode sans agenda, **Exporter en .ics** est proposé directement.
 
@@ -193,8 +196,12 @@ Le bouton **⚙** en haut à droite ouvre les Réglages :
 | | **Sans agenda** | Garder les vagues dans l'appli uniquement (voir §5). |
 | | **Ajouter un compte Google** | Ouvre l'écran Android *Ajouter un compte*. En revenant dans Eier, le nouveau compte apparaît dans la liste. |
 | | **Autoriser l'accès à l'agenda** | Affiché si l'accès a été refusé. Si vous aviez coché « Ne plus demander », l'appli propose d'ouvrir les Paramètres. |
-| **Rappels** | **Heure de la notification** | L'heure du rappel le jour de chaque étape (**6h00** par défaut). Touchez pour choisir une autre heure (ex. 18h30) : les notifications de l'appli **et** les rappels des événements d'agenda de toutes vos vagues sont aussitôt déplacés. |
+| **Rappels** | **Heure par défaut** | L'heure proposée pour les **nouvelles** vagues (**6h00** par défaut). Les vagues existantes gardent la leur : pour en changer une, dépliez-la dans *Mes vagues* → **Modifier**. |
 | | **Activer les notifications** | Affiché si les notifications sont refusées. |
+| **Fiabilité des rappels** | **Veille en arrière-plan** | Activée par défaut. Une notification discrète (repliée, sans son ni icône dans la barre d'état) garde Eier actif pour que les rappels sonnent même appli fermée. Voir §6. |
+| | **Autoriser Eier en arrière-plan** | Ouvre la demande Android « Laisser l'appli toujours fonctionner en arrière-plan ? ». Une fois accepté, la ligne affiche *Batterie : Eier n'est pas restreint*. |
+| | **Démarrage automatique** | Seulement sur les téléphones qui ont cet écran (Tecno/Infinix/itel, Xiaomi, Oppo/Realme, Vivo, Huawei/Honor, OnePlus, Asus, Samsung) : autorisez-y Eier. |
+| | **Tester une notification** | Une notification d'essai arrive 1 minute plus tard : fermez l'appli comme d'habitude pour vérifier qu'elle arrive. |
 | **Apparence** | Automatique / Clair / Sombre | Voir « Mode sombre » ci-dessus. |
 | **Sauvegarde** | **Exporter mes vagues (.ics)** | Crée **un seul fichier** avec toutes vos vagues et ouvre le menu de partage Android. |
 
@@ -251,15 +258,44 @@ Sur certaines marques (Xiaomi, Tecno/Infinix, Huawei, Oppo…), autorisez aussi 
 fonctionner en arrière-plan / désactivez l'optimisation de batterie pour Eier, sinon un
 « nettoyeur » peut supprimer ses alarmes.
 
-**Réarmement automatique.** Android efface les alarmes d'une appli « forcée à l'arrêt » — ce
-que font certains téléphones quand on la balaie des applis récentes ou via leur nettoyeur.
-Eier reprogramme donc **tous** ses rappels à chaque ouverture et à chaque passage de sa tâche
-de fond : ouvrir l'appli de temps en temps suffit à tout remettre en place.
+**Rappels « réveil ».** Depuis la 1.4.2, les rappels sont programmés comme des réveils
+(`setAlarmClock`) : Android et les économiseurs de batterie des constructeurs ne les retardent
+pas. Conséquence visible : l'icône ⏰ apparaît dans la barre d'état tant qu'un rappel est
+programmé, et l'écran verrouillé peut afficher l'heure du prochain.
 
-**Changer l'heure.** Réglages ⚙ → *Rappels* → **Heure de la notification**. Eier reprogramme
-aussitôt les notifications de toutes les vagues et déplace le rappel de leurs événements
-d'agenda (si l'accès à l'agenda est refusé à ce moment-là, c'est fait à la prochaine ouverture
-qui l'autorise). Les prochains fichiers `.ics` utilisent aussi cette heure.
+**Appli fermée : pourquoi un rappel peut manquer.** Les rappels sonnent normalement appli
+fermée. Mais Android **efface toutes les alarmes d'une appli « arrêtée de force »**, et
+beaucoup de téléphones (Tecno/Infinix, Xiaomi, Oppo, Huawei…) le font quand on balaie l'appli
+des applis récentes ou via leur « nettoyeur ». Tant que l'appli n'est pas rouverte, plus rien
+ne peut sonner — même pas la tâche de fond. Eier se protège ainsi :
+
+1. **Veille en arrière-plan** (activée par défaut, Réglages ⚙ → *Fiabilité des rappels*) : un
+   service au premier plan qui ne fait rien d'autre qu'exister. Il affiche une notification
+   discrète « Rappels d'incubation actifs — Prochain rappel : Mirage 1 · Poule — dim. 13 déc.
+   à 6h00 », repliée en bas de la liste. Une appli qui a un tel service n'est en général pas
+   fermée par le balayage des applis récentes ni par les nettoyeurs. Aucun calcul, aucun
+   réseau, aucun réveil périodique : quasiment aucune batterie. Elle redémarre seule après un
+   redémarrage du téléphone ou une mise à jour d'Eier. Vous pouvez masquer sa notification
+   (appui long → *Désactiver* « Veille des rappels ») sans arrêter la veille.
+2. **Batterie sans restriction** et **démarrage automatique** (mêmes Réglages) : à autoriser
+   une fois. Astuce complémentaire : dans les applis récentes, **verrouillez Eier** (cadenas
+   ou appui long → *Verrouiller*) sur Tecno/Infinix/Xiaomi.
+3. **Détection des arrêts forcés** (Android 11+) : si le téléphone a quand même fermé Eier de
+   force, un encadré « Eier a été arrêté de force » s'affiche à l'ouverture suivante, avec un
+   bouton **Régler**.
+4. **Réarmement automatique** : Eier reprogramme **tous** ses rappels à chaque ouverture et à
+   chaque passage de sa tâche de fond.
+
+Pour une vague écrite dans **Google Agenda**, le rappel de l'appli Google Agenda est un filet de
+sécurité supplémentaire : il ne dépend pas d'Eier.
+
+**Une heure par vague.** Chaque vague a sa propre heure de rappel, choisie à l'ajout (ligne
+*Heure du rappel* sous la carte Espèce). Pour la changer ensuite : *Mes vagues* → dépliez le
+lot → **Modifier** à côté de « 🔔 Notification Eier à … ». Seule cette vague change : ses
+notifications et le rappel de ses événements d'agenda (si l'accès à l'agenda est refusé à ce
+moment-là, l'agenda est mis à jour à la prochaine ouverture qui l'autorise). L'export `.ics`
+utilise l'heure de chaque vague. L'heure des Réglages n'est que la valeur proposée pour les
+nouvelles vagues.
 
 Dans chaque lot déplié, une ligne indique l'état : *🔔 Notification Eier à 6h00 le jour de
 chaque étape à venir*, ou *🔕 Pas de notification Eier programmée* si les notifications sont
@@ -323,7 +359,8 @@ ou videz ses données.
 
 | Problème | Solution |
 |---|---|
-| Pas de notification à 6h | Paramètres → Applis → Eier → Notifications : autorisées ? Désactivez l'optimisation de batterie pour Eier si votre téléphone (Xiaomi, Huawei, Oppo…) bloque les alarmes des applis. Un bandeau 🔕 dans l'appli signale si les notifications sont coupées. |
+| Pas de notification quand l'appli est fermée | Réglages ⚙ → *Fiabilité des rappels* : laissez la **Veille** activée, touchez **Autoriser Eier en arrière-plan** et, s'il est proposé, **Démarrage automatique** ; verrouillez Eier dans les applis récentes. Puis **Tester une notification** et fermez l'appli : l'essai doit arriver 1 minute plus tard. Voir §6. |
+| Pas de notification du tout | Paramètres → Applis → Eier → Notifications : autorisées ? Un bandeau 🔕 dans l'appli signale si les notifications sont coupées. |
 | Reste en « Synchro en attente » | Vérifiez Internet et Paramètres → Comptes → Google → *Synchroniser l'agenda*. La pastille passe au vert dès que Google a reçu les événements. |
 | Mon compte Google n'apparaît pas dans le menu | Réglages ⚙ → *Ajouter un compte Google*, puis vérifiez que la synchro **Agenda** est activée pour ce compte. |
 | « Accès non autorisé » | Réglages ⚙ → *Autoriser l'accès à l'agenda* (ou Paramètres → Applis → Eier → Autorisations → Agenda). |
@@ -342,7 +379,9 @@ ou videz ses données.
 - `expo-notifications` : rappels du jour J (canal *rappels*) et notification de synchro (canal *synchro*)
 - `expo-background-task` + `expo-task-manager` : vérification de la synchro appli fermée (WorkManager)
 - **Module natif local `modules/eier-sync`** (Kotlin) : lit `_SYNC_ID` / `DIRTY` des
-  événements et déclenche `ContentResolver.requestSync`
+  événements et déclenche `ContentResolver.requestSync` ; fiabilité des rappels : service de
+  veille au premier plan (`specialUse`), relance au démarrage, exemption de batterie, écrans
+  « démarrage automatique » des constructeurs, `getHistoricalProcessExitReasons` (arrêts forcés)
 - `expo-file-system` (`File` / `Paths`) + `expo-sharing` : export `.ics`
 - `@react-native-async-storage/async-storage` : agenda choisi + vagues
 - `@react-native-community/datetimepicker`, `@expo/vector-icons`, `expo-haptics`,
@@ -487,8 +526,11 @@ eier/
 ├── index.ts                      # Point d'entrée (charge aussi la définition de la tâche de fond)
 ├── app.json                      # Config Expo : nom, package app.eier.incubation, permissions, plugins
 ├── plugins/withReleaseSigning.js # Signature release avec votre clé
-├── modules/eier-sync/            # Module natif Kotlin : état de synchro + requestSync
+├── modules/eier-sync/            # Module natif Kotlin : synchro agenda + fiabilité des rappels
+│   ├── android/src/main/AndroidManifest.xml          # Service de veille, démarrage, permissions
 │   ├── android/src/main/java/app/eier/sync/EierSyncModule.kt
+│   ├── android/src/main/java/app/eier/sync/KeepAliveService.kt  # Veille (service au premier plan)
+│   ├── android/src/main/java/app/eier/sync/BootReceiver.kt      # Relance après redémarrage / mise à jour
 │   └── index.ts
 ├── src/
 │   ├── theme.ts                  # Palettes clair/sombre, Nunito, choix du thème mémorisé
@@ -513,7 +555,7 @@ eier/
 │   └── fonts/                    # Nunito 400 → 900 (licence OFL)
 ├── tools/species-icons/          # Dessins des 25 oiseaux + générateur des icônes
 ├── docs/                         # Captures d'écran
-└── dist/Eier-1.4.1.apk           # APK release signé (non versionné dans Git)
+└── dist/Eier-1.4.2.apk           # APK release signé (non versionné dans Git)
 ```
 
 **Points techniques**
@@ -588,6 +630,11 @@ fond déclenchée naturellement par Android après 15 min.
 
 ## 13. Historique des versions
 
+- **1.4.2** : **une heure de rappel par vague** (choisie à l'ajout, modifiable dans le lot ;
+  l'heure des Réglages devient l'heure par défaut) ; **fiabilité appli fermée** : veille en
+  arrière-plan (service au premier plan minimal, relancé au démarrage du téléphone), rappels
+  programmés en mode réveil, bouton batterie sans restriction, écran démarrage automatique du
+  constructeur, notification d'essai, détection des arrêts forcés.
 - **1.4.1** : bouton **Réglages ⚙** à la place du bouton agenda : on y gère l'agenda, le mode
   sombre (Automatique / Clair / Sombre) et la nouvelle **heure de la notification** réglable
   (6h00 par défaut), appliquée aux notifications et aux rappels d'agenda de toutes les vagues.

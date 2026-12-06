@@ -3,7 +3,7 @@
  * heure de la notification, apparence (automatique / clair / sombre), export .ics.
  */
 import { useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
@@ -28,6 +28,14 @@ type Props = {
   onReminderChange: (minutes: number) => void;
   notificationsOn: boolean;
   onEnableNotifications: () => void;
+  keepAliveOn: boolean;
+  onKeepAlive: (on: boolean) => void;
+  batteryOk: boolean;
+  onBattery: () => void;
+  /** Un écran « démarrage automatique » du constructeur existe sur ce téléphone. */
+  autostart: boolean;
+  onAutostart: () => void;
+  onTest: () => void;
 };
 
 const THEMES: { pref: ThemePref; label: string; icon: keyof typeof Icon.glyphMap }[] = [
@@ -111,8 +119,8 @@ export function SettingsSheet(p: Props) {
             <View style={s.card}>
               <Item
                 icon="bell-ring-outline"
-                title="Heure de la notification"
-                subtitle="Le jour de chaque étape, dans l'appli et l'agenda"
+                title="Heure par défaut"
+                subtitle="Proposée pour chaque nouvelle vague"
                 value={formatTime(p.reminderMinutes)}
                 onPress={() => setPickTime(true)}
                 last={p.notificationsOn}
@@ -128,6 +136,60 @@ export function SettingsSheet(p: Props) {
                 />
               )}
             </View>
+            {/* Fiabilité */}
+            <Text style={s.section}>Fiabilité des rappels</Text>
+            <View style={s.card}>
+              <View style={[s.item, s.itemSep]}>
+                <View style={s.iconBox}>
+                  <Icon name="shield-check-outline" size={24} color={c.text} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.itemTitle}>Veille en arrière-plan</Text>
+                  <Text style={s.itemSub}>
+                    Une notification discrète garde Eier actif pour que les rappels sonnent même appli fermée. Presque
+                    aucune batterie.
+                  </Text>
+                </View>
+                <Switch
+                  value={p.keepAliveOn}
+                  onValueChange={p.onKeepAlive}
+                  trackColor={{ false: c.border, true: c.primary }}
+                  thumbColor={c.card}
+                  accessibilityLabel="Veille en arrière-plan"
+                />
+              </View>
+              {p.batteryOk ? (
+                <Item icon="battery-check-outline" title="Batterie : Eier n'est pas restreint" subtitle="Android le laisse fonctionner en arrière-plan" onPress={p.onBattery} />
+              ) : (
+                <Item
+                  icon="battery-alert-variant-outline"
+                  title="Autoriser Eier en arrière-plan"
+                  subtitle="L'économiseur de batterie peut retarder ou bloquer les rappels"
+                  onPress={p.onBattery}
+                  accent
+                />
+              )}
+              {p.autostart && (
+                <Item
+                  icon="rocket-launch-outline"
+                  title="Démarrage automatique"
+                  subtitle="Autorisez Eier dans l'écran de votre téléphone (Tecno, Infinix, Xiaomi…)"
+                  onPress={p.onAutostart}
+                  accent
+                />
+              )}
+              <Item
+                icon="bell-check-outline"
+                title="Tester une notification"
+                subtitle="Arrive dans 1 minute : fermez l'appli pour vérifier"
+                onPress={p.onTest}
+                last
+              />
+            </View>
+            <Text style={s.hint}>
+              Astuce : dans les applis récentes, verrouillez Eier (cadenas) pour que le téléphone ne le ferme pas.
+            </Text>
+
             {pickTime && <DateTimePicker value={timeValue} mode="time" is24Hour display="default" onChange={onTime} />}
 
             {/* Apparence */}

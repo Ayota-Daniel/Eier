@@ -15,6 +15,8 @@ type Props = {
   wave: Wave;
   /** Heure de la notification, ex. « 6h00 ». */
   reminderLabel: string;
+  /** Ouvre le sélecteur d'heure pour cette vague. */
+  onEditReminder: () => void;
   today: Day;
   expanded: boolean;
   onToggle: () => void;
@@ -36,7 +38,7 @@ function relative(n: number): string {
   return `dans ${n} j`;
 }
 
-export function WaveCard({ wave, reminderLabel, today, expanded, onToggle, onExport, onDelete }: Props) {
+export function WaveCard({ wave, reminderLabel, onEditReminder, today, expanded, onToggle, onExport, onDelete }: Props) {
   const species = speciesForWave(wave);
   const plan = planWave(wave.j0, species);
   const next = nextStage(wave.j0, species, today);
@@ -99,13 +101,23 @@ export function WaveCard({ wave, reminderLabel, today, expanded, onToggle, onExp
             );
           })}
 
-          <Text style={s.info}>
-            {!next
-              ? '🔔 Toutes les notifications de ce lot sont passées'
-              : (wave.notificationIds?.length ?? 0) > 0
-                ? `🔔 Notification Eier à ${reminderLabel} le jour de chaque étape à venir`
-                : '🔕 Pas de notification Eier programmée (autorisez les notifications)'}
-          </Text>
+          {next ? (
+            <Pressable
+              onPress={onEditReminder}
+              style={({ pressed }) => [s.reminderRow, pressed && { opacity: 0.6 }]}
+              accessibilityRole="button"
+              accessibilityLabel={`Rappel de ce lot à ${reminderLabel}. Modifier l'heure.`}
+            >
+              <Text style={[s.info, { flex: 1, marginTop: 0 }]}>
+                {(wave.notificationIds?.length ?? 0) > 0
+                  ? `🔔 Notification Eier à ${reminderLabel} le jour de chaque étape à venir`
+                  : `🔕 Pas de notification Eier programmée (autorisez les notifications) · rappel à ${reminderLabel}`}
+              </Text>
+              <Text style={s.edit}>Modifier</Text>
+            </Pressable>
+          ) : (
+            <Text style={s.info}>🔔 Toutes les notifications de ce lot sont passées</Text>
+          )}
           <Text style={s.info}>
             {wave.destination === 'calendar'
               ? `📅 ${wave.calendarAccount || wave.calendarTitle || 'Agenda'}`
@@ -157,6 +169,8 @@ const useStyles = themedStyles((C) => ({
   todayPill: { backgroundColor: C.dark ? C.primary : C.link, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
   todayText: { color: C.onPrimary, fontWeight: '800', fontSize: 13 },
   info: { fontSize: 14, color: C.muted, marginTop: 6 },
+  reminderRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6, minHeight: 44 },
+  edit: { fontSize: 15, fontWeight: '800', color: C.link },
   actions: { flexDirection: 'row', gap: 10, marginTop: 14 },
   btn: {
     flex: 1,

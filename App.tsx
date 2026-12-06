@@ -28,7 +28,14 @@ import {
   formatTime,
   DEFAULT_REMINDER_MINUTES,
 } from './src/lib/stages';
-import { getReminderMinutes, setReminderMinutes } from './src/lib/settings';
+import {
+  getKeepAlivePref,
+  getReminderMinutes,
+  getSeenExit,
+  setKeepAlivePref,
+  setReminderMinutes,
+  setSeenExit,
+} from './src/lib/settings';
 import {
   CalendarOption,
   addWaveToCalendar,
@@ -54,6 +61,7 @@ import {
   askNotificationPermission,
   notificationsAllowed,
   scheduleWaveReminders,
+  scheduleTestNotification,
   setupNotifications,
 } from './src/lib/notifications';
 import {
@@ -62,9 +70,20 @@ import {
   registerSyncTask,
   removeReminders,
   rearmReminders,
-  applyReminderTime,
+  keepAliveText,
+  setWaveReminder,
+  syncCalendarReminders,
+  waveReminderMinutes,
 } from './src/lib/sync';
-import { requestCalendarSync } from './modules/eier-sync';
+import {
+  getLastExit,
+  hasAutostartSettings,
+  isIgnoringBatteryOptimizations,
+  openAutostartSettings,
+  requestCalendarSync,
+  requestIgnoreBatteryOptimizations,
+  setKeepAlive,
+} from './modules/eier-sync';
 import { SettingsSheet } from './src/components/SettingsSheet';
 import { SpeciesCard, SpeciesSheet } from './src/components/SpeciesPicker';
 import { DEFAULT_SPECIES_ID, Species, getSpecies, shortName, speciesForWave } from './src/lib/species';
@@ -97,7 +116,14 @@ function Main() {
   const [dest, setDest] = useState<Destination | null>(null);
   const [calendars, setCalendars] = useState<CalendarOption[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [reminderMin, setReminderMin] = useState(DEFAULT_REMINDER_MINUTES);
+  /** Heure proposée pour les nouvelles vagues (Réglages) et heure choisie pour la prochaine vague. */
+  const [defaultMin, setDefaultMin] = useState(DEFAULT_REMINDER_MINUTES);
+  const [waveMin, setWaveMin] = useState(DEFAULT_REMINDER_MINUTES);
+  /** Sélecteur d'heure ouvert : pour la prochaine vague, ou pour une vague existante. */
+  const [timeEdit, setTimeEdit] = useState<{ waveId: string | null; minutes: number } | null>(null);
+  const [keepAliveOn, setKeepAliveOn] = useState(true);
+  const [batteryOk, setBatteryOk] = useState(true);
+  const [forceStopAt, setForceStopAt] = useState<number | null>(null);
   const [history, setHistory] = useState<Wave[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -155,7 +181,16 @@ function Main() {
     (async () => {
       await setupNotifications();
       setHistory(await loadHistory());
-      setReminderMin(await getReminderMinutes());
+      const def = await getReminderMinutes();
+      setDefaultMin(def);
+      setWaveMin(def);
+      setKeepAliveOn(await getKeepAlivePref());
+      setBatteryOk(isIgnoringBatteryOptimizations());
+      // Eier a-t-il été arrêté de force depuis la dernière fois ? (alarmes effacées)
+      const exit = getLastExit();
+      // (on ne signale que les arrêts récents : pas ceux d'avant l'installation de cette version)
+      const recent = exit ? Date.now() - exit.timestamp < 3 * 24 * 3600 * 1000 : false;
+      if (exit?.forceStop && recent && exit.timestamp > (await getSeenExit())) setForceStopAt(exit.timestamp);
       const lastSp = await loadLastSpecies();
       if (lastSp) setSpeciesId(getSpecies(lastSp).id);
       const saved = await loadDestination();
@@ -178,8 +213,8 @@ function Main() {
       if (!saved && granted && list.length > 0) setMenuOpen(true); // choisir son compte
       if (!saved && !granted) setDest({ kind: 'local' });
 
-      // Heure de rappel changée (8h → 6h en 1.3.0, ou dans les Réglages) : alarmes d'agenda existantes
-      await applyReminderTime(granted);
+      // Alarmes des événements d'agenda alignées sur l'heure de chaque vague (anciennes vagues…)
+      await syncCalendarReminders(granted);
       // Réarmer toutes les notifications (Android peut les avoir effacées)
       setHistory(await rearmReminders());
 
@@ -197,13 +232,14 @@ function Main() {
       setAppActive(state === 'active');
       if (state !== 'active') return;
       setNotifOk(await notificationsAllowed());
+      setBatteryOk(isIgnoringBatteryOptimizations());
       const res = await hasPermission();
       if (res) {
         setPerm('granted');
         await refreshCalendars();
       }
       // Notifications ou agenda autorisés entre-temps, alarmes effacées : tout réarmer
-      await applyReminderTime(res);
+      await syncCalendarReminders(res);
       await rearmReminders();
       const r = await checkPendingSyncs();
       setHistory(r.history);
@@ -252,13 +288,40 @@ function Main() {
   };
 
   // ---- Heure de la notification ------------------------------------------------
-  const onReminderChange = async (m: number) => {
-    if (m === reminderMin) return;
+  /** Réglages : heure proposée pour les nouvelles vagues (les vagues existantes gardent la leur). */
+  const onDefaultChange = async (m: number) => {
     await setReminderMinutes(m);
-    setReminderMin(m);
+    setDefaultMin(m);
+    setWaveMin(m);
     Haptics.selectionAsync();
-    await applyReminderTime(perm === 'granted'); // alarmes des événements d'agenda
-    setHistory(await rearmReminders()); // notifications de l'appli
+  };
+
+  /** Sélecteur d'heure : prochaine vague, ou vague existante (agenda + notifications de cette vague). */
+  const onTimePicked = async (e: DateTimePickerEvent, d?: Date) => {
+    const target = timeEdit;
+    setTimeEdit(null);
+    if (!target || e.type !== 'set' || !d) return;
+    const m = d.getHours() * 60 + d.getMinutes();
+    Haptics.selectionAsync();
+    if (target.waveId === null) return setWaveMin(m);
+    if (m === target.minutes) return;
+    setHistory(await setWaveReminder(target.waveId, m, perm === 'granted'));
+  };
+
+  // ---- Fiabilité : veille en arrière-plan ---------------------------------------
+  useEffect(() => {
+    setKeepAlive(keepAliveOn, keepAliveText(history));
+  }, [keepAliveOn, history]);
+
+  const onKeepAlive = async (on: boolean) => {
+    setKeepAliveOn(on);
+    await setKeepAlivePref(on);
+    Haptics.selectionAsync();
+  };
+
+  const dismissForceStop = () => {
+    if (forceStopAt) setSeenExit(forceStopAt);
+    setForceStopAt(null);
   };
 
   const onAddAccount = async () => {
@@ -273,7 +336,7 @@ function Main() {
   // ---- Export .ics --------------------------------------------------------------
   const exportWaves = async (waves: Wave[]) => {
     try {
-      await shareIcs(waves.map((w) => ({ j0: w.j0, species: speciesForWave(w) })));
+      await shareIcs(waves.map((w) => ({ j0: w.j0, species: speciesForWave(w), reminderMinutes: waveReminderMinutes(w) })));
       const ids = new Set(waves.map((w) => w.id));
       const now = new Date().toISOString();
       setHistory(await saveHistory(historyRef.current.map((w) => (ids.has(w.id) ? { ...w, exportedAt: now } : w))));
@@ -311,12 +374,12 @@ function Main() {
       j0,
       speciesId: species.id,
       days: species.days,
-      reminderMinutes: reminderMin,
+      reminderMinutes: waveMin,
       until: species.until,
       addedAt: new Date().toISOString(),
       destination: 'local',
       events: [],
-      notificationIds: await scheduleWaveReminders(j0, species, reminderMin),
+      notificationIds: await scheduleWaveReminders(j0, species, waveMin),
       sync: 'local',
     };
     await saveWave(wave);
@@ -325,7 +388,7 @@ function Main() {
   };
 
   const addToCalendar = async (d: Extract<Destination, { kind: 'calendar' }>) => {
-    const events = await addWaveToCalendar(d.id, j0, species, reminderMin);
+    const events = await addWaveToCalendar(d.id, j0, species, waveMin);
     let accountType: string | null = null;
     try {
       accountType = await requestCalendarSync(d.id); // envoi immédiat vers Google
@@ -338,15 +401,16 @@ function Main() {
       j0,
       speciesId: species.id,
       days: species.days,
-      reminderMinutes: reminderMin,
+      reminderMinutes: waveMin,
       until: species.until,
       addedAt: new Date().toISOString(),
       destination: 'calendar',
+      calendarReminderMinutes: waveMin,
       calendarId: d.id,
       calendarTitle: d.title,
       calendarAccount: d.account,
       events,
-      notificationIds: await scheduleWaveReminders(j0, species, reminderMin),
+      notificationIds: await scheduleWaveReminders(j0, species, waveMin),
       sync: accountType === 'LOCAL' ? 'device' : 'pending',
     };
     await saveWave(wave);
@@ -496,6 +560,61 @@ function Main() {
 
         <SpeciesCard species={species} j0={j0} onPress={() => setSpeciesOpen(true)} />
 
+        {/* Heure du rappel de la prochaine vague */}
+        <Pressable
+          onPress={() => setTimeEdit({ waveId: null, minutes: waveMin })}
+          style={({ pressed }) => [s.timeRow, pressed && s.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel={`Heure du rappel : ${formatTime(waveMin)}. Toucher pour changer.`}
+        >
+          <Icon name="bell-ring-outline" size={26} color={C.text} />
+          <View style={{ flex: 1 }}>
+            <Text style={s.timeLabel}>Heure du rappel</Text>
+            <Text style={s.timeHint}>Le jour de chaque étape de cette vague</Text>
+          </View>
+          <View style={s.timePill}>
+            <Text style={s.timeValue}>{formatTime(waveMin)}</Text>
+          </View>
+        </Pressable>
+        {timeEdit && (
+          <DateTimePicker
+            value={new Date(2000, 0, 1, Math.floor(timeEdit.minutes / 60), timeEdit.minutes % 60)}
+            mode="time"
+            is24Hour
+            display="default"
+            onChange={onTimePicked}
+          />
+        )}
+
+        {forceStopAt !== null && (
+          <View style={s.stopCard}>
+            <View style={s.stopHead}>
+              <Icon name="alert-circle-outline" size={24} color={C.warnText} />
+              <Text style={s.stopTitle}>Eier a été arrêté de force</Text>
+            </View>
+            <Text style={s.stopText}>
+              Votre téléphone a fermé Eier de force (applis récentes balayées ou nettoyeur). Android efface alors
+              les rappels : ils viennent d’être reprogrammés, mais pendant l’arrêt ils ne pouvaient pas sonner.
+              Pour l’éviter, réglez la fiabilité des rappels.
+            </Text>
+            <View style={s.stopBtns}>
+              <Pressable
+                onPress={() => {
+                  dismissForceStop();
+                  setMenuOpen(true);
+                }}
+                style={({ pressed }) => [s.stopBtn, s.stopBtnMain, pressed && s.pressed]}
+                accessibilityRole="button"
+              >
+                <Text style={[s.stopBtnText, { color: C.onPrimary }]}>Régler</Text>
+              </Pressable>
+              <Pressable onPress={dismissForceStop} style={({ pressed }) => [s.stopBtn, pressed && s.pressed]} accessibilityRole="button">
+                <Text style={s.stopBtnText}>Plus tard</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
+
         {/* Bouton principal */}
         <Pressable
           onPress={addWave}
@@ -546,7 +665,8 @@ function Main() {
             >
               <WaveCard
                 wave={w}
-                reminderLabel={formatTime(reminderMin)}
+                reminderLabel={formatTime(waveReminderMinutes(w))}
+                onEditReminder={() => setTimeEdit({ waveId: w.id, minutes: waveReminderMinutes(w) })}
                 today={today}
                 expanded={expanded.has(w.id)}
                 onToggle={() => toggle(w.id)}
@@ -572,7 +692,7 @@ function Main() {
 
       <AddedSheet
         wave={added}
-        reminderLabel={formatTime(reminderMin)}
+        reminderLabel={added ? formatTime(waveReminderMinutes(added)) : ''}
         whereLabel={
           added?.destination === 'calendar'
             ? `${isGoogleType(calendars.find((x) => x.id === added.calendarId)?.accountType) ? 'Google Agenda' : "l'agenda"} · ${added.calendarAccount || added.calendarTitle || ''}`
@@ -608,8 +728,25 @@ function Main() {
           setMenuOpen(false);
           exportWaves(history);
         }}
-        reminderMinutes={reminderMin}
-        onReminderChange={onReminderChange}
+        reminderMinutes={defaultMin}
+        onReminderChange={onDefaultChange}
+        keepAliveOn={keepAliveOn}
+        onKeepAlive={onKeepAlive}
+        batteryOk={batteryOk}
+        onBattery={() => {
+          if (!requestIgnoreBatteryOptimizations()) openSettings("L'arrière-plan");
+        }}
+        autostart={hasAutostartSettings()}
+        onAutostart={openAutostartSettings}
+        onTest={async () => {
+          const ok = await scheduleTestNotification();
+          Alert.alert(
+            ok ? 'Notification d’essai dans 1 minute' : 'Notifications désactivées',
+            ok
+              ? 'Fermez Eier comme d’habitude (applis récentes, écran verrouillé…). Si la notification « Test Eier réussi » arrive, les rappels fonctionnent appli fermée.'
+              : 'Autorisez d’abord les notifications d’Eier.',
+          );
+        }}
         notificationsOn={notifOk}
         onEnableNotifications={enableNotifications}
       />
@@ -624,6 +761,37 @@ const useStyles = themedStyles((C) => ({
   logo: { fontSize: 40 },
   title: { fontSize: 32, fontWeight: '800', color: C.text, letterSpacing: -0.5 },
   subtitle: { fontSize: 15, color: C.muted, marginTop: -2 },
+  timeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: C.card,
+    borderRadius: 20,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    marginTop: 12,
+    minHeight: 72,
+  },
+  timeLabel: { fontSize: 16, fontWeight: '800', color: C.text },
+  timeHint: { fontSize: 13, color: C.muted, marginTop: 1 },
+  timePill: { backgroundColor: C.primaryTint, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6 },
+  timeValue: { fontSize: 20, fontWeight: '800', color: C.link, fontVariant: ['tabular-nums'] },
+  stopCard: { backgroundColor: C.warnBg, borderRadius: 20, padding: 16, marginTop: 16, gap: 8 },
+  stopHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  stopTitle: { flex: 1, fontSize: 17, fontWeight: '800', color: C.warnText },
+  stopText: { fontSize: 14, lineHeight: 20, color: C.warnText },
+  stopBtns: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  stopBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: C.warnText,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stopBtnMain: { backgroundColor: C.primary, borderColor: C.primary },
+  stopBtnText: { fontSize: 16, fontWeight: '800', color: C.warnText },
   settingsBtn: {
     width: 56,
     height: 56,
