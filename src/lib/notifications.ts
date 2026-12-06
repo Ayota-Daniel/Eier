@@ -3,9 +3,9 @@
  * - un rappel le jour de chaque étape, à l'heure choisie pour la vague (6h00 par défaut) ;
  * - une notification quand une vague est confirmée synchronisée avec Google Agenda.
  *
- * Elles sont programmées dans Android (AlarmManager) et survivent au redémarrage du téléphone.
- * Les rappels utilisent le mode « réveil » (setAlarmClock) : Android et les économiseurs de
- * batterie des constructeurs ne les retardent pas, contrairement aux alarmes ordinaires.
+ * Elles sont programmées dans Android (alarmes exactes, AlarmManager) et survivent au
+ * redémarrage du téléphone. Pas de mode « réveil » : il afficherait une icône ⏰ permanente
+ * dans la barre d'état. Les rappels de l'agenda restent le filet de sécurité.
  */
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
@@ -79,7 +79,6 @@ export async function scheduleWaveReminders(j0: Day, species: Species, minutes: 
           type: Notifications.SchedulableTriggerInputTypes.DATE,
           date: when,
           channelId: CHANNEL_REMINDERS,
-          delivery: 'alarmClock',
         },
       });
       ids.push(id);
@@ -103,7 +102,6 @@ export async function scheduleTestNotification(): Promise<boolean> {
         type: Notifications.SchedulableTriggerInputTypes.DATE,
         date: new Date(Date.now() + 60_000),
         channelId: CHANNEL_REMINDERS,
-        delivery: 'alarmClock',
       },
     });
     return true;

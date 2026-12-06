@@ -74,7 +74,7 @@ export function AddedSheet({ wave, reminderLabel, whereLabel, onClose, onShowLot
           </View>
 
           <View style={s.infos}>
-            <Info icon={local ? 'cellphone' : 'calendar-blank-outline'} text={local ? "Dans l'appli uniquement : exportez-la pour l'ajouter à Google Agenda" : `Dans ${whereLabel}`} />
+            <Info icon={local ? 'cellphone' : 'calendar-blank-outline'} text={local ? "Dans l'appli uniquement. Pour un rappel qui sonne même si le téléphone ferme Eier, exportez-la vers Google Agenda" : `Dans ${whereLabel}`} />
             <Info
               icon={reminders ? 'bell-outline' : 'bell-off-outline'}
               text={reminders ? `Rappel à ${reminderLabel} le jour de chaque étape, même sans Internet` : 'Notifications désactivées : pas de rappel de l’appli'}

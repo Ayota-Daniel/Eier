@@ -26,12 +26,12 @@ export async function setReminderMinutes(minutes: number): Promise<void> {
 const KEY_KEEPALIVE = 'eier.keepalive.v1';
 const KEY_EXIT_SEEN = 'eier.lastexit.v1';
 
-/** Veille en arrière-plan activée ? (oui par défaut) */
+/** Veille en arrière-plan activée ? (non par défaut : option pour les téléphones qui ferment Eier) */
 export async function getKeepAlivePref(): Promise<boolean> {
   try {
-    return (await AsyncStorage.getItem(KEY_KEEPALIVE)) !== 'off';
+    return (await AsyncStorage.getItem(KEY_KEEPALIVE)) === 'on';
   } catch {
-    return true;
+    return false;
   }
 }
 

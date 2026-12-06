@@ -121,7 +121,7 @@ function Main() {
   const [waveMin, setWaveMin] = useState(DEFAULT_REMINDER_MINUTES);
   /** Sélecteur d'heure ouvert : pour la prochaine vague, ou pour une vague existante. */
   const [timeEdit, setTimeEdit] = useState<{ waveId: string | null; minutes: number } | null>(null);
-  const [keepAliveOn, setKeepAliveOn] = useState(true);
+  const [keepAliveOn, setKeepAliveOn] = useState(false);
   const [batteryOk, setBatteryOk] = useState(true);
   const [forceStopAt, setForceStopAt] = useState<number | null>(null);
   const [history, setHistory] = useState<Wave[]>([]);
@@ -590,12 +590,12 @@ function Main() {
           <View style={s.stopCard}>
             <View style={s.stopHead}>
               <Icon name="alert-circle-outline" size={24} color={C.warnText} />
-              <Text style={s.stopTitle}>Eier a été arrêté de force</Text>
+              <Text style={s.stopTitle}>Eier a été fermé par le téléphone</Text>
             </View>
             <Text style={s.stopText}>
-              Votre téléphone a fermé Eier de force (applis récentes balayées ou nettoyeur). Android efface alors
-              les rappels : ils viennent d’être reprogrammés, mais pendant l’arrêt ils ne pouvaient pas sonner.
-              Pour l’éviter, réglez la fiabilité des rappels.
+              {dest?.kind === 'local'
+                ? 'Votre téléphone a fermé Eier (nettoyeur ou applis récentes balayées) et ses notifications ont été effacées. Elles viennent d’être reprogrammées. Pour ne rien manquer, enregistrez vos vagues dans l’agenda : ses rappels sonnent même quand Eier est fermé.'
+                : 'Votre téléphone a fermé Eier (nettoyeur ou applis récentes balayées) et ses notifications ont été effacées. Elles viennent d’être reprogrammées. Les rappels de votre agenda, eux, sonnent toujours. Si les notifications d’Eier vous manquent, vous pouvez régler le téléphone.'}
             </Text>
             <View style={s.stopBtns}>
               <Pressable

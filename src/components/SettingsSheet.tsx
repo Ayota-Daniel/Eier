@@ -1,6 +1,6 @@
 /**
  * Réglages (bouton ⚙ en haut à droite) : agenda de destination et compte Google,
- * heure de la notification, apparence (automatique / clair / sombre), export .ics.
+ * heure de la notification, options de fiabilité, apparence (automatique / clair / sombre), export .ics.
  */
 import { useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
@@ -137,17 +137,40 @@ export function SettingsSheet(p: Props) {
               )}
             </View>
             {/* Fiabilité */}
-            <Text style={s.section}>Fiabilité des rappels</Text>
+            <Text style={s.section}>Si les rappels n’arrivent pas</Text>
+            <Text style={[s.hint, s.hintTop]}>
+              Les rappels de l’agenda sonnent toujours, même appli fermée. Ces options ne servent que si votre
+              téléphone ferme Eier et que ses notifications se perdent.
+            </Text>
             <View style={s.card}>
-              <View style={[s.item, s.itemSep]}>
+              <Item
+                icon="bell-check-outline"
+                title="Tester une notification"
+                subtitle="Arrive dans 1 minute : fermez l'appli pour vérifier"
+                onPress={p.onTest}
+              />
+              <Item
+                icon={p.batteryOk ? 'battery-check-outline' : 'battery-outline'}
+                title={p.batteryOk ? "Batterie : Eier n'est pas restreint" : 'Ne pas restreindre la batterie'}
+                subtitle={p.batteryOk ? 'Android le laisse fonctionner en arrière-plan' : 'Android vous demandera de confirmer'}
+                onPress={p.onBattery}
+              />
+              {p.autostart && (
+                <Item
+                  icon="rocket-launch-outline"
+                  title="Démarrage automatique"
+                  subtitle="Autorisez Eier dans l'écran de votre téléphone (Tecno, Infinix, Xiaomi…)"
+                  onPress={p.onAutostart}
+                />
+              )}
+              <View style={s.item}>
                 <View style={s.iconBox}>
                   <Icon name="shield-check-outline" size={24} color={c.text} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={s.itemTitle}>Veille en arrière-plan</Text>
+                  <Text style={s.itemTitle}>Garder Eier actif</Text>
                   <Text style={s.itemSub}>
-                    Une notification discrète garde Eier actif pour que les rappels sonnent même appli fermée. Presque
-                    aucune batterie.
+                    Ajoute une notification permanente qui empêche le téléphone de fermer Eier. Presque aucune batterie.
                   </Text>
                 </View>
                 <Switch
@@ -155,40 +178,10 @@ export function SettingsSheet(p: Props) {
                   onValueChange={p.onKeepAlive}
                   trackColor={{ false: c.border, true: c.primary }}
                   thumbColor={c.card}
-                  accessibilityLabel="Veille en arrière-plan"
+                  accessibilityLabel="Garder Eier actif"
                 />
               </View>
-              {p.batteryOk ? (
-                <Item icon="battery-check-outline" title="Batterie : Eier n'est pas restreint" subtitle="Android le laisse fonctionner en arrière-plan" onPress={p.onBattery} />
-              ) : (
-                <Item
-                  icon="battery-alert-variant-outline"
-                  title="Autoriser Eier en arrière-plan"
-                  subtitle="L'économiseur de batterie peut retarder ou bloquer les rappels"
-                  onPress={p.onBattery}
-                  accent
-                />
-              )}
-              {p.autostart && (
-                <Item
-                  icon="rocket-launch-outline"
-                  title="Démarrage automatique"
-                  subtitle="Autorisez Eier dans l'écran de votre téléphone (Tecno, Infinix, Xiaomi…)"
-                  onPress={p.onAutostart}
-                  accent
-                />
-              )}
-              <Item
-                icon="bell-check-outline"
-                title="Tester une notification"
-                subtitle="Arrive dans 1 minute : fermez l'appli pour vérifier"
-                onPress={p.onTest}
-                last
-              />
             </View>
-            <Text style={s.hint}>
-              Astuce : dans les applis récentes, verrouillez Eier (cadenas) pour que le téléphone ne le ferme pas.
-            </Text>
 
             {pickTime && <DateTimePicker value={timeValue} mode="time" is24Hour display="default" onChange={onTime} />}
 
@@ -337,4 +330,5 @@ const useStyles = themedStyles((c) => ({
   segText: { fontSize: 14, fontWeight: '700', color: c.text },
   segTextOn: { color: c.onPrimary, fontWeight: '800' },
   hint: { fontSize: 13, color: c.muted, marginTop: 8, marginLeft: 4 },
+  hintTop: { marginTop: 0, marginBottom: 8 },
 }));
