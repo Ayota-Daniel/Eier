@@ -139,7 +139,7 @@ test('rejet des fichiers corrompus, futurs, invalides, incohérents et volumineu
 });
 
 test('export confirmé seulement après écriture et relecture, annulation et erreur sans date enregistrée', async () => {
-  picker.directory = async () => { throw Object.assign(new Error(), { code: 'ERR_PICKER_CANCELLED' }); };
+  picker.directory = async () => { throw { code: 'ERR_A', message: 'Caused by: The file picker was cancelled by the user' }; };
   assert.equal(await exportBackup(), null);
   assert.equal((await getBackupInfo()).lastExport, null);
   let deleted = false;
@@ -165,6 +165,8 @@ test('lecture invalidante, aperçu et annulation laissent toutes les données in
   assert.equal(skip, null);
   assert.deepEqual(await readSnapshot(store), existing);
   assert.equal(await store.getItem(KEYS.journal), null);
+  picker.file = async () => { throw new Error('Caused by: File picking was cancelled by the user'); };
+  assert.equal(await previewBackup(), null);
   picker.file = async () => ({ size: MAX_BACKUP_BYTES + 1, open: () => assert.fail('Fichier volumineux ouvert') });
   await assert.rejects(previewBackup(), /512 Kio/);
   picker.file = async () => ({ size: 0, open: () => ({ readBytes: async () => { throw new Error(); }, close() {} }) });

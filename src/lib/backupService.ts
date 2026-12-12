@@ -7,7 +7,13 @@ import { KEYS, readRecoveryPoint, readSnapshot } from './persistenceCore';
 import { loadHistory } from './storage';
 import { rearmRemindersIn, type ReminderResult } from './sync';
 
-const isCancelled = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ERR_PICKER_CANCELLED';
+function isCancelled(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const { code, message } = error as { code?: unknown; message?: unknown };
+  // En APK minifié, le code inféré du nom de la classe native peut changer.
+  return code === 'ERR_PICKER_CANCELLED' || code === 'ERR_FILE_PICKING_CANCELLED' ||
+    (typeof message === 'string' && /file pick(?:er|ing) was cancel(?:l)?ed by the user/i.test(message));
+}
 
 export async function getBackupInfo() {
   return withStorage(async (store) => ({
