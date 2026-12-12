@@ -1,0 +1,49 @@
+# Format de sauvegarde Eier
+
+Eier exporte un fichier `Eier-sauvegarde-<date>.json`, encodé en UTF-8 et de type `application/json`. Le fichier contient les données en clair. Il se transfère hors connexion avec MTP, une clé USB ou tout autre moyen de copie de fichiers. Le sélecteur système permet de choisir un dossier accessible à l’écriture. L’export est confirmé après relecture du fichier complet.
+
+## En-tête
+
+| Champ | Valeur ou rôle |
+|---|---|
+| `format` | Identifiant fixe `app.eier.backup` |
+| `backupVersion` | Version du format de fichier. La version actuelle est `2`. Eier lit les versions `1` et `2`. |
+| `dataModelVersion` | Version du modèle métier transporté. La version actuelle est `1`. |
+| `appVersion` | Version d’Eier qui a produit le fichier, par exemple `1.4.3` |
+| `createdAt` | Horodatage UTC ISO 8601 de la capture des données |
+| `data` | Objet avec `waves` et `preferences` |
+
+Le modèle forme un contrat indépendant du stockage. Une future version utilisant SQLite pourra lire et valider ce fichier avant de traduire `data` dans ses tables.
+
+## Données métier
+
+| Champ de `waves[]` | Valeur ou rôle |
+|---|---|
+| `id` | Identifiant unique de vague, de 1 à 128 caractères ASCII parmi les lettres, chiffres et `._:+-` |
+| `j0` | Jour civil sous la forme `{ "year": 2028, "month": 2, "day": 29 }`, sans fuseau horaire |
+| `speciesId` | Identifiant stable de l’espèce du catalogue Eier |
+| `days` | Jours historiques `mirage1`, `mirage2`, `eclosoir`, `eclosion`, en jours à compter de J0 |
+| `until` | Fins de fenêtres historiques facultatives, avec les mêmes noms d’étapes |
+| `reminderMinutes` | Minute locale après minuit, de `0` à `1439` |
+| `addedAt` | Date d’enregistrement de la vague en UTC ISO 8601 |
+| `exportedAt` | Date du dernier export agenda `.ics`, si présente |
+
+Les quatre débuts d’étapes sont entiers, compris entre 0 et 366 et placés dans l’ordre des étapes. Chaque fin doit atteindre ou dépasser son propre début et rester dans cette même limite. Les fenêtres peuvent se recouper, comme dans le calendrier historique de l’oie. Plusieurs vagues de même date et espèce sont acceptées si leurs identifiants sont distincts. Eier 1.4.3 ne possède aucun champ de quantité.
+
+## Préférences portables
+
+| Champ de `preferences` | Valeur ou rôle |
+|---|---|
+| `appearance` | `system`, `light` ou `dark` |
+| `defaultReminderMinutes` | Minute locale proposée pour les nouvelles vagues, de `0` à `1439` |
+| `lastSpeciesId` | Dernière espèce sélectionnée ou `null` |
+
+Les comptes, calendriers, événements, notifications, permissions et options de veille propres au téléphone sont exclus du fichier. La restauration remplace les vagues et les trois préférences, et choisit **Sans agenda** comme destination des nouvelles vagues. Les événements déjà présents dans un agenda restent en place. L’utilisateur peut choisir un agenda pour ses prochaines vagues dans les réglages.
+
+## Versions, validation et limites
+
+La version pilote `1` acceptait une vague sans `reminderMinutes`. Son import applique alors `defaultReminderMinutes` de ce même fichier. Les heures individuelles présentes, les jours et les fenêtres restent inchangés. Le format `2` exige une heure explicite pour chaque vague. La version `1` est un contrat de test de migration. La version publique 1.4.2 ne produisait aucun fichier de sauvegarde Eier.
+
+La taille maximale est de **512 Kio (524 288 octets)**. L’application consulte la taille annoncée par le fournisseur et borne la lecture à un octet de plus que cette limite. Les dates, espèces, fenêtres, heures, identifiants et champs obligatoires sont vérifiés avant l’aperçu. Les versions inconnues, champs étrangers, structures incorrectes et identifiants dupliqués sont rejetés. Le fichier est une sauvegarde de données en clair sans signature ni chiffrement. Un fichier syntaxiquement et sémantiquement valable peut contenir des données qui ont été modifiées hors d’Eier.
+
+Consulter l’[exemple fictif](exemple-sauvegarde.eier.json) et le [rapport M0](reports/M0-backup-restore.md).

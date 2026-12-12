@@ -8,7 +8,7 @@ Application mobile Android (React Native + Expo + TypeScript), en français, qui
 - Aucun compte à créer, aucune connexion Google dans l'appli, aucune clé API.
 - Fonctionne **avec** un compte Google sur le téléphone (écriture directe + confirmation de synchro)
   **ou sans** (vagues gardées dans l'appli, exportables en fichier `.ics`).
-- Rien ne quitte votre téléphone, sauf ce qu'Android synchronise lui-même avec votre agenda.
+- Eier conserve vos vagues sur votre téléphone. Vous pouvez les sauvegarder et les restaurer hors connexion. Android gère la synchronisation de l’agenda choisi.
 
 <p align="center">
   <img src="docs/ecran-principal.png" width="200" alt="Écran principal">
@@ -25,7 +25,7 @@ Application mobile Android (React Native + Expo + TypeScript), en français, qui
 1. [Ce que fait l'appli](#1-ce-que-fait-lappli)
 2. [Installer / mettre à jour l'APK](#2-installer--mettre-à-jour-lapk)
 3. [Utilisation pas à pas](#3-utilisation-pas-à-pas)
-4. [Les Réglages (en haut à droite)](#4-les-réglages-en-haut-à-droite)
+4. [Les Réglages (en haut à droite)](#4-les-réglages-en-haut-à-droite) et [Sauvegarde et restauration](#sauvegarde-et-restauration)
 5. [Utiliser l'appli sans compte Google](#5-utiliser-lappli-sans-compte-google)
 6. [Notifications](#6-notifications)
 7. [Mes vagues (accordéons) et doublons](#7-mes-vagues-accordéons-et-doublons)
@@ -129,7 +129,7 @@ cailles mises en incubateur ensemble).
 
 ## 2. Installer / mettre à jour l'APK
 
-Fichier à installer : **`dist/Eier-1.4.2.apk`** (Android 7.0 ou plus récent).
+Utilisez l’APK de la version que vous souhaitez installer (Android 7.0 ou plus récent). Pour la version 1.4.3 de test, le fichier compilé localement est `dist/Eier-1.4.3.apk`.
 
 1. Copiez l'APK sur le téléphone (câble USB, Google Drive, e-mail à vous-même…).
 2. Ouvrez-le depuis l'application **Fichiers** (ou la notification de téléchargement).
@@ -138,12 +138,11 @@ Fichier à installer : **`dist/Eier-1.4.2.apk`** (Android 7.0 ou plus récent).
    **Installer quand même**.
 4. Appuyez sur **Installer** (ou **Mettre à jour** si une version précédente est installée).
 
-**Mise à jour depuis une version précédente :** installez simplement la 1.4.2 par-dessus. **Vos
-vagues sont conservées.** Les vagues créées avant la 1.2 sont considérées comme des vagues de
+**Mise à jour depuis une version précédente.** Installez l’APK signé avec la même clé par-dessus l’application existante. **Vos vagues sont conservées.** Les vagues créées avant la 1.2 sont considérées comme des vagues de
 **poule** (seule espèce gérée jusque-là) ; celles de la 1.0 reçoivent aussi leurs notifications
 du jour J au premier lancement.
 
-> Depuis un ordinateur, avec le débogage USB : `adb install -r dist/Eier-1.4.2.apk`
+> Depuis un ordinateur, avec le débogage USB : `adb install -r dist/Eier-1.4.3.apk`
 
 ---
 
@@ -203,10 +202,23 @@ Le bouton **⚙** en haut à droite ouvre les Réglages :
 | | **Démarrage automatique** | Seulement sur les téléphones qui ont cet écran (Tecno/Infinix/itel, Xiaomi, Oppo/Realme, Vivo, Huawei/Honor, OnePlus, Asus, Samsung) : autorisez-y Eier. |
 | | **Garder Eier actif** | **Désactivé par défaut.** Ajoute une notification permanente (repliée, sans son) qui empêche le téléphone de fermer Eier. Voir §6. |
 | **Apparence** | Automatique / Clair / Sombre | Voir « Mode sombre » ci-dessus. |
-| **Sauvegarde** | **Exporter mes vagues (.ics)** | Crée **un seul fichier** avec toutes vos vagues et ouvre le menu de partage Android. |
+| **Sauvegarde et restauration** | **Créer une sauvegarde** et **Restaurer une sauvegarde** | Enregistre ou recharge vos données Eier dans un fichier JSON. |
+| **Export agenda** | **Exporter mes vagues (.ics)** | Crée **un seul fichier** avec toutes vos vagues et ouvre le menu de partage Android. |
 
 Changer d'agenda n'affecte que les **prochaines** vagues ; les vagues déjà ajoutées restent
 dans l'agenda où elles ont été écrites.
+
+
+### Sauvegarde et restauration
+
+1. Dans **Réglages** → **Sauvegarde et restauration**, touchez **Créer une sauvegarde**. Choisissez un dossier sur le téléphone. Si Android refuse l’accès au dossier téléchargements, choisissez **Documents** ou créez un sous-dossier. Attendez la confirmation et la mise à jour de la date du dernier export.
+2. Copiez le fichier `.json` en lieu sûr. Il contient vos vagues et les réglages portables **en clair**. Vous pouvez le transférer par câble ou avec une clé USB. Le fichier `.ics` reste destiné à l’agenda.
+3. Pour recharger le fichier, touchez **Restaurer une sauvegarde**. Lisez la date, la version d’Eier et le nombre de vagues. Touchez ensuite **Remplacer** pour remplacer les vagues actuelles et restaurer l’apparence, la dernière espèce et l’heure de rappel par défaut.
+4. **Exporter le point de récupération** permet de sauvegarder séparément l’état datant d’avant la dernière opération de restauration. Vous pouvez ensuite restaurer ce fichier comme une sauvegarde normale. Le point local suit l’installation d’Eier, donc exportez-le avant de désinstaller l’application.
+
+Les vagues restaurées apparaissent **Dans l’appli**. Les anciens événements peuvent toujours figurer dans votre agenda et continuer à sonner. Eier reprogramme ses rappels futurs avec l’heure de chaque vague. En cas d’erreur ou d’autorisation refusée, utilisez **Relancer les rappels** dans cette même section. Les options de veille et autorisations restent celles de ce téléphone.
+
+Le fichier peut contenir jusqu’à **512 Kio**. Consultez le [format de sauvegarde](docs/format-sauvegarde.md) et un [exemple fictif](docs/exemple-sauvegarde.eier.json).
 
 ---
 
@@ -385,7 +397,7 @@ ou videz ses données.
 
 ### Prérequis
 
-- Node.js ≥ 20 et npm
+- Node.js 22.13 ou supérieur compatible avec Expo SDK 58 et npm
 - **JDK 17** (Gradle/AGP ne supportent pas les JDK très récents)
 - Android SDK (platform 36, build-tools 36), installé par exemple avec Android Studio
 
@@ -411,6 +423,7 @@ npx expo run:android
 ### Vérifications
 
 ```bash
+npm test
 npm run typecheck
 ```
 
@@ -424,7 +437,7 @@ npx expo-doctor
 
 **Vérification automatique (GitHub Actions).** Le workflow
 [`.github/workflows/verification.yml`](.github/workflows/verification.yml) se lance à chaque
-push sur `master`/`main` et à chaque pull request : `npm ci`, typecheck, lint (aucun
+push sur `master`/`main` et à chaque pull request avec `npm ci`, tests métier, typecheck, lint (aucun
 avertissement toléré), et contrôle que `src/lib/speciesIcons.ts` correspond bien aux dessins de
 `tools/species-icons/`. Il ne compile pas l'APK et n'a besoin d'aucun secret. Résultat dans
 l'onglet **Actions** du dépôt ; une croix rouge sur un commit indique ce qui casse.
@@ -551,7 +564,7 @@ eier/
 │   └── fonts/                    # Nunito 400 → 900 (licence OFL)
 ├── tools/species-icons/          # Dessins des 25 oiseaux + générateur des icônes
 ├── docs/                         # Captures d'écran
-└── dist/Eier-1.4.2.apk           # APK release signé (non versionné dans Git)
+└── dist/Eier-1.4.3.apk           # APK de test signé (non versionné dans Git)
 ```
 
 **Points techniques**
@@ -575,6 +588,8 @@ eier/
   stockage et de superposition sont retirées (`android.blockedPermissions`).
 
 ### Tests effectués (émulateur Android 11, APK release)
+
+Les vérifications de la 1.4.3 figurent dans le [rapport M0](docs/reports/M0-backup-restore.md).
 
 **1.3.0**
 
@@ -626,6 +641,7 @@ fond déclenchée naturellement par Android après 15 min.
 
 ## 13. Historique des versions
 
+- **1.4.3 (M0)** : sauvegarde JSON portable, restauration avec aperçu et point de récupération, et reconstruction des rappels locaux.
 - **1.4.2** : **une heure de rappel par vague** (choisie à l'ajout, modifiable dans le lot ;
   l'heure des Réglages devient l'heure par défaut) ; **fiabilité appli fermée, sans rien
   imposer** : l'agenda reste le rappel principal, détection des arrêts forcés (encadré
