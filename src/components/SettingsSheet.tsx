@@ -2,8 +2,8 @@
  * Réglages (bouton ⚙ en haut à droite) : agenda de destination et compte Google,
  * heure de la notification, options de fiabilité, apparence (automatique / clair / sombre), export .ics.
  */
-import { useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
@@ -12,6 +12,8 @@ import type { Destination } from '../lib/storage';
 import { formatTime } from '../lib/stages';
 import { ThemePref, themedStyles, useTheme } from '../theme';
 import { Text } from './ui';
+import { exportBackup, getBackupInfo, previewBackup, restoreBackup, type RestorePreview, type RestoreResult } from '../lib/backupService';
+import type { ReminderStatus } from '../lib/reminderPlan';
 
 type Props = {
   visible: boolean;
@@ -36,6 +38,9 @@ type Props = {
   autostart: boolean;
   onAutostart: () => void;
   onTest: () => void;
+  onRestored: (result: RestoreResult) => void;
+  reminderStatus: ReminderStatus;
+  onRetryReminders: () => Promise<ReminderStatus>;
 };
 
 const THEMES: { pref: ThemePref; label: string; icon: keyof typeof Icon.glyphMap }[] = [
@@ -44,11 +49,83 @@ const THEMES: { pref: ThemePref; label: string; icon: keyof typeof Icon.glyphMap
   { pref: 'dark', label: 'Sombre', icon: 'weather-night' },
 ];
 
+const localDateTime = (iso: string) => new Date(iso).toLocaleString('fr-FR');
+
+function confirmReplacement({ backup, currentCount }: RestorePreview): Promise<boolean> {
+  return new Promise((resolve) => {
+    Alert.alert(
+      'Remplacer les données d’Eier ?',
+      `Sauvegarde du ${localDateTime(backup.createdAt)} · Eier ${backup.appVersion}\n` +
+        `${backup.data.waves.length} vague(s) dans le fichier · ${currentCount} actuellement\n\n` +
+        'Les vagues et les préférences portables seront remplacées. Un point de récupération sera conservé sur ce téléphone. ' +
+        'Les vagues restaurées seront locales et leurs rappels Eier seront reprogrammés. Vos anciens événements peuvent toujours exister dans votre agenda.',
+      [
+        { text: 'Annuler', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Remplacer', style: 'destructive', onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    );
+  });
+}
+
+const reminderMessage = (status: ReminderStatus) => {
+  if (status === 'blocked') return 'Android bloque les notifications. Autorisez-les dans les réglages, puis relancez les rappels.';
+  if (status === 'failed') return 'Certains rappels n’ont pas pu être vérifiés ou programmés. Réessayez depuis les réglages.';
+  return 'Les rappels futurs ont été vérifiés.';
+};
+
 export function SettingsSheet(p: Props) {
   const s = useStyles();
   const { c, pref, setPref } = useTheme();
   const insets = useSafeAreaInsets();
   const [pickTime, setPickTime] = useState(false);
+  const backupRunning = useRef(false);
+  const [backupBusy, setBackupBusy] = useState<string | null>(null);
+  const [backupMessage, setBackupMessage] = useState('');
+  const [backupInfo, setBackupInfo] = useState<Awaited<ReturnType<typeof getBackupInfo>>>({ lastExport: null, recoveryAt: null });
+
+  useEffect(() => {
+    if (p.visible) getBackupInfo().then(setBackupInfo).catch(() => {});
+  }, [p.visible]);
+
+  const backupAction = async (label: string, operation: () => Promise<string>) => {
+    if (backupRunning.current) return;
+    backupRunning.current = true;
+    setBackupBusy(label);
+    setBackupMessage('');
+    try {
+      setBackupMessage(await operation());
+      await getBackupInfo().then(setBackupInfo).catch(() => {});
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Une erreur est survenue.';
+      setBackupMessage(message);
+      Alert.alert(label === 'Lecture de la sauvegarde…' ? 'Restauration impossible' : 'Opération impossible', message);
+    } finally {
+      backupRunning.current = false;
+      setBackupBusy(null);
+    }
+  };
+
+  const saveBackup = (recovery = false) => backupAction('Création de la sauvegarde…', async () => {
+    const result = await exportBackup(recovery);
+    if (!result) return 'Export annulé.';
+    const message = result.recorded ? 'Sauvegarde enregistrée et vérifiée.' : 'Sauvegarde enregistrée et vérifiée. La date de cet export n’a pas pu être mémorisée.';
+    Alert.alert('Sauvegarde créée', message);
+    return message;
+  });
+
+  const restore = () => backupAction('Lecture de la sauvegarde…', async () => {
+    const preview = await previewBackup();
+    if (!preview || !(await confirmReplacement(preview))) return 'Restauration annulée.';
+    setBackupBusy('Restauration et vérification…');
+    const result = await restoreBackup(preview);
+    p.onRestored(result);
+    const message = `${result.history.length} vague(s) restaurée(s). ${reminderMessage(result.status)}`;
+    Alert.alert('Restauration terminée', message);
+    return message;
+  });
+
+  const close = () => { if (!backupRunning.current) p.onClose(); };
   const selectedId = p.destination?.kind === 'calendar' ? p.destination.id : null;
   const isLocal = p.destination?.kind === 'local';
 
@@ -60,7 +137,7 @@ export function SettingsSheet(p: Props) {
   timeValue.setHours(Math.floor(p.reminderMinutes / 60), p.reminderMinutes % 60, 0, 0);
 
   return (
-    <Modal visible={p.visible} animationType="slide" transparent onRequestClose={p.onClose}>
+    <Modal visible={p.visible} animationType="slide" transparent onRequestClose={close}>
       <View style={[s.backdrop, { paddingTop: insets.top + 24 }]}>
         <View style={s.sheet}>
           <View style={s.grabber} />
@@ -68,12 +145,12 @@ export function SettingsSheet(p: Props) {
             <Text style={s.title} accessibilityRole="header">
               Réglages
             </Text>
-            <Pressable onPress={p.onClose} hitSlop={8} style={s.close} accessibilityRole="button" accessibilityLabel="Fermer">
+            <Pressable onPress={close} disabled={!!backupBusy} hitSlop={8} style={s.close} accessibilityRole="button" accessibilityLabel="Fermer">
               <Icon name="close" size={24} color={c.text} />
             </Pressable>
           </View>
 
-          <ScrollView contentContainerStyle={[s.body, { paddingBottom: insets.bottom + 24 }]}>
+          <ScrollView pointerEvents={backupBusy ? 'none' : 'auto'} contentContainerStyle={[s.body, { paddingBottom: insets.bottom + 24 }]}>
             {/* Agenda */}
             <Text style={s.section}>Agenda de destination</Text>
             <View style={s.card}>
@@ -193,7 +270,7 @@ export function SettingsSheet(p: Props) {
                 return (
                   <Pressable
                     key={t.pref}
-                    onPress={() => setPref(t.pref)}
+                    onPress={() => setPref(t.pref).catch(() => Alert.alert('Impossible de mémoriser l’apparence'))}
                     style={({ pressed }) => [s.segBtn, on && s.segOn, pressed && { opacity: 0.7 }]}
                     accessibilityRole="radio"
                     accessibilityState={{ checked: on }}
@@ -206,8 +283,49 @@ export function SettingsSheet(p: Props) {
             </View>
             <Text style={s.hint}>Automatique suit le réglage clair/sombre du téléphone.</Text>
 
-            {/* Export */}
-            <Text style={s.section}>Sauvegarde</Text>
+            <Text style={s.section}>Sauvegarde et restauration</Text>
+            <Text style={[s.hint, s.hintTop]}>
+              Emportez vos vagues et vos réglages sur un autre téléphone. Le fichier contient vos données en clair. Gardez-le en lieu sûr.
+            </Text>
+            <View style={s.card}>
+              <Item
+                icon="content-save-outline"
+                title="Créer une sauvegarde"
+                subtitle={backupInfo.lastExport ? `Dernier export le ${localDateTime(backupInfo.lastExport)}` : 'Aucune sauvegarde exportée'}
+                onPress={() => saveBackup()}
+                disabled={!!backupBusy}
+              />
+              <Item
+                icon="backup-restore"
+                title="Restaurer une sauvegarde"
+                subtitle="Remplace les données après confirmation"
+                onPress={restore}
+                disabled={!!backupBusy}
+              />
+              {backupInfo.recoveryAt && (
+                <Item
+                  icon="history"
+                  title="Exporter le point de récupération"
+                  subtitle={`Données du ${localDateTime(backupInfo.recoveryAt)}`}
+                  onPress={() => saveBackup(true)}
+                  disabled={!!backupBusy}
+                />
+              )}
+              <Item
+                icon="bell-cog-outline"
+                title="Relancer les rappels"
+                subtitle={p.reminderStatus === 'ok' ? 'Vérifie les rappels futurs d’Eier' : reminderMessage(p.reminderStatus)}
+                onPress={() => backupAction('Vérification des rappels…', async () => reminderMessage(await p.onRetryReminders()))}
+                disabled={!!backupBusy}
+                last
+              />
+            </View>
+            {backupBusy && <ActivityIndicator style={s.backupActivity} color={c.link} />}
+            {(backupBusy || backupMessage) && (
+              <Text style={s.hint} accessibilityLiveRegion="polite">{backupBusy ?? backupMessage}</Text>
+            )}
+
+            <Text style={s.section}>Export agenda</Text>
             <View style={s.card}>
               <Item
                 icon="export-variant"
@@ -264,11 +382,11 @@ function Item(props: {
         )}
       </View>
       <View style={{ flex: 1 }}>
-        <Text style={[s.itemTitle, props.accent && { color: c.link }]} numberOfLines={1}>
+        <Text style={[s.itemTitle, props.accent && { color: c.link }]}>
           {props.title}
         </Text>
         {props.subtitle ? (
-          <Text style={s.itemSub} numberOfLines={2}>
+          <Text style={s.itemSub}>
             {props.subtitle}
           </Text>
         ) : null}
@@ -284,6 +402,7 @@ function Item(props: {
 }
 
 const useStyles = themedStyles((c) => ({
+  backupActivity: { alignSelf: 'flex-start', marginTop: 8, marginLeft: 8 },
   backdrop: { flex: 1, backgroundColor: c.backdrop },
   sheet: { flex: 1, backgroundColor: c.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: 'hidden' },
   grabber: { alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: c.border, marginTop: 10 },

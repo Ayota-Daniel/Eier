@@ -11,28 +11,24 @@
 import * as TaskManager from 'expo-task-manager';
 import * as BackgroundTask from 'expo-background-task';
 import { getEventsSyncStatus, requestCalendarSync } from '../../modules/eier-sync';
-import { cancelAllReminders, cancelReminders, notificationsAllowed, notifySynced, scheduleWaveReminders } from './notifications';
+import { cancelScheduledReminder, listScheduledReminders, notificationsAllowed, notifySynced, scheduleReminder, setupNotifications } from './notifications';
 import { setEventsReminder } from './calendar';
-import { DEFAULT_REMINDER_MINUTES, addDays, dayFromDate, formatDayShort, formatTime, nextStage } from './stages';
-import { Wave, loadHistory, saveHistory } from './storage';
+import { addDays, dayFromDate, formatDayShort, formatTime, nextStage } from './stages';
+import { Wave, readHistory, waveReminderMinutes, writeHistory } from './storage';
+import { withStorage } from './persistence';
+import type { KeyValueStore } from './persistenceCore';
+import { reconcileReminders, type ReminderStatus } from './reminderPlan';
 import { shortName, speciesForWave } from './species';
 
 export const SYNC_TASK = 'eier-sync-check';
 
-/**
- * Exécute les reprogrammations l'une après l'autre : au démarrage, le retour au premier plan
- * (après une demande de permission) peut les relancer en même temps → doublons de notifications.
- */
-let queue: Promise<unknown> = Promise.resolve();
-function serial<T>(fn: () => Promise<T>): Promise<T> {
-  const run = queue.then(fn, fn);
-  queue = run.catch(() => undefined);
-  return run;
+/** Vérifie les vagues en attente. Notifie et enregistre celles qui viennent d'être synchronisées. */
+export function checkPendingSyncs(): Promise<{ history: Wave[]; changed: boolean }> {
+  return withStorage(checkPendingSyncsIn);
 }
 
-/** Vérifie les vagues en attente. Notifie et enregistre celles qui viennent d'être synchronisées. */
-export async function checkPendingSyncs(): Promise<{ history: Wave[]; changed: boolean }> {
-  const history = await loadHistory();
+async function checkPendingSyncsIn(store: KeyValueStore): Promise<{ history: Wave[]; changed: boolean }> {
+  const history = await readHistory(store);
   let changed = false;
 
   for (const w of history) {
@@ -59,12 +55,12 @@ export async function checkPendingSyncs(): Promise<{ history: Wave[]; changed: b
     }
   }
 
-  if (changed) return { history: await saveHistory(history), changed };
+  if (changed) return { history: await writeHistory(store, history), changed };
   return { history, changed };
 }
 
 /** Demande à Android de lancer la synchro des agendas qui ont des vagues en attente. */
-export async function nudgePendingSyncs(history: Wave[]): Promise<void> {
+async function nudgePendingSyncs(history: Wave[]): Promise<void> {
   const ids = new Set(history.filter((w) => w.sync === 'pending' && w.calendarId).map((w) => w.calendarId!));
   for (const id of ids) {
     try {
@@ -75,35 +71,29 @@ export async function nudgePendingSyncs(history: Wave[]): Promise<void> {
   }
 }
 
-/**
- * Réarme TOUS les rappels de l'appli à partir de l'historique.
- *
- * Android efface les alarmes d'une appli quand elle est « forcée à l'arrêt » — ce que font
- * certains téléphones (Tecno, Infinix, Xiaomi…) quand on la balaie des applis récentes ou
- * via leur « nettoyeur ». On reprogramme donc tout à chaque ouverture de l'appli et à chaque
- * passage de la tâche de fond. Couvre aussi : vagues de la v1.0 sans rappels, rappels créés
- * pendant que les notifications étaient refusées, changement d'heure de rappel.
- */
-export function rearmReminders(): Promise<Wave[]> {
-  return serial(rearmRemindersNow);
+export type ReminderResult = { history: Wave[]; status: ReminderStatus };
+
+export function rearmReminders(): Promise<ReminderResult> {
+  return withStorage(async (store) => rearmRemindersIn(store, await readHistory(store)));
 }
 
-async function rearmRemindersNow(): Promise<Wave[]> {
-  const history = await loadHistory();
-  const allowed = await notificationsAllowed();
-  if (allowed) await cancelAllReminders();
-  for (const w of history) {
-    w.notificationIds = allowed ? await scheduleWaveReminders(w.j0, speciesForWave(w), waveReminderMinutes(w)) : [];
+// Une restauration ou mutation a déjà validé son écriture quand elle appelle cette fonction.
+export async function rearmRemindersIn(store: KeyValueStore, history: Wave[], force = true): Promise<ReminderResult> {
+  try {
+    await setupNotifications();
+    const result = await reconcileReminders(history, {
+      allowed: notificationsAllowed,
+      list: listScheduledReminders,
+      cancel: cancelScheduledReminder,
+      schedule: scheduleReminder,
+    }, Date.now, force);
+    if (result.history.some((w, index) => JSON.stringify(w.notificationIds) !== JSON.stringify(history[index].notificationIds))) {
+      await writeHistory(store, result.history);
+    }
+    return result;
+  } catch {
+    return { history, status: 'failed' };
   }
-  return saveHistory(history);
-}
-
-/**
- * Heure du rappel d'une vague (minutes après minuit). Avant la 1.4.2 l'heure était commune à
- * toutes les vagues : les vagues de la 1.3.x sans heure enregistrée sont à 6h00.
- */
-export function waveReminderMinutes(w: Wave): number {
-  return w.reminderMinutes ?? (w.reminderHour !== undefined ? w.reminderHour * 60 : DEFAULT_REMINDER_MINUTES);
 }
 
 /** Heure actuellement posée sur les événements d'agenda de la vague (8h00 avant la 1.3.0). */
@@ -124,11 +114,11 @@ function snapshotCalendarMinutes(w: Wave): boolean {
  * réessayé au prochain lancement.
  */
 export function syncCalendarReminders(calendarGranted: boolean): Promise<Wave[] | null> {
-  return serial(() => syncCalendarRemindersNow(calendarGranted));
+  return withStorage((store) => syncCalendarRemindersIn(store, calendarGranted));
 }
 
-async function syncCalendarRemindersNow(calendarGranted: boolean): Promise<Wave[] | null> {
-  const history = await loadHistory();
+async function syncCalendarRemindersIn(store: KeyValueStore, calendarGranted: boolean): Promise<Wave[] | null> {
+  const history = await readHistory(store);
   let changed = false;
   for (const w of history) {
     if (snapshotCalendarMinutes(w)) changed = true;
@@ -143,21 +133,28 @@ async function syncCalendarRemindersNow(calendarGranted: boolean): Promise<Wave[
     w.calendarReminderMinutes = wanted;
     changed = true;
   }
-  return changed ? saveHistory(history) : null;
+  return changed ? writeHistory(store, history) : null;
 }
 
 /** Change l'heure du rappel d'UNE vague : agenda (si autorisé) puis notifications de l'appli. */
-export async function setWaveReminder(waveId: string, minutes: number, calendarGranted: boolean): Promise<Wave[]> {
-  await serial(async () => {
-    const history = await loadHistory();
+export function setWaveReminder(waveId: string, minutes: number, calendarGranted: boolean): Promise<ReminderResult> {
+  return withStorage(async (store) => {
+    const history = await readHistory(store);
     const w = history.find((x) => x.id === waveId);
-    if (!w) return;
-    snapshotCalendarMinutes(w); // avant de changer l'heure voulue (vagues ≤ 1.4.1)
+    if (!w) return { history, status: 'ok' };
+    snapshotCalendarMinutes(w);
     w.reminderMinutes = minutes;
-    await saveHistory(history);
+    await writeHistory(store, history);
+    const updated = await syncCalendarRemindersIn(store, calendarGranted);
+    return rearmRemindersIn(store, updated ?? history, false);
   });
-  await syncCalendarReminders(calendarGranted);
-  return rearmReminders();
+}
+
+export function refreshPendingSyncs(): Promise<{ history: Wave[]; changed: boolean }> {
+  return withStorage(async (store) => {
+    await nudgePendingSyncs(await readHistory(store));
+    return checkPendingSyncsIn(store);
+  });
 }
 
 /** Texte de la notification de veille : le prochain rappel à venir. */
@@ -185,21 +182,19 @@ export function keepAliveText(history: Wave[]): string {
   return best ? `Prochain rappel : ${best.text}` : 'Aucun rappel à venir. Ajoutez une vague pour être prévenu le jour J.';
 }
 
-export async function removeReminders(w: Wave): Promise<void> {
-  await cancelReminders(w.notificationIds);
-}
-
 // ---- Tâche de fond ------------------------------------------------------------
 // Doit être définie au chargement du bundle JS (importé depuis index.ts).
 
 TaskManager.defineTask(SYNC_TASK, async () => {
   try {
-    await rearmReminders(); // au cas où Android aurait effacé les alarmes
-    const history = await loadHistory();
-    if (!history.some((w) => w.sync === 'pending')) return BackgroundTask.BackgroundTaskResult.Success;
-    await nudgePendingSyncs(history);
-    await checkPendingSyncs();
-    return BackgroundTask.BackgroundTaskResult.Success;
+    return await withStorage(async (store) => {
+      const result = await rearmRemindersIn(store, await readHistory(store));
+      if (result.history.some((w) => w.sync === 'pending')) {
+        await nudgePendingSyncs(result.history);
+        await checkPendingSyncsIn(store);
+      }
+      return result.status === 'failed' ? BackgroundTask.BackgroundTaskResult.Failed : BackgroundTask.BackgroundTaskResult.Success;
+    });
   } catch {
     return BackgroundTask.BackgroundTaskResult.Failed;
   }
