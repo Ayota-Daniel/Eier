@@ -2,14 +2,11 @@
  * Données locales de l'appli (AsyncStorage) : agenda de destination + historique des vagues.
  * Rien ne quitte le téléphone.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { withStorage } from './persistence';
+import { KEYS, type KeyValueStore } from './persistenceCore';
 import type { CreatedEvent } from './calendar';
-import { Day, dayKey } from './stages';
+import { DEFAULT_REMINDER_MINUTES, Day, dayKey } from './stages';
 import { DEFAULT_SPECIES_ID, LEGACY_DAYS_V120, StageDays, getSpecies } from './species';
-
-const KEY_DEST = 'eier.calendar.v1';
-const KEY_HISTORY = 'eier.history.v1';
-const KEY_SPECIES = 'eier.species.v1';
 
 /** Où écrire les vagues : un agenda du téléphone, ou nulle part (mode local). */
 export type Destination =
@@ -59,7 +56,7 @@ export type Wave = {
 
 export async function loadDestination(): Promise<Destination | null> {
   try {
-    const raw = await AsyncStorage.getItem(KEY_DEST);
+    const raw = await withStorage((store) => store.getItem(KEYS.destination));
     if (!raw) return null;
     const v = JSON.parse(raw);
     // Ancien format (v1.0) : { id, title, account, color }
@@ -71,7 +68,7 @@ export async function loadDestination(): Promise<Destination | null> {
 }
 
 export async function saveDestination(d: Destination): Promise<void> {
-  await AsyncStorage.setItem(KEY_DEST, JSON.stringify(d));
+  await withStorage((store) => store.setItem(KEYS.destination, JSON.stringify(d)));
 }
 
 // ---- Historique ------------------------------------------------------------
@@ -109,31 +106,32 @@ function sortWaves(list: Wave[]): Wave[] {
   return [...list].sort((a, b) => b.key.localeCompare(a.key) || b.addedAt.localeCompare(a.addedAt));
 }
 
-export async function loadHistory(): Promise<Wave[]> {
-  try {
-    const raw = await AsyncStorage.getItem(KEY_HISTORY);
-    const list = raw ? (JSON.parse(raw) as any[]) : [];
-    return sortWaves(list.map(migrate));
-  } catch {
-    return [];
-  }
+export function decodeHistory(raw: string | null): Wave[] {
+  const list: unknown = raw === null ? [] : JSON.parse(raw);
+  if (!Array.isArray(list)) throw new Error('L’historique des vagues est illisible.');
+  return sortWaves(list.map(migrate));
 }
 
-export async function saveHistory(list: Wave[]): Promise<Wave[]> {
+export async function readHistory(store: KeyValueStore): Promise<Wave[]> {
+  return decodeHistory(await store.getItem(KEYS.history));
+}
+
+export async function writeHistory(store: KeyValueStore, list: Wave[]): Promise<Wave[]> {
   const sorted = sortWaves(list);
-  await AsyncStorage.setItem(KEY_HISTORY, JSON.stringify(sorted));
+  await store.setItem(KEYS.history, JSON.stringify(sorted));
   return sorted;
 }
 
-/** Lecture-modification-écriture d'une ou plusieurs vagues (par id). */
-export async function updateWaves(patch: (w: Wave) => Wave | null): Promise<Wave[]> {
-  const list = await loadHistory();
-  const next: Wave[] = [];
-  for (const w of list) {
-    const r = patch(w);
-    if (r) next.push(r);
-  }
-  return saveHistory(next);
+export function loadHistory(): Promise<Wave[]> {
+  return withStorage(readHistory);
+}
+
+export function updateWaves(patch: (w: Wave) => Wave): Promise<Wave[]> {
+  return withStorage(async (store) => writeHistory(store, (await readHistory(store)).map(patch)));
+}
+
+export function waveReminderMinutes(w: Wave): number {
+  return w.reminderMinutes ?? (w.reminderHour !== undefined ? w.reminderHour * 60 : DEFAULT_REMINDER_MINUTES);
 }
 
 export function newWaveId(): string {
@@ -144,12 +142,12 @@ export function newWaveId(): string {
 
 export async function loadLastSpecies(): Promise<string | null> {
   try {
-    return await AsyncStorage.getItem(KEY_SPECIES);
+    return await withStorage((store) => store.getItem(KEYS.species));
   } catch {
     return null;
   }
 }
 
 export async function saveLastSpecies(id: string): Promise<void> {
-  await AsyncStorage.setItem(KEY_SPECIES, id);
+  await withStorage((store) => store.setItem(KEYS.species, id));
 }

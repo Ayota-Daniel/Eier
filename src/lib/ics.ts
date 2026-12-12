@@ -93,7 +93,7 @@ export async function shareIcs(lots: IcsLot[]): Promise<void> {
   const file = new File(Paths.cache, name);
   if (file.exists) file.delete();
   file.create();
-  file.write(buildIcs(lots));
+  await file.write(buildIcs(lots));
 
   if (!(await Sharing.isAvailableAsync())) {
     throw new Error("Le partage de fichiers n'est pas disponible sur cet appareil.");

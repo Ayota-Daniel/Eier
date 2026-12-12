@@ -10,7 +10,7 @@
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 
-import { Day, formatDay, lotLabel, planWave, reminderDate } from './stages';
+import { Day, lotLabel } from './stages';
 import { Species, shortName } from './species';
 
 // AndroidImportance est réexporté via « export * » : le plugin ESLint import ne le voit pas.
@@ -26,7 +26,6 @@ let ready = false;
 
 export async function setupNotifications(): Promise<void> {
   if (ready) return;
-  ready = true;
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
       shouldShowBanner: true,
@@ -48,6 +47,7 @@ export async function setupNotifications(): Promise<void> {
       importance: DEFAULT,
     });
   }
+  ready = true;
 }
 
 export async function notificationsAllowed(): Promise<boolean> {
@@ -60,33 +60,20 @@ export async function askNotificationPermission(): Promise<{ granted: boolean; c
   return { granted: p.granted, canAskAgain: p.canAskAgain };
 }
 
-/** Programme les rappels des étapes à venir. Retourne les identifiants des notifications. */
-export async function scheduleWaveReminders(j0: Day, species: Species, minutes: number): Promise<string[]> {
-  await setupNotifications();
-  const now = Date.now();
-  const ids: string[] = [];
-  for (const ev of planWave(j0, species)) {
-    const when = reminderDate(ev.day, minutes);
-    if (when.getTime() <= now) continue; // étape déjà passée
-    try {
-      const id = await Notifications.scheduleNotificationAsync({
-        content: {
-          title: `${ev.stage.emoji} ${ev.stage.label} aujourd'hui`,
-          body: `${shortName(species)} · ${lotLabel(j0)} — ${ev.stage.span === `J${ev.stage.offsetDays}` ? `J${ev.stage.offsetDays} de l'incubation.` : `J${ev.stage.offsetDays} (fenêtre ${ev.stage.span}).`}`,
-          data: { lot: formatDay(j0), stage: ev.stage.key, species: species.id },
-        },
-        trigger: {
-          type: Notifications.SchedulableTriggerInputTypes.DATE,
-          date: when,
-          channelId: CHANNEL_REMINDERS,
-        },
-      });
-      ids.push(id);
-    } catch {
-      // permission refusée : on continue sans planter
-    }
-  }
-  return ids;
+export function listScheduledReminders() {
+  return Notifications.getAllScheduledNotificationsAsync();
+}
+
+export function cancelScheduledReminder(id: string) {
+  return Notifications.cancelScheduledNotificationAsync(id);
+}
+
+export function scheduleReminder(identifier: string, date: Date, title: string, body: string) {
+  return Notifications.scheduleNotificationAsync({
+    identifier,
+    content: { title, body, data: { kind: 'eier-wave-reminder', reminderAt: date.getTime() } },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date, channelId: CHANNEL_REMINDERS },
+  });
 }
 
 /** Notification d'essai dans 1 minute : pour vérifier qu'elle arrive appli fermée. */
@@ -107,25 +94,6 @@ export async function scheduleTestNotification(): Promise<boolean> {
     return true;
   } catch {
     return false;
-  }
-}
-
-/** Annule tous les rappels programmés par l'appli (avant de tout reprogrammer). */
-export async function cancelAllReminders(): Promise<void> {
-  try {
-    await Notifications.cancelAllScheduledNotificationsAsync();
-  } catch {
-    // rien à annuler
-  }
-}
-
-export async function cancelReminders(ids: string[] | undefined): Promise<void> {
-  for (const id of ids ?? []) {
-    try {
-      await Notifications.cancelScheduledNotificationAsync(id);
-    } catch {
-      // déjà passée / supprimée
-    }
   }
 }
 

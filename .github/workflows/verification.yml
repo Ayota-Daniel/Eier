@@ -1,5 +1,5 @@
 # Vérification du code à chaque push et à chaque pull request :
-# installation propre des dépendances, typecheck TypeScript, lint ESLint.
+# installation propre des dépendances, tests métier, typecheck TypeScript, lint ESLint.
 # Rien n'est compilé ni signé ici : aucun secret n'est nécessaire.
 name: Vérification
 
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   verifier:
-    name: Typecheck et lint
+    name: Tests, typecheck et lint
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -31,6 +31,9 @@ jobs:
 
       - name: Installer les dépendances (package-lock.json)
         run: npm ci
+
+      - name: Tests métier (Node.js)
+        run: npm test
 
       - name: Typecheck (tsc)
         run: npx tsc --noEmit

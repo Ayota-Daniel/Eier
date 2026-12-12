@@ -1,0 +1,92 @@
+import { Directory, File, FileMode } from 'expo-file-system';
+import { expo } from '../../app.json';
+import { toBackupData, restoreConfirmedData } from './backupData';
+import { BackupError, checkBackupSize, deserializeBackup, MAX_BACKUP_BYTES, serializeBackup, type Backup, type PortablePreferences } from './backupFormat';
+import { withStorage } from './persistence';
+import { KEYS, readRecoveryPoint, readSnapshot } from './persistenceCore';
+import { loadHistory } from './storage';
+import { rearmRemindersIn, type ReminderResult } from './sync';
+
+const isCancelled = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ERR_PICKER_CANCELLED';
+
+export async function getBackupInfo() {
+  return withStorage(async (store) => ({
+    lastExport: await store.getItem(KEYS.lastBackup),
+    recoveryAt: (await readRecoveryPoint(store))?.createdAt ?? null,
+  }));
+}
+
+export async function exportBackup(recovery = false): Promise<{ date: string; recorded: boolean } | null> {
+  const contents = await withStorage(async (store) => {
+    const point = recovery ? await readRecoveryPoint(store) : null;
+    if (recovery && !point) throw new BackupError('Aucun point de récupération disponible.');
+    const backup = toBackupData(point?.before ?? await readSnapshot(store));
+    return serializeBackup(backup, expo.version, point?.createdAt);
+  });
+  let directory: Directory;
+  try {
+    directory = await Directory.pickDirectoryAsync();
+  } catch (error) {
+    if (isCancelled(error)) return null;
+    throw new BackupError('Impossible d’ouvrir le sélecteur de dossiers.');
+  }
+
+  const date = new Date().toISOString();
+  const name = `Eier-${recovery ? 'recuperation' : 'sauvegarde'}-${date.replace(/[:.]/g, '-')}.json`;
+  let file: File | undefined;
+  try {
+    file = directory.createFile(name, 'application/json');
+    await file.write(contents);
+    if (await readBackupFile(file) !== contents) throw new Error('Vérification du fichier échouée.');
+  } catch {
+    try { file?.delete(); } catch { /* Un fournisseur peut refuser la suppression. */ }
+    throw new BackupError('Impossible de vérifier le fichier dans ce dossier. Vérifiez l’espace disponible ou choisissez un autre dossier.');
+  }
+  const recorded = await withStorage((store) => store.setItem(KEYS.lastBackup, date)).then(() => true, () => false);
+  return { date, recorded };
+}
+
+async function readBackupFile(file: File): Promise<string> {
+  checkBackupSize(file.size);
+  const handle = file.open(FileMode.ReadOnly);
+  let bytes: Uint8Array;
+  try {
+    bytes = await handle.readBytes(MAX_BACKUP_BYTES + 1);
+    checkBackupSize(bytes.length);
+  } finally {
+    handle.close();
+  }
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+}
+
+export type RestorePreview = { backup: Backup; currentCount: number };
+export type RestoreResult = ReminderResult & { preferences: PortablePreferences };
+
+export async function previewBackup(): Promise<RestorePreview | null> {
+  let file: File;
+  try {
+    // SDK 58 : cette surcharge propage les erreurs, le résultat structuré les convertit en annulation.
+    const selected = await File.pickFileAsync(undefined, '*/*');
+    if (Array.isArray(selected)) throw new Error('Fichier unique attendu.');
+    file = selected;
+  } catch (error) {
+    if (isCancelled(error)) return null;
+    throw new BackupError('Impossible de sélectionner un fichier.');
+  }
+  let contents: string;
+  try {
+    contents = await readBackupFile(file);
+  } catch (error) {
+    if (error instanceof BackupError) throw error;
+    throw new BackupError('Impossible de lire ce fichier. Copiez-le sur le téléphone et réessayez.');
+  }
+  return { backup: deserializeBackup(contents), currentCount: (await loadHistory()).length };
+}
+
+export function restoreBackup(preview: RestorePreview): Promise<RestoreResult> {
+  return withStorage(async (store) => {
+    const result = await restoreConfirmedData(store, preview, await readSnapshot(store), (waves) => rearmRemindersIn(store, waves));
+    if (!result) throw new Error('Aperçu de restauration manquant.');
+    return { ...result, preferences: preview.backup.data.preferences };
+  });
+}

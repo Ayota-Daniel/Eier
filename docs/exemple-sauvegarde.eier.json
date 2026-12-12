@@ -1,0 +1,33 @@
+{
+  "format": "app.eier.backup",
+  "backupVersion": 2,
+  "dataModelVersion": 1,
+  "appVersion": "1.4.3",
+  "createdAt": "2026-12-12T10:00:00.000Z",
+  "data": {
+    "waves": [
+      {
+        "id": "exemple-poule-001",
+        "j0": { "year": 2026, "month": 12, "day": 11 },
+        "speciesId": "poule",
+        "days": { "mirage1": 7, "mirage2": 14, "eclosoir": 18, "eclosion": 21 },
+        "reminderMinutes": 390,
+        "addedAt": "2026-12-11T09:30:00.000Z"
+      },
+      {
+        "id": "exemple-caille-002",
+        "j0": { "year": 2026, "month": 12, "day": 12 },
+        "speciesId": "caille-japonaise",
+        "days": { "mirage1": 5, "mirage2": 11, "eclosoir": 14, "eclosion": 17 },
+        "until": { "mirage1": 7, "eclosoir": 15, "eclosion": 18 },
+        "reminderMinutes": 495,
+        "addedAt": "2026-12-12T09:45:00.000Z"
+      }
+    ],
+    "preferences": {
+      "appearance": "dark",
+      "defaultReminderMinutes": 360,
+      "lastSpeciesId": "caille-japonaise"
+    }
+  }
+}
