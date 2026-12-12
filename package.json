@@ -35,7 +35,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "test": "node --test --test-isolation=none tests/*.test.cjs",
+    "test": "node --test tests/*.test.cjs",
     "typecheck": "tsc --noEmit",
     "prebuild:android": "expo prebuild --platform android --clean",
     "build:apk": "expo prebuild --platform android --clean && cd android && ./gradlew assembleRelease && cd .. && mkdir -p dist && cp android/app/build/outputs/apk/release/app-release.apk dist/Eier-$npm_package_version.apk",
