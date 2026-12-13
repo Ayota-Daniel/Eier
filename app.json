@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "app.eier.incubation",
-      "versionCode": 10,
+      "versionCode": 11,
       "adaptiveIcon": {
         "backgroundColor": "#F3D9B8",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -110,7 +110,8 @@
             "extraProguardRules": "# WorkManager / Room (tâche de fond expo-background-task)\n-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class androidx.work.** { *; }\n# Module natif Eier\n-keep class app.eier.sync.** { *; }\n"
           }
         }
-      ]
+      ],
+      "expo-sqlite"
     ]
   }
 }

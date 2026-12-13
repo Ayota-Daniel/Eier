@@ -222,6 +222,8 @@ Après la restauration ou plus tard dans **Sauvegarde et restauration**, touchez
 
 Le fichier peut contenir jusqu’à **512 Kio**. Consultez le [format de sauvegarde](docs/format-sauvegarde.md) et un [exemple fictif](docs/exemple-sauvegarde.eier.json).
 
+Après l’installation du build **M1**, la première ouverture transfère automatiquement les données locales vers SQLite. Les vagues, le calendrier choisi et les réglages restent disponibles. Si Eier affiche une erreur de stockage, fermez puis rouvrez l’application. Si elle persiste, gardez l’application installée pour préserver les données de récupération. Les fichiers de sauvegarde des versions précédentes restent utilisables. [Rapport technique M1](docs/reports/M1-sqlite-migration.md)
+
 ---
 
 ## 5. Utiliser l'appli sans compte Google
@@ -437,9 +439,11 @@ npm run lint
 npx expo-doctor
 ```
 
+Les tests tournent avec Node.js 22 à jour ou une version ultérieure. Le volet SQLite utilise le moteur `node:sqlite` avec des fichiers temporaires. La recette Android vérifie le module Expo natif séparément.
+
 **Vérification automatique (GitHub Actions).** Le workflow
 [`.github/workflows/verification.yml`](.github/workflows/verification.yml) se lance à chaque
-push sur `master`/`main` et à chaque pull request avec `npm ci`, tests métier, typecheck, lint (aucun
+push sur `master`/`main` et à chaque pull request avec `npm ci`, tests métier et SQLite, typecheck, lint (aucun
 avertissement toléré), et contrôle que `src/lib/speciesIcons.ts` correspond bien aux dessins de
 `tools/species-icons/`. Il ne compile pas l'APK et n'a besoin d'aucun secret. Résultat dans
 l'onglet **Actions** du dépôt ; une croix rouge sur un commit indique ce qui casse.

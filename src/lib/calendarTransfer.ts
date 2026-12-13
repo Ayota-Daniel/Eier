@@ -1,12 +1,12 @@
 import type { CalendarOption } from './calendar';
-import type { KeyValueStore } from './persistenceCore';
+import { KEYS, type KeyValueStore } from './persistenceCore';
 import { speciesForWave, type StageKey } from './species';
 import { compareDays, dayKey, planWave, type Day, type PlannedEvent } from './stages';
 import { readDestination, readHistory, waveReminderMinutes, writeHistory, type Wave } from './storage';
 
 // Ce journal est propre à l’appareil et survit même à un remplacement de l’historique.
-const INTENTS = 'eier.calendar.transfer.v1';
-type Intent = { waveId: string; stage: StageKey; calendarId: string; account: string; day: Day };
+const INTENTS = KEYS.transfer;
+export type Intent = { waveId: string; stage: StageKey; calendarId: string; account: string; day: Day };
 type TransferJob = { wave: Wave; steps: PlannedEvent[] };
 export type CalendarTransferPort = {
   allowed(): Promise<boolean>;

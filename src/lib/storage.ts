@@ -1,5 +1,5 @@
 /**
- * Données locales de l'appli (AsyncStorage) : agenda de destination + historique des vagues.
+ * Données locales de l'appli (SQLite) : agenda de destination + historique des vagues.
  * Rien ne quitte le téléphone.
  */
 import { withStorage } from './persistence';
@@ -56,8 +56,7 @@ export type Wave = {
 
 // ---- Destination ---------------------------------------------------------
 
-export async function readDestination(store: KeyValueStore): Promise<Destination | null> {
-  const raw = await store.getItem(KEYS.destination);
+export function decodeDestination(raw: string | null): Destination | null {
   if (!raw) return null;
   const v = JSON.parse(raw);
   // Ancien format (v1.0) : { id, title, account, color }
@@ -65,8 +64,12 @@ export async function readDestination(store: KeyValueStore): Promise<Destination
   return v as Destination;
 }
 
+export async function readDestination(store: KeyValueStore): Promise<Destination | null> {
+  return decodeDestination(await store.getItem(KEYS.destination));
+}
+
 export function loadDestination(): Promise<Destination | null> {
-  return withStorage(readDestination).catch(() => null);
+  return withStorage(readDestination);
 }
 
 export async function saveDestination(d: Destination): Promise<void> {
@@ -103,7 +106,7 @@ function migrate(w: any): Wave {
   };
 }
 
-function sortWaves(list: Wave[]): Wave[] {
+export function sortWaves(list: Wave[]): Wave[] {
   // La plus récente mise en incubateur en premier.
   return [...list].sort((a, b) => b.key.localeCompare(a.key) || b.addedAt.localeCompare(a.addedAt));
 }
@@ -115,12 +118,13 @@ export function decodeHistory(raw: string | null): Wave[] {
 }
 
 export async function readHistory(store: KeyValueStore): Promise<Wave[]> {
-  return decodeHistory(await store.getItem(KEYS.history));
+  return store.readWaves ? store.readWaves() : decodeHistory(await store.getItem(KEYS.history));
 }
 
 export async function writeHistory(store: KeyValueStore, list: Wave[]): Promise<Wave[]> {
   const sorted = sortWaves(list);
-  await store.setItem(KEYS.history, JSON.stringify(sorted));
+  if (store.saveWaves) await store.saveWaves(sorted);
+  else await store.setItem(KEYS.history, JSON.stringify(sorted));
   return sorted;
 }
 
@@ -142,12 +146,8 @@ export function newWaveId(): string {
 
 // ---- Dernière espèce choisie ------------------------------------------------------
 
-export async function loadLastSpecies(): Promise<string | null> {
-  try {
-    return await withStorage((store) => store.getItem(KEYS.species));
-  } catch {
-    return null;
-  }
+export function loadLastSpecies(): Promise<string | null> {
+  return withStorage((store) => store.getItem(KEYS.species));
 }
 
 export async function saveLastSpecies(id: string): Promise<void> {

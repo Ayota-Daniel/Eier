@@ -1,3 +1,5 @@
+import type { Wave } from './storage';
+
 export const KEYS = {
   history: 'eier.history.v1',
   destination: 'eier.calendar.v1',
@@ -8,6 +10,7 @@ export const KEYS = {
   lastExit: 'eier.lastexit.v1',
   lastBackup: 'eier.backup.exported.v1',
   journal: 'eier.backup.recovery.v1',
+  transfer: 'eier.calendar.transfer.v1',
 } as const;
 
 const RESTORE_KEYS = [KEYS.history, KEYS.destination, KEYS.species, KEYS.reminder, KEYS.theme] as const;
@@ -17,9 +20,12 @@ export type KeyValueStore = {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;
   removeItem(key: string): Promise<void>;
+  readWaves?(): Promise<Wave[]>;
+  saveWaves?(waves: Wave[]): Promise<void>;
+  commitReplacement?(before: Snapshot, after: Snapshot): Promise<void>;
 };
 export type Snapshot = Record<(typeof RESTORE_KEYS)[number], string | null>;
-type Journal = { version: 1; state: 'pending' | 'committed' | 'rolledBack'; createdAt: string; before: Snapshot };
+export type Journal = { version: 1; state: 'pending' | 'committed' | 'rolledBack'; createdAt: string; before: Snapshot };
 
 export class RecoveryError extends Error {}
 
@@ -38,7 +44,7 @@ async function writeSnapshot(store: KeyValueStore, snapshot: Snapshot): Promise<
   if (RESTORE_KEYS.some((key) => saved[key] !== snapshot[key])) throw new Error('Données relues différentes.');
 }
 
-export async function readRecoveryPoint(store: KeyValueStore): Promise<Journal | null> {
+export async function readRecoveryPoint(store: Pick<KeyValueStore, 'getItem'>): Promise<Journal | null> {
   const content = await store.getItem(KEYS.journal);
   if (content === null) return null;
   try {
@@ -88,6 +94,7 @@ export function createPersistence(store: KeyValueStore) {
 
 /** À appeler dans withStorage après validation et confirmation. Le marqueur est le point de commit. */
 export async function replaceSnapshot(store: KeyValueStore, before: Snapshot, after: Snapshot): Promise<void> {
+  if (store.commitReplacement) return store.commitReplacement(before, after);
   const journal: Journal = { version: 1, state: 'pending', createdAt: new Date().toISOString(), before };
   const pending = JSON.stringify(journal);
   if (new TextEncoder().encode(pending).length > MAX_JOURNAL_BYTES) {

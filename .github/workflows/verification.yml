@@ -1,5 +1,5 @@
 # Vérification du code à chaque push et à chaque pull request :
-# installation propre des dépendances, tests métier, typecheck TypeScript, lint ESLint.
+# installation propre des dépendances, tests métier et SQLite, typecheck TypeScript, lint ESLint.
 # Rien n'est compilé ni signé ici : aucun secret n'est nécessaire.
 name: Vérification
 
@@ -32,7 +32,7 @@ jobs:
       - name: Installer les dépendances (package-lock.json)
         run: npm ci
 
-      - name: Tests métier (Node.js)
+      - name: Tests métier et transactions sur SQLite (Node.js)
         run: npm test
 
       - name: Typecheck (tsc)

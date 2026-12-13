@@ -31,6 +31,9 @@ const postCommit = { calls: 0, status: 'ok' };
 const load = Module._load;
 Module._load = function (request, parent, ...args) {
   if (request === '@react-native-async-storage/async-storage') return appStore;
+  if (request === './persistence' && parent.filename.includes('/src/lib/')) {
+    return { withStorage: legacyTestAccess };
+  }
   if (request === 'react-native') return {};
   if (request === 'expo-file-system') return {
     Directory: { pickDirectoryAsync: () => picker.directory() },
@@ -48,8 +51,9 @@ Module._load = function (request, parent, ...args) {
 const {
   BACKUP_VERSION, MAX_BACKUP_BYTES, deserializeBackup, serializeBackup,
 } = require('../src/lib/backupFormat');
+const { createPersistence, KEYS, readSnapshot, replaceSnapshot } = require('../src/lib/persistenceCore');
+const legacyTestAccess = createPersistence(appStore);
 const { fromBackupData, prepareRestore, restoreConfirmedData, toBackupData } = require('../src/lib/backupData');
-const { KEYS, createPersistence, readSnapshot, replaceSnapshot } = require('../src/lib/persistenceCore');
 const { exportBackup, getBackupInfo, previewBackup, restoreBackup } = require('../src/lib/backupService');
 const { reconcileReminders } = require('../src/lib/reminderPlan');
 const { previewCalendarTransfer, transferRestoredWaves } = require('../src/lib/calendarTransfer');
