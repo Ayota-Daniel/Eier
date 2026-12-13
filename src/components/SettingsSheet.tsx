@@ -13,6 +13,7 @@ import { formatTime } from '../lib/stages';
 import { ThemePref, themedStyles, useTheme } from '../theme';
 import { Text } from './ui';
 import { exportBackup, getBackupInfo, previewBackup, restoreBackup, type RestorePreview, type RestoreResult } from '../lib/backupService';
+import { BACKUP_WARNING_BYTES, MAX_BACKUP_BYTES } from '../lib/backupSize';
 import type { ReminderStatus } from '../lib/reminderPlan';
 import { getCalendarTransferPreview, syncRestoredWaves } from '../lib/calendarTransferService';
 import type { TransferPreview, TransferResult } from '../lib/calendarTransfer';
@@ -89,7 +90,7 @@ export function SettingsSheet(p: Props) {
   const backupRunning = useRef(false);
   const [backupBusy, setBackupBusy] = useState<string | null>(null);
   const [backupMessage, setBackupMessage] = useState('');
-  const [backupInfo, setBackupInfo] = useState<Awaited<ReturnType<typeof getBackupInfo>>>({ lastExport: null, recoveryAt: null });
+  const [backupInfo, setBackupInfo] = useState<Awaited<ReturnType<typeof getBackupInfo>>>({ lastExport: null, recoveryAt: null, size: 0 });
 
   useEffect(() => {
     if (p.visible) getBackupInfo().then(setBackupInfo).catch(() => {});
@@ -370,6 +371,11 @@ export function SettingsSheet(p: Props) {
             <Text style={[s.hint, s.hintTop]}>
               Emportez vos vagues et vos réglages sur un autre téléphone. Le fichier contient vos données en clair. Gardez-le en lieu sûr.
             </Text>
+            {backupInfo.size >= BACKUP_WARNING_BYTES && <Text style={[s.hint, { color: c.warnText }]} accessibilityRole="alert">
+              {backupInfo.size > MAX_BACKUP_BYTES
+                ? 'L’historique dépasse la limite de 4 Mio. Vos données sont toujours sur ce téléphone.'
+                : 'La taille de la sauvegarde approche la limite de 4 Mio. Exportez une copie complète dès maintenant.'}
+            </Text>}
             <View style={s.card}>
               <Item
                 icon="content-save-outline"

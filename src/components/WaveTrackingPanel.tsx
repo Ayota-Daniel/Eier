@@ -28,7 +28,9 @@ const displayTime = (iso: string) => {
   return `${formatDay(dayFromDate(d))} à ${formatTime(d.getHours() * 60 + d.getMinutes())}`;
 };
 
-export function WaveTrackingPanel({ wave, today }: { wave: Wave; today: Day }) {
+export function WaveTrackingPanel({ wave, today, onAssessmentsChange }: {
+  wave: Wave; today: Day; onAssessmentsChange: (assessments: Assessment[] | null) => void;
+}) {
   const s = useStyles();
   const { c } = useTheme();
   const showDialog = useDialog();
@@ -49,6 +51,11 @@ export function WaveTrackingPanel({ wave, today }: { wave: Wave; today: Day }) {
     });
     return () => { active = false; };
   }, [wave.id, reload]);
+
+  useEffect(() => {
+    onAssessmentsChange(data?.assessments ?? null);
+    return () => onAssessmentsChange(null);
+  }, [data, onAssessmentsChange]);
 
   async function change(action: TrackingChange, confirm?: 'correction' | 'suppression') {
     if (locked.current) return;
@@ -86,7 +93,7 @@ export function WaveTrackingPanel({ wave, today }: { wave: Wave; today: Day }) {
     }
   }
 
-  const summary = data && summarizeTracking(data);
+  const summary = data && summarizeTracking(data, { j0: wave.key, today: dayKey(today).padStart(10, '0') });
   const plan = planWave(wave.j0, speciesForWave(wave));
   const historyEdit = editor && (editor.kind === 'discard' || editor.kind === 'observation') && editor.entry ? editor : null;
   const form = editor && data && <TrackingEditor initial={data.initialEggCount} editor={editor} busy={busy}
@@ -103,6 +110,7 @@ export function WaveTrackingPanel({ wave, today }: { wave: Wave; today: Day }) {
           <Text style={s.text}>Total écartés · {countText(summary.totalDiscarded)}</Text>
           <Text style={s.text}>Quantité restante · {countText(summary.remaining, 'Inconnue')}</Text>
           {data.initialEggCount === null && <Text style={s.hint}>Renseignez le nombre initial pour calculer le restant et les taux.</Text>}
+          {summary.historicalTimingIssue && <Text style={s.hint}>Des dates historiques demandent une vérification.</Text>}
           <Action label={data.initialEggCount === null ? 'Renseigner le nombre d’œufs' : 'Modifier le nombre d’œufs'} disabled={busy}
             onPress={() => setEditor({ kind: 'quantity' })} />
           {editor?.kind === 'quantity' && form}
@@ -118,9 +126,12 @@ export function WaveTrackingPanel({ wave, today }: { wave: Wave; today: Day }) {
               <Text style={s.label}>{label} · {scheduled.stage.span}</Text>
               <Text style={s.hint}>Prévu à partir du {formatDay(scheduled.day)}</Text>
               <Text style={s.text}>Disponibles · {countText(row.available, 'Inconnu')}</Text>
-              <Text style={s.text}>{countLabel} · {countText(row.qualifying)}{rate === null ? '' : ` (${rate.toLocaleString('fr-FR', { style: 'percent', maximumFractionDigits: 1 })})`}</Text>
-              <Text style={s.text}>Écartés à cette étape · {countText(row.excluded)}</Text>
+              <Text style={s.text}>{countLabel} · {countText(row.qualifying)}</Text>
+              {rate !== null && <Text style={s.text}>{index === 0 ? 'Taux de fécondation' : 'Proportion bien développée'} · {rate.toLocaleString('fr-FR', { style: 'percent', maximumFractionDigits: 1 })}</Text>}
+              <Text style={s.text}>Écartés attribués à cette étape · {countText(row.excluded)}</Text>
               <Text style={s.text}>Restant à classer · {countText(row.unclassified, 'Inconnu')}</Text>
+              {row.timingUncertain && <Text style={s.hint}>Les dates ou le moment des exclusions ne permettent pas de confirmer la population à ce mirage.</Text>}
+              {!!row.unknownOverlap && <Text style={s.hint}>Précisez combien d’œufs écartés ont aussi été comptés dans ce résultat.</Text>}
               {index === 1 && (canEnter || entry) && summary.mirage1.qualifying === null && (
                 <Text style={s.hint}>Le Mirage 1 n’a pas été renseigné.</Text>
               )}
@@ -155,12 +166,13 @@ function Action({ label, onPress, disabled, primary, danger }: {
   </Pressable>;
 }
 
-function Options<T extends string>({ label, options, value, onChoose, optional, disabled }: {
+function Options<T extends string>({ label, options, value, onChoose, optional, disabled, exclude }: {
   label: string; options: Readonly<Record<T, string>>; value: T | null; onChoose: (value: T | null) => void; optional?: boolean; disabled: boolean;
+  exclude?: T;
 }) {
   const s = useStyles();
   const [open, setOpen] = useState(false);
-  const entries = Object.keys(options) as T[];
+  const entries = (Object.keys(options) as T[]).filter((key) => key !== exclude);
   const row = (key: T | null, title: string) => (
     <Pressable key={key ?? 'unset'} disabled={disabled} accessibilityRole="button" accessibilityState={{ selected: key === value }}
       style={[s.option, key === value && s.selected]} onPress={() => { onChoose(key); setOpen(false); }}>
@@ -199,6 +211,7 @@ function TrackingEditor({ editor, initial, busy, onCancel, onSubmit }: {
   });
   const [stage, setStage] = useState<DiscardStage | null>(editor.kind === 'discard' || editor.kind === 'observation' ? editor.entry?.stage ?? null : null);
   const [category, setCategory] = useState<DiscardCategory | null>(editor.kind === 'discard' ? editor.entry?.category ?? null : null);
+  const [overlap, setOverlap] = useState(() => editor.kind === 'discard' && editor.entry?.qualifiedDiscardCount != null ? String(editor.entry.qualifiedDiscardCount) : '');
   const [picker, setPicker] = useState<'date' | 'time' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const title = editor.kind === 'assessment' ? ASSESSMENT_STAGES[editor.stage] :
@@ -208,6 +221,8 @@ function TrackingEditor({ editor, initial, busy, onCancel, onSubmit }: {
     ? editor.stage === 'mirage1' ? 'Nombre d’œufs fécondés' : 'Nombre d’œufs bien développés'
     : editor.kind === 'discard' ? 'Quantité écartée' : 'Nombre d’œufs initial';
   const textLabel = editor.kind === 'observation' ? 'Observation' : category === 'other' ? 'Précision du motif' : 'Observation (facultative)';
+  const showOverlap = editor.kind === 'discard' && (stage === 'mirage1' || stage === 'mirage2') && category !== 'unfertilized_confirmed';
+  const overlapLabel = stage === 'mirage1' ? 'Écartés déjà comptés parmi les fécondés' : 'Écartés déjà comptés parmi les bien développés';
 
   function submit() {
     try {
@@ -224,7 +239,10 @@ function TrackingEditor({ editor, initial, busy, onCancel, onSubmit }: {
         case 'discard':
           if (!stage || !category) throw new Error('Choisissez le moment et la catégorie de l’exclusion.');
           if (category === 'other' && !note) throw new Error('Précisez le motif de cette exclusion.');
-          onSubmit({ kind: 'discard', id: editor.entry?.id, value: { stage, category, quantity: parseEggCount(count, 1), occurredAt, note } });
+          onSubmit({ kind: 'discard', id: editor.entry?.id, value: {
+            stage, category, quantity: parseEggCount(count, 1), occurredAt, note,
+            qualifiedDiscardCount: showOverlap && overlap.trim() ? parseEggCount(overlap, 0) : null,
+          } });
           break;
         case 'observation':
           if (!note) throw new Error('Saisissez le texte de l’observation.');
@@ -251,6 +269,7 @@ function TrackingEditor({ editor, initial, busy, onCancel, onSubmit }: {
       <Action label={`${dateLabel} · ${formatDay(dayFromDate(date))}`} disabled={busy} onPress={() => showPicker('date')} />
       {editor.kind === 'observation' && <Action label={`Heure · ${formatTime(date.getHours() * 60 + date.getMinutes())}`} disabled={busy} onPress={() => showPicker('time')} />}
       {picker && <DateTimePicker value={date} mode={picker} display={Platform.OS === 'ios' ? 'compact' : 'default'} is24Hour
+        maximumDate={editor.kind === 'observation' ? undefined : new Date()}
         onChange={(event, chosen) => {
           if (Platform.OS !== 'ios') setPicker(null);
           if (event.type !== 'set' || !chosen) return;
@@ -259,10 +278,22 @@ function TrackingEditor({ editor, initial, busy, onCancel, onSubmit }: {
           else result.setHours(chosen.getHours(), chosen.getMinutes(), 0, 0);
           setDate(result);
         }} />}
-      {editor.kind === 'discard' && <Options label="Catégorie" options={DISCARD_CATEGORIES} value={category} onChoose={setCategory} disabled={busy} />}
+      {editor.kind === 'discard' && <Options label="Catégorie" options={DISCARD_CATEGORIES} value={category}
+        onChoose={(next) => { if (next !== category) setOverlap(''); setCategory(next); }} disabled={busy}
+        exclude={editor.entry?.category === 'unfertilized' ? undefined : 'unfertilized'} />}
       {(editor.kind === 'discard' || editor.kind === 'observation') && (
-        <Options label="Moment" options={DISCARD_STAGES} value={stage} onChoose={setStage} optional={editor.kind === 'observation'} disabled={busy} />
+        <Options label="Moment" options={DISCARD_STAGES} value={stage} onChoose={(next) => { if (next !== stage) setOverlap(''); setStage(next); }}
+          optional={editor.kind === 'observation'} disabled={busy} />
       )}
+      {editor.kind === 'discard' && stage === 'other' && <Text style={s.hint}>
+        Si le retrait a eu lieu le même jour qu’un mirage, précisez son moment pour calculer le bilan.
+      </Text>}
+      {showOverlap && <View>
+        <Text style={s.label}>{overlapLabel}</Text>
+        <Text style={s.hint}>Saisissez 0 si aucun. Laissez vide si vous ne savez pas.</Text>
+        <TextInput value={overlap} onChangeText={setOverlap} inputMode="numeric" editable={!busy} accessibilityLabel={overlapLabel}
+          placeholder="Inconnu" placeholderTextColor={c.muted} style={s.input} />
+      </View>}
       <Text style={s.hint}>{textLabel}</Text>
       <TextInput value={text} onChangeText={setText} accessibilityLabel={textLabel} editable={!busy} multiline
         maxLength={editor.kind === 'observation' ? OBSERVATION_LIMIT : NOTE_LIMIT} placeholderTextColor={c.muted}
@@ -293,6 +324,9 @@ function TrackingHistory({ data, busy, onEdit, onDelete, editor, form }: {
     {data.discards.map((entry) => <View key={entry.id} style={s.historyEntry}>
       <Text style={s.label}>{entry.quantity} écarté(s) · {DISCARD_CATEGORIES[entry.category]}</Text>
       <Text style={s.hint}>{displayDay(entry.occurredAt)} · {DISCARD_STAGES[entry.stage]}</Text>
+      {(entry.stage === 'mirage1' || entry.stage === 'mirage2') && entry.category !== 'unfertilized_confirmed' && (
+        <Text style={s.hint}>Aussi comptés dans le résultat · {countText(entry.qualifiedDiscardCount, 'Inconnu')}</Text>
+      )}
       {!!entry.note && <Text style={s.text}>{entry.note}</Text>}
       <View style={s.buttons}>
         <Action label="Modifier l’exclusion" disabled={busy} onPress={() => onEdit({ kind: 'discard', entry })} />

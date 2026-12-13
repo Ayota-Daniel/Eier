@@ -220,7 +220,7 @@ Les vagues restaurées apparaissent **Dans l’appli**. Eier conserve le calendr
 
 Après la restauration ou plus tard dans **Sauvegarde et restauration**, touchez **Synchroniser avec mon calendrier** pour transférer les étapes du jour et des jours suivants. L’aperçu affiche le calendrier sélectionné, le nombre de vagues et le nombre maximal d’événements à créer. Des événements issus d’une ancienne installation peuvent encore exister. Vérifiez le calendrier avant de confirmer en cas de doute. Si un transfert est interrompu, relancez-le depuis la même section pour retrouver les événements déjà créés. Pour une étape incertaine, Eier demande une vérification manuelle avant d’autoriser une nouvelle création. Une vague dont le transfert est engagé reste liée au calendrier choisi pour cette opération.
 
-Le fichier peut contenir jusqu’à **512 Kio**. Consultez le [format de sauvegarde](docs/format-sauvegarde.md) et un [exemple fictif](docs/exemple-sauvegarde.eier.json).
+Le fichier peut contenir jusqu’à **4 Mio**. Les réglages affichent un avertissement à partir de **3 Mio**. Les ajouts qui laisseraient trop peu de place pour exporter sont bloqués. Consultez le [format de sauvegarde](docs/format-sauvegarde.md) et un [exemple fictif](docs/exemple-sauvegarde.eier.json).
 
 Après l’installation du build **M1**, la première ouverture transfère automatiquement les données locales vers SQLite. Les vagues, le calendrier choisi et les réglages restent disponibles. Si Eier affiche une erreur de stockage, fermez puis rouvrez l’application. Si elle persiste, gardez l’application installée pour préserver les données de récupération. Les fichiers de sauvegarde des versions précédentes restent utilisables. [Rapport technique M1](docs/reports/M1-sqlite-migration.md)
 
@@ -370,6 +370,8 @@ ou videz ses données.
 Dépliez une vague pour trouver son **Suivi de l’incubation**. Renseignez sa quantité initiale, puis les œufs fécondés au premier mirage et les œufs bien développés au second. Les actions apparaissent à partir de la date planifiée pour cette vague et restent disponibles ensuite. Indiquez la date réelle si vous saisissez un résultat en retard.
 
 Utilisez **Ajouter des œufs écartés** pour les œufs effectivement retirés. Choisissez leur quantité, leur catégorie et le moment du retrait. Le bilan soustrait uniquement ces exclusions de la quantité initiale. **Consulter l’historique** affiche les résultats, les exclusions et les observations. Vous pouvez y corriger les exclusions et modifier ou supprimer les observations. Les sauvegardes JSON incluent le suivi. [Modèle et règles du suivi](docs/reports/M2-incubation-tracking.md)
+
+Au mirage, un œuf écarté peut aussi avoir été compté dans le résultat. Si vous connaissez le chevauchement, renseignez le nombre d’œufs concernés dans l’exclusion, ou `0` si aucun. Laissez vide si vous ne savez pas. Distinguez **Non fécondé confirmé** de **Œuf clair / fécondation indéterminée**. Pour une exclusion le même jour qu’un mirage, indiquez si le retrait a eu lieu avant, pendant ou après. [Règles M2R](docs/reports/M2R-consolidation.md)
 
 ---
 

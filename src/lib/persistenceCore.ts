@@ -31,7 +31,7 @@ export type KeyValueStore = {
   };
 };
 export type Snapshot = Record<(typeof RESTORE_KEYS)[number], string | null> & { tracking?: WaveRecords[] };
-export type Journal = { version: 1 | 2; state: 'pending' | 'committed' | 'rolledBack'; createdAt: string; before: Snapshot };
+export type Journal = { version: 1 | 2 | 3; state: 'pending' | 'committed' | 'rolledBack'; createdAt: string; before: Snapshot };
 
 export class RecoveryError extends Error {}
 
@@ -60,7 +60,7 @@ export async function readRecoveryPoint(store: Pick<KeyValueStore, 'getItem'>): 
   if (content === null) return null;
   try {
     const journal = JSON.parse(content) as Journal;
-    if ((journal.version === 1 || journal.version === 2) && ['pending', 'committed', 'rolledBack'].includes(journal.state) &&
+    if ((journal.version === 1 || journal.version === 2 || journal.version === 3) && ['pending', 'committed', 'rolledBack'].includes(journal.state) &&
       typeof journal.createdAt === 'string' && Number.isFinite(Date.parse(journal.createdAt)) && journal.before &&
       (journal.version === 1 ? journal.before.tracking === undefined : journal.before.tracking === undefined || Array.isArray(journal.before.tracking)) &&
       RESTORE_KEYS.every((key) => Object.hasOwn(journal.before, key) && (journal.before[key] === null || typeof journal.before[key] === 'string'))) {

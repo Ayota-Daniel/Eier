@@ -1,3 +1,5 @@
+import { dayFromDate, dayKey } from './stages';
+
 export const ASSESSMENT_STAGES = { mirage1: 'Mirage 1', mirage2: 'Mirage 2' } as const;
 export const DISCARD_STAGES = {
   before_mirage1: 'Avant le Mirage 1', mirage1: 'Au Mirage 1', between_mirages: 'Entre les deux mirages',
@@ -5,7 +7,8 @@ export const DISCARD_STAGES = {
   eclosion: 'Éclosion', other: 'Autre moment',
 } as const;
 export const DISCARD_CATEGORIES = {
-  unfertilized: 'Non fécondé / œuf clair', embryonic_death: 'Développement arrêté / embryon mort',
+  unfertilized_confirmed: 'Non fécondé confirmé', clear_undetermined: 'Œuf clair / fécondation indéterminée',
+  unfertilized: 'Non fécondé / œuf clair (ancien, indéterminé)', embryonic_death: 'Développement arrêté / embryon mort',
   poor_development: 'Croissance insuffisante', damaged: 'Œuf fêlé ou endommagé',
   contaminated: 'Contamination / fuite', other: 'Autre',
 } as const;
@@ -14,8 +17,11 @@ export type DiscardStage = keyof typeof DISCARD_STAGES;
 export type DiscardCategory = keyof typeof DISCARD_CATEGORIES;
 
 type Recorded = { id: string; occurredAt: string; createdAt: string; updatedAt: string };
-export type Assessment = Recorded & { stage: AssessmentStage; qualifyingCount: number; note: string | null };
-export type Discard = Recorded & { stage: DiscardStage; category: DiscardCategory; quantity: number; note: string | null };
+type TimedRecord = Recorded & { legacyTiming?: true };
+export type Assessment = TimedRecord & { stage: AssessmentStage; qualifyingCount: number; note: string | null };
+export type Discard = TimedRecord & {
+  stage: DiscardStage; category: DiscardCategory; quantity: number; note: string | null; qualifiedDiscardCount: number | null;
+};
 export type Observation = Recorded & { stage: DiscardStage | null; content: string };
 export type TrackingRecords = { assessments: Assessment[]; discards: Discard[]; observations: Observation[] };
 export type Tracking = TrackingRecords & { initialEggCount: number | null };
@@ -36,24 +42,115 @@ export function parseEggCount(raw: string, minimum: 0 | 1): number {
   return count;
 }
 
-export function summarizeTracking(data: Tracking) {
+type Timing = { j0: string; today: string };
+type Relation = 'before' | 'during' | 'after' | 'unknown';
+const stageOrders: Record<Exclude<DiscardStage, 'other'>, number> = {
+  before_mirage1: 0, mirage1: 1, between_mirages: 2, mirage2: 3, after_mirage2: 4, eclosoir: 5, eclosion: 6,
+};
+const stages = Object.keys(ASSESSMENT_STAGES) as AssessmentStage[];
+
+export function trackingToday(now = new Date()): string {
+  return dayKey(dayFromDate(now)).padStart(10, '0');
+}
+
+function chronology(data: Tracking, timing?: Timing) {
+  const first = data.assessments.find((entry) => entry.stage === 'mirage1');
+  const second = data.assessments.find((entry) => entry.stage === 'mirage2');
+  const issues: { message: string; entries: TimedRecord[] }[] = [];
+  const uncertain = new Set<TimedRecord>();
+  const j0 = timing?.j0.padStart(10, '0');
+  function recordIssue(message: string, entries: TimedRecord[], untrusted: TimedRecord[]) {
+    issues.push({ message, entries });
+    untrusted.forEach((entry) => uncertain.add(entry));
+  }
+  if (timing && j0) for (const entry of [...data.assessments, ...data.discards]) {
+    if (entry.occurredAt < j0 || entry.occurredAt > timing.today) {
+      const label = 'qualifyingCount' in entry ? ASSESSMENT_STAGES[entry.stage] : 'Exclusion';
+      recordIssue(entry.occurredAt < j0 ? `${label} : la date réelle précède la mise en incubation.` :
+        `${label} : la date réelle ne peut pas être dans le futur.`, [entry], [entry]);
+    }
+  }
+  if (first && second && !uncertain.has(first) && !uncertain.has(second) && second.occurredAt < first.occurredAt) {
+    recordIssue('Le Mirage 2 ne peut pas avoir eu lieu avant le Mirage 1.', [first, second], [first, second]);
+  }
+  for (const entry of data.discards) {
+    if (entry.stage === 'other' || uncertain.has(entry)) continue;
+    for (const assessment of [first, second]) {
+      if (!assessment || uncertain.has(assessment)) continue;
+      const order = stageOrders[entry.stage] - stageOrders[assessment.stage];
+      if ((order < 0 && entry.occurredAt > assessment.occurredAt) || (order > 0 && entry.occurredAt < assessment.occurredAt) ||
+          (order === 0 && entry.occurredAt !== assessment.occurredAt)) {
+        recordIssue(`Le moment de l’exclusion du ${entry.occurredAt} contredit la date réelle du ${ASSESSMENT_STAGES[assessment.stage]}.`,
+          [entry, assessment], [entry]);
+      }
+    }
+  }
+  return { first, second, issues, uncertain };
+}
+
+function classify(entry: Discard, stage: AssessmentStage, dates: ReturnType<typeof chronology>): Relation {
+  if (dates.uncertain.has(entry)) return 'unknown';
+  if (entry.stage !== 'other') {
+    const order = stageOrders[entry.stage] - stageOrders[stage];
+    return order < 0 ? 'before' : order > 0 ? 'after' : 'during';
+  }
+  const actual = stage === 'mirage1' ? dates.first : dates.second;
+  if (actual && !dates.uncertain.has(actual)) {
+    return entry.occurredAt < actual.occurredAt ? 'before' : entry.occurredAt > actual.occurredAt ? 'after' : 'unknown';
+  }
+  if (stage === 'mirage1' && dates.second && !dates.uncertain.has(dates.second) && entry.occurredAt > dates.second.occurredAt) return 'after';
+  if (stage === 'mirage2' && dates.first && !dates.uncertain.has(dates.first) && entry.occurredAt < dates.first.occurredAt) return 'before';
+  return 'unknown';
+}
+
+function summarize(data: Tracking, dates: ReturnType<typeof chronology>) {
   const { initialEggCount, assessments, discards } = data;
   const totalDiscarded = discards.reduce((total, entry) => total + entry.quantity, 0);
-  const discardedAt = (stage: DiscardStage) => discards.reduce((sum, entry) => sum + (entry.stage === stage ? entry.quantity : 0), 0);
-  const beforeFirst = discardedAt('before_mirage1');
-  const first = discardedAt('mirage1');
-  function assessment(stage: AssessmentStage, excludedBefore: number) {
-    const qualifying = assessments.find((record) => record.stage === stage)?.qualifyingCount ?? null;
-    const available = initialEggCount === null ? null : initialEggCount - excludedBefore;
-    const excluded = discardedAt(stage);
-    const unclassified = available === null || qualifying === null ? null : available - qualifying - excluded;
-    return { available, qualifying, excluded, unclassified };
+  function assessment(stage: AssessmentStage) {
+    const record = assessments.find((entry) => entry.stage === stage);
+    const qualifying = record?.qualifyingCount ?? null;
+    let timingUncertain = !!record && dates.uncertain.has(record);
+    let excludedBefore = 0;
+    let historicalOtherBefore = 0;
+    let excluded = 0;
+    let qualifiedExcluded = 0;
+    let unknownOverlap = 0;
+    for (const entry of discards) {
+      const relation = classify(entry, stage, dates);
+      if (relation === 'unknown') timingUncertain = true;
+      if (relation === 'before') {
+        excludedBefore += entry.quantity;
+        if (record?.legacyTiming && entry.legacyTiming && entry.stage === 'other') historicalOtherBefore += entry.quantity;
+      }
+      if (relation !== 'during') continue;
+      excluded += entry.quantity;
+      if (entry.category === 'unfertilized_confirmed') continue;
+      if (entry.qualifiedDiscardCount === null) unknownOverlap += entry.quantity;
+      else qualifiedExcluded += entry.qualifiedDiscardCount;
+    }
+    let maxAvailable = initialEggCount === null ? null : initialEggCount - excludedBefore;
+    let historicalStockConflict = 0;
+    if (maxAvailable !== null && qualifying !== null && historicalOtherBefore) {
+      const maxOverlap = Math.min(qualifying, qualifiedExcluded + unknownOverlap);
+      historicalStockConflict = Math.max(0, qualifying - (maxAvailable - (excluded - maxOverlap)));
+      if (historicalStockConflict) {
+        timingUncertain = true;
+        maxAvailable += historicalOtherBefore;
+      }
+    }
+    const available = timingUncertain ? null : maxAvailable;
+    const unclassified = available === null || qualifying === null || unknownOverlap ? null : available - qualifying - (excluded - qualifiedExcluded);
+    return { available, qualifying, excluded, unclassified, timingUncertain, qualifiedExcluded, unknownOverlap, maxAvailable, historicalStockConflict };
   }
   return {
     totalDiscarded, remaining: initialEggCount === null ? null : initialEggCount - totalDiscarded,
-    mirage1: assessment('mirage1', beforeFirst),
-    mirage2: assessment('mirage2', beforeFirst + first + discardedAt('between_mirages')),
+    historicalTimingIssue: dates.issues.length > 0,
+    mirage1: assessment('mirage1'), mirage2: assessment('mirage2'),
   };
+}
+
+export function summarizeTracking(data: Tracking, timing?: Timing) {
+  return summarize(data, chronology(data, timing));
 }
 
 function checkCount(value: number, min: 0 | 1, label: string) {
@@ -88,15 +185,15 @@ function checkNote(note: string | null) {
   if (note !== null && note.length > NOTE_LIMIT) throw new Error(`L’observation doit faire au plus ${NOTE_LIMIT} caractères.`);
 }
 
-export function validateTracking(data: Tracking): void {
+export function validateTracking(data: Tracking, timing?: Timing): void {
   if (data.initialEggCount !== null) checkCount(data.initialEggCount, 1, 'La quantité initiale');
   checkRecords(data.assessments, true);
   checkRecords(data.discards, true);
   checkRecords(data.observations, false);
-  const stages = new Set<AssessmentStage>();
+  const reported = new Set<AssessmentStage>();
   for (const item of data.assessments) {
-    if (!Object.hasOwn(ASSESSMENT_STAGES, item.stage) || stages.has(item.stage)) throw new Error('Un mirage est invalide ou en double.');
-    stages.add(item.stage);
+    if (!Object.hasOwn(ASSESSMENT_STAGES, item.stage) || reported.has(item.stage)) throw new Error('Un mirage est invalide ou en double.');
+    reported.add(item.stage);
     checkCount(item.qualifyingCount, 0, 'Le résultat du mirage');
     checkNote(item.note);
   }
@@ -107,25 +204,36 @@ export function validateTracking(data: Tracking): void {
     checkCount(item.quantity, 1, 'La quantité écartée');
     checkNote(item.note);
     if (item.category === 'other' && !item.note?.trim()) throw new Error('Précisez le motif de cette exclusion.');
+    if (item.qualifiedDiscardCount !== null) {
+      checkCount(item.qualifiedDiscardCount, 0, 'Le nombre d’œufs comptés et écartés');
+      if (!Object.hasOwn(ASSESSMENT_STAGES, item.stage) || item.qualifiedDiscardCount > item.quantity ||
+          (item.category === 'unfertilized_confirmed' && item.qualifiedDiscardCount !== 0)) {
+        throw new Error('Le nombre compté dans le mirage doit correspondre aux œufs écartés à cette étape.');
+      }
+    }
   }
   for (const item of data.observations) {
     if (item.stage !== null && !Object.hasOwn(DISCARD_STAGES, item.stage)) throw new Error('Le moment de l’observation est invalide.');
     if (!item.content.trim() || item.content.length > OBSERVATION_LIMIT) throw new Error(`Saisissez une observation de 1 à ${OBSERVATION_LIMIT} caractères.`);
   }
 
-  const summary = summarizeTracking(data);
+  const dates = chronology(data, timing);
+  const issue = dates.issues.find(({ entries }) => entries.some((entry) => !entry.legacyTiming));
+  if (issue) throw new Error(issue.message);
+  const summary = summarize(data, dates);
   if (!Number.isSafeInteger(summary.totalDiscarded) || (summary.remaining !== null && summary.remaining < 0)) {
     throw new Error('Le total des œufs écartés dépasse la quantité initiale ou la capacité de calcul. Vérifiez les exclusions.');
   }
-  for (const stage of Object.keys(ASSESSMENT_STAGES) as AssessmentStage[]) {
-    const { qualifying, available, excluded } = summary[stage];
-    if (available !== null && (qualifying ?? 0) > available - excluded) {
+  for (const stage of stages) {
+    const { qualifying, maxAvailable, excluded, qualifiedExcluded, unknownOverlap } = summary[stage];
+    const maxOverlap = qualifying === null ? excluded : Math.min(qualifying, qualifiedExcluded + unknownOverlap);
+    if (qualifiedExcluded > maxOverlap || (maxAvailable !== null && (qualifying ?? 0) > maxAvailable - (excluded - maxOverlap))) {
       throw new Error(`${ASSESSMENT_STAGES[stage]} est incohérent avec le nombre d’œufs disponibles. Corrigez le résultat ou les exclusions de cette étape ou d’une étape précédente.`);
     }
   }
 }
 
-type EntryInput<T extends Recorded> = Omit<T, 'id' | 'createdAt' | 'updatedAt'>;
+type EntryInput<T extends Recorded> = Omit<T, 'id' | 'createdAt' | 'updatedAt' | 'legacyTiming'>;
 export type TrackingChange =
   | { kind: 'quantity'; count: number | null }
   | { kind: 'assessment'; value: EntryInput<Assessment> }
@@ -133,11 +241,14 @@ export type TrackingChange =
   | { kind: 'observation'; id?: string; value: EntryInput<Observation> }
   | { kind: 'deleteDiscard' | 'deleteObservation'; id: string };
 
-export function applyTrackingChange(data: Tracking, change: TrackingChange, id: string, now: string): Tracking {
-  function replace<T extends Recorded>(list: T[], target: string | undefined, fields: EntryInput<T>): T[] {
+export function applyTrackingChange(data: Tracking, change: TrackingChange, id: string, now: string, timing: Timing): Tracking {
+  function replace<T extends TimedRecord & { stage: DiscardStage | null }>(list: T[], target: string | undefined, fields: EntryInput<T>): T[] {
     const previous = list.find((value) => value.id === target);
     if (target && !previous) throw new Error('Cette entrée n’existe plus. Rouvrez le suivi de la vague.');
-    const saved = { ...fields, id: previous?.id ?? id, createdAt: previous?.createdAt ?? now, updatedAt: now } as T;
+    const sameTiming = previous?.occurredAt === fields.occurredAt && previous.stage === fields.stage;
+    const saved = { ...fields, id: previous?.id ?? id, createdAt: previous?.createdAt ?? now, updatedAt: now,
+      ...(previous?.legacyTiming && sameTiming ? { legacyTiming: true } : {}),
+    } as T;
     return previous ? list.map((value) => value.id === previous.id ? saved : value) : [...list, saved];
   }
   function remove<T extends Recorded>(list: T[], target: string): T[] {
@@ -153,6 +264,13 @@ export function applyTrackingChange(data: Tracking, change: TrackingChange, id: 
     case 'deleteDiscard': next = { ...data, discards: remove(data.discards, change.id) }; break;
     case 'deleteObservation': next = { ...data, observations: remove(data.observations, change.id) }; break;
   }
-  validateTracking(next);
+  validateTracking(next, timing);
+  const after = summarizeTracking(next, timing);
+  if (stages.some((stage) => after[stage].historicalStockConflict > 0)) {
+    const before = summarizeTracking(data, timing);
+    if (stages.some((stage) => after[stage].historicalStockConflict > before[stage].historicalStockConflict)) {
+      throw new Error('Ce changement rend un résultat incompatible avec une exclusion antérieure. Vérifiez le moment des exclusions.');
+    }
+  }
   return next;
 }

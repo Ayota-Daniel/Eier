@@ -5,7 +5,7 @@ import { dayKey } from './stages';
 import { decodeHistory, waveReminderMinutes, type Wave } from './storage';
 import { emptyTracking, type WaveRecords } from './tracking';
 
-export function toBackupData(snapshot: Snapshot): BackupData {
+export function toBackupData(snapshot: Snapshot, legacyTiming = false): BackupData {
   const tracking = new Map(snapshot.tracking?.map((record) => [record.waveId, record]));
   const waves = decodeHistory(snapshot[KEYS.history]);
   const waveIds = new Set(waves.map((wave) => wave.id));
@@ -16,7 +16,10 @@ export function toBackupData(snapshot: Snapshot): BackupData {
     waves: waves.map((w) => {
       const { assessments, discards, observations } = tracking.get(w.id) ?? emptyTracking();
       return {
-        initialEggCount: w.initialEggCount ?? null, assessments, discards, observations,
+        initialEggCount: w.initialEggCount ?? null,
+        assessments: legacyTiming ? assessments.map((entry) => ({ ...entry, legacyTiming: true })) : assessments,
+        discards: legacyTiming ? discards.map((entry) => ({ ...entry, legacyTiming: true, qualifiedDiscardCount: null })) : discards,
+        observations,
         id: w.id,
         j0: w.j0,
         speciesId: w.speciesId,

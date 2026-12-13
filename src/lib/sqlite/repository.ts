@@ -1,8 +1,12 @@
 import type { Intent } from '../calendarTransfer';
+import { expo } from '../../../app.json';
+import { toBackupData } from '../backupData';
+import { estimateBackupBytes } from '../backupFormat';
+import { BACKUP_GROWTH_BYTES } from '../backupSize';
 import { KEYS, readSnapshot, type Journal, type KeyValueStore } from '../persistenceCore';
 import { dayKey } from '../stages';
 import { decodeHistory, sortWaves } from '../storage';
-import { validateTracking } from '../tracking';
+import { trackingToday, validateTracking } from '../tracking';
 import { inTransaction, type BindValue, type SqlConnection } from './schema';
 import { dayFromKey, readWaves, writeWaves } from './waves';
 import { createTrackingRepository } from './tracking';
@@ -29,7 +33,13 @@ export function canonicalJson(value: unknown): string {
 }
 
 export function createRepository(db: SqlConnection) {
-  const tracking = createTrackingRepository(db);
+  async function checkGrowth() {
+    const data = toBackupData(await readSnapshot(store));
+    if (estimateBackupBytes(data, expo.version) > BACKUP_GROWTH_BYTES) {
+      throw new Error('L’historique approche la limite de sauvegarde de 4 Mio. Ce changement augmenterait sa taille.');
+    }
+  }
+  const tracking = createTrackingRepository(db, checkGrowth);
   async function getItem(key: string): Promise<string | null> {
     if (key === KEYS.history) return JSON.stringify(await readWaves(db));
     if (key === KEYS.journal) {
@@ -84,20 +94,26 @@ export function createRepository(db: SqlConnection) {
     getItem,
     tracking,
     readWaves: () => readWaves(db),
-    saveWaves: (waves) => inTransaction(db, () => writeWaves(db, sortWaves(waves))),
+    saveWaves: (waves) => inTransaction(db, async () => {
+      const previous = await db.getFirstAsync<{ count: number }>('SELECT count(*) AS count FROM incubation_waves');
+      await writeWaves(db, sortWaves(waves));
+      if (previous && waves.length > previous.count) await checkGrowth();
+    }),
     setItem: (key, value) => inTransaction(db, () => write(key, value)),
     removeItem: (key) => inTransaction(db, () => write(key, null)),
     commitReplacement: (before, after) => inTransaction(db, async () => {
       const current = await readSnapshot(store);
       if (canonicalJson(current) !== canonicalJson(before)) throw new Error('Les données ont changé. Ouvrez un nouvel aperçu.');
-      const journal: Journal = { version: 2, state: 'committed', createdAt: new Date().toISOString(), before };
+      const journal: Journal = { version: 3, state: 'committed', createdAt: new Date().toISOString(), before };
       await write(KEYS.journal, JSON.stringify(journal));
       // La destination du téléphone ne figure pas parmi les écritures d'une restauration.
       const restored = decodeHistory(after[KEYS.history]);
-      const countById = new Map(restored.map((wave) => [wave.id, wave.initialEggCount ?? null]));
+      const waveById = new Map(restored.map((wave) => [wave.id, wave]));
+      const today = trackingToday();
       for (const group of after.tracking ?? []) {
-        if (!countById.has(group.waveId)) throw new Error('Une entrée du suivi ne correspond à aucune vague.');
-        validateTracking({ initialEggCount: countById.get(group.waveId) ?? null, ...group });
+        const wave = waveById.get(group.waveId);
+        if (!wave) throw new Error('Une entrée du suivi ne correspond à aucune vague.');
+        validateTracking({ initialEggCount: wave.initialEggCount ?? null, ...group }, { j0: wave.key, today });
       }
       await writeWaves(db, restored, true);
       await tracking.replaceAll(after.tracking ?? []);

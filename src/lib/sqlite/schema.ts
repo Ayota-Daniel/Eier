@@ -109,6 +109,30 @@ export const MIGRATIONS = [`
   CREATE INDEX wave_assessments_history ON wave_assessments(wave_id, occurred_at, id);
   CREATE INDEX egg_discard_history ON egg_discard_events(wave_id, occurred_at, id);
   CREATE INDEX wave_observations_history ON wave_observations(wave_id, occurred_at, id);
+`, `
+  ALTER TABLE wave_assessments ADD COLUMN legacy_timing INTEGER NOT NULL DEFAULT 0 CHECK(legacy_timing IN (0,1));
+  UPDATE wave_assessments SET legacy_timing = 1;
+  CREATE TABLE egg_discard_events_v3 (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    wave_id TEXT NOT NULL REFERENCES incubation_waves(id) ON DELETE CASCADE,
+    stage_key TEXT NOT NULL CHECK(stage_key IN ('before_mirage1','mirage1','between_mirages','mirage2','after_mirage2','eclosoir','eclosion','other')),
+    category_key TEXT NOT NULL CHECK(category_key IN ('unfertilized','unfertilized_confirmed','clear_undetermined','embryonic_death','poor_development','damaged','contaminated','other')),
+    quantity INTEGER NOT NULL CHECK(typeof(quantity) = 'integer' AND quantity BETWEEN 1 AND 9007199254740991),
+    occurred_at TEXT NOT NULL,
+    note TEXT CHECK(category_key <> 'other' OR (note IS NOT NULL AND length(trim(note)) > 0)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    legacy_timing INTEGER NOT NULL DEFAULT 0 CHECK(legacy_timing IN (0,1)),
+    qualified_discard_count INTEGER CHECK(qualified_discard_count IS NULL OR (
+      stage_key IN ('mirage1','mirage2') AND typeof(qualified_discard_count) = 'integer' AND qualified_discard_count BETWEEN 0 AND quantity
+      AND (category_key <> 'unfertilized_confirmed' OR qualified_discard_count = 0)
+    ))
+  );
+  INSERT INTO egg_discard_events_v3 (id,wave_id,stage_key,category_key,quantity,occurred_at,note,created_at,updated_at,legacy_timing)
+    SELECT id,wave_id,stage_key,category_key,quantity,occurred_at,note,created_at,updated_at,1 FROM egg_discard_events;
+  DROP TABLE egg_discard_events;
+  ALTER TABLE egg_discard_events_v3 RENAME TO egg_discard_events;
+  CREATE INDEX egg_discard_history ON egg_discard_events(wave_id, occurred_at, id);
 `];
 
 export async function migrateSchema(db: SqlConnection): Promise<void> {
