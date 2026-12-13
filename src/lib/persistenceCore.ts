@@ -1,4 +1,5 @@
 import type { Wave } from './storage';
+import type { Tracking, TrackingChange, WaveRecords } from './tracking';
 
 export const KEYS = {
   history: 'eier.history.v1',
@@ -13,7 +14,7 @@ export const KEYS = {
   transfer: 'eier.calendar.transfer.v1',
 } as const;
 
-const RESTORE_KEYS = [KEYS.history, KEYS.destination, KEYS.species, KEYS.reminder, KEYS.theme] as const;
+export const RESTORE_KEYS = [KEYS.history, KEYS.destination, KEYS.species, KEYS.reminder, KEYS.theme] as const;
 const MAX_JOURNAL_BYTES = 1536 * 1024;
 
 export type KeyValueStore = {
@@ -23,15 +24,25 @@ export type KeyValueStore = {
   readWaves?(): Promise<Wave[]>;
   saveWaves?(waves: Wave[]): Promise<void>;
   commitReplacement?(before: Snapshot, after: Snapshot): Promise<void>;
+  tracking?: {
+    load(waveId: string): Promise<Tracking>;
+    change(waveId: string, change: TrackingChange, id: string, now: string): Promise<Tracking>;
+    readAll(): Promise<WaveRecords[]>;
+  };
 };
-export type Snapshot = Record<(typeof RESTORE_KEYS)[number], string | null>;
-export type Journal = { version: 1; state: 'pending' | 'committed' | 'rolledBack'; createdAt: string; before: Snapshot };
+export type Snapshot = Record<(typeof RESTORE_KEYS)[number], string | null> & { tracking?: WaveRecords[] };
+export type Journal = { version: 1 | 2; state: 'pending' | 'committed' | 'rolledBack'; createdAt: string; before: Snapshot };
 
 export class RecoveryError extends Error {}
 
 export async function readSnapshot(store: KeyValueStore): Promise<Snapshot> {
-  const entries = await Promise.all(RESTORE_KEYS.map(async (key) => [key, await store.getItem(key)] as const));
-  return Object.fromEntries(entries) as Snapshot;
+  const [history, destination, species, reminder, theme] = await Promise.all(RESTORE_KEYS.map((key) => store.getItem(key)));
+  const snapshot: Snapshot = {
+    [KEYS.history]: history, [KEYS.destination]: destination, [KEYS.species]: species, [KEYS.reminder]: reminder, [KEYS.theme]: theme,
+  };
+  const tracking = await store.tracking?.readAll();
+  if (tracking?.length) snapshot.tracking = tracking;
+  return snapshot;
 }
 
 async function writeSnapshot(store: KeyValueStore, snapshot: Snapshot): Promise<void> {
@@ -49,8 +60,9 @@ export async function readRecoveryPoint(store: Pick<KeyValueStore, 'getItem'>): 
   if (content === null) return null;
   try {
     const journal = JSON.parse(content) as Journal;
-    if (journal.version === 1 && ['pending', 'committed', 'rolledBack'].includes(journal.state) &&
+    if ((journal.version === 1 || journal.version === 2) && ['pending', 'committed', 'rolledBack'].includes(journal.state) &&
       typeof journal.createdAt === 'string' && Number.isFinite(Date.parse(journal.createdAt)) && journal.before &&
+      (journal.version === 1 ? journal.before.tracking === undefined : journal.before.tracking === undefined || Array.isArray(journal.before.tracking)) &&
       RESTORE_KEYS.every((key) => Object.hasOwn(journal.before, key) && (journal.before[key] === null || typeof journal.before[key] === 'string'))) {
       return journal;
     }
@@ -95,6 +107,7 @@ export function createPersistence(store: KeyValueStore) {
 /** À appeler dans withStorage après validation et confirmation. Le marqueur est le point de commit. */
 export async function replaceSnapshot(store: KeyValueStore, before: Snapshot, after: Snapshot): Promise<void> {
   if (store.commitReplacement) return store.commitReplacement(before, after);
+  if (before.tracking || after.tracking) throw new RecoveryError('Impossible de restaurer le suivi de cette sauvegarde.');
   const journal: Journal = { version: 1, state: 'pending', createdAt: new Date().toISOString(), before };
   const pending = JSON.stringify(journal);
   if (new TextEncoder().encode(pending).length > MAX_JOURNAL_BYTES) {

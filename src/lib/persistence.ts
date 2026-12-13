@@ -57,7 +57,7 @@ export function createSQLitePersistence(open: (name: string) => Promise<StorageC
     if (store) return store;
     try {
       data ??= await open(DATABASE_NAME);
-      await data.execAsync('PRAGMA busy_timeout = 1000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
+      await data.execAsync('PRAGMA busy_timeout = 1000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;');
       await migrateSchema(data);
       await importLegacy(data, legacy);
       store = createRepository(data).store;

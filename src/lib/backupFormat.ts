@@ -1,9 +1,10 @@
 import { SPECIES, type StageDays, type StageKey } from './species';
 import type { Day } from './stages';
+import { emptyTracking, validateTracking, type Assessment, type Discard, type Observation, type Tracking } from './tracking';
 
 export const BACKUP_FORMAT = 'app.eier.backup';
 export const BACKUP_VERSION = 2;
-export const DATA_MODEL_VERSION = 1;
+export const DATA_MODEL_VERSION = 2;
 export const MAX_BACKUP_BYTES = 512 * 1024;
 
 export type ThemePref = 'system' | 'light' | 'dark';
@@ -12,7 +13,7 @@ export type PortablePreferences = {
   defaultReminderMinutes: number;
   lastSpeciesId: string | null;
 };
-export type PortableWave = {
+export type PortableWave = Tracking & {
   id: string;
   j0: Day;
   speciesId: string;
@@ -36,6 +37,9 @@ const STAGES: StageKey[] = ['mirage1', 'mirage2', 'eclosoir', 'eclosion'];
 const SPECIES_IDS = new Set(SPECIES.map(({ id }) => id));
 const PREFERENCES = ['appearance', 'defaultReminderMinutes', 'lastSpeciesId'];
 const WAVE_FIELDS = ['id', 'j0', 'speciesId', 'days', 'until', 'reminderMinutes', 'addedAt', 'exportedAt'];
+const TRACKING_LISTS = ['assessments', 'discards', 'observations'] as const;
+const TRACKING_FIELDS = ['initialEggCount', ...TRACKING_LISTS];
+const ENTRY_FIELDS = ['id', 'stage', 'occurredAt', 'createdAt', 'updatedAt'];
 
 export class BackupError extends Error {}
 
@@ -89,8 +93,53 @@ function preferences(value: unknown): PortablePreferences {
   };
 }
 
+function trackedText(value: unknown): string {
+  if (typeof value !== 'string') invalid('texte du suivi');
+  return value;
+}
+
+function trackedNote(value: unknown): string | null {
+  return value === null ? null : trackedText(value);
+}
+
+function ordered<T extends { occurredAt: string; id: string }>(entries: T[]): T[] {
+  const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+  return [...entries].sort((a, b) => compare(a.occurredAt, b.occurredAt) || compare(a.id, b.id));
+}
+
+function trackingFields(w: Record<string, unknown>): Tracking {
+  function parse<T>(value: unknown, fields: string[], entry: (obj: Record<string, unknown>) => T) {
+    if (!Array.isArray(value)) invalid('liste du suivi');
+    return value.map((item) => entry(object(item, [...ENTRY_FIELDS, ...fields], 'entrée du suivi')));
+  }
+  const common = (entry: Record<string, unknown>) => ({
+    id: pattern(entry.id, /^[\w.:+-]+$/, 'identifiant du suivi'), occurredAt: trackedText(entry.occurredAt),
+    createdAt: trackedText(entry.createdAt), updatedAt: trackedText(entry.updatedAt),
+  });
+  const data: Tracking = {
+    initialEggCount: w.initialEggCount === null ? null : integer(w.initialEggCount, 1, Number.MAX_SAFE_INTEGER, 'quantité initiale'),
+    assessments: ordered(parse(w.assessments, ['qualifyingCount', 'note'], (item): Assessment => ({
+      ...common(item), stage: trackedText(item.stage) as Assessment['stage'],
+      qualifyingCount: integer(item.qualifyingCount, 0, Number.MAX_SAFE_INTEGER, 'résultat du mirage'), note: trackedNote(item.note),
+    }))),
+    discards: ordered(parse(w.discards, ['category', 'quantity', 'note'], (item): Discard => ({
+      ...common(item), stage: trackedText(item.stage) as Discard['stage'], category: trackedText(item.category) as Discard['category'],
+      quantity: integer(item.quantity, 1, Number.MAX_SAFE_INTEGER, 'quantité écartée'), note: trackedNote(item.note),
+    }))),
+    observations: ordered(parse(w.observations, ['content'], (item): Observation => ({
+      ...common(item), stage: item.stage === null ? null : trackedText(item.stage) as Observation['stage'], content: trackedText(item.content),
+    }))),
+  };
+  try {
+    validateTracking(data);
+    return data;
+  } catch (error) {
+    invalid(error instanceof Error ? error.message : 'suivi de la vague');
+  }
+}
+
 function wave(value: unknown): PortableWave {
-  const w = object(value, WAVE_FIELDS, 'vague');
+  const w = object(value, [...WAVE_FIELDS, ...TRACKING_FIELDS], 'vague');
   const from = object(w.days, STAGES, 'jours des étapes');
   const days = Object.fromEntries(STAGES.map((stage) => [stage, integer(from[stage], 0, 366, stage)])) as StageDays;
   if (STAGES.some((stage, i) => i > 0 && days[stage] < days[STAGES[i - 1]])) invalid('ordre des étapes');
@@ -98,6 +147,7 @@ function wave(value: unknown): PortableWave {
   const dayAt = (offset: number) => new Date(Date.UTC(j0.year, j0.month - 1, j0.day + offset));
   if (dayAt(days.eclosion).getUTCFullYear() > 9999) invalid('date d’éclosion');
   const result: PortableWave = {
+    ...trackingFields(w),
     id: pattern(w.id, /^[A-Za-z0-9._:+-]+$/, 'identifiant de vague'),
     j0,
     speciesId: species(w.speciesId),
@@ -125,19 +175,21 @@ export function migrateBackup(value: unknown): Record<string, unknown> {
     throw new BackupError('Ce fichier n’est pas une sauvegarde Eier.');
   }
   const versioned = value as { backupVersion?: unknown; dataModelVersion?: unknown };
-  if ((versioned.backupVersion !== 1 && versioned.backupVersion !== BACKUP_VERSION) || versioned.dataModelVersion !== DATA_MODEL_VERSION) {
+  if ((versioned.backupVersion !== 1 && versioned.backupVersion !== BACKUP_VERSION) ||
+      (versioned.dataModelVersion !== 1 && versioned.dataModelVersion !== DATA_MODEL_VERSION) ||
+      (versioned.backupVersion === 1 && versioned.dataModelVersion !== 1)) {
     throw new BackupError('Cette version de sauvegarde est incompatible avec cette version d’Eier.');
   }
   const root = object(value, ['format', 'backupVersion', 'dataModelVersion', 'appVersion', 'createdAt', 'data'], 'en-tête');
-  if (root.backupVersion === BACKUP_VERSION) return root;
+  if (root.dataModelVersion === DATA_MODEL_VERSION) return root;
   const data = object(root.data, ['waves', 'preferences'], 'contenu');
   const prefs = preferences(data.preferences);
   if (!Array.isArray(data.waves)) invalid('liste des vagues');
   const waves = data.waves.map((value) => {
     const entry = object(value, WAVE_FIELDS, 'vague');
-    return { reminderMinutes: prefs.defaultReminderMinutes, ...entry };
+    return { ...(root.backupVersion === 1 ? { reminderMinutes: prefs.defaultReminderMinutes } : {}), ...entry, ...emptyTracking() };
   });
-  return { ...root, backupVersion: BACKUP_VERSION, data: { waves, preferences: prefs } };
+  return { ...root, backupVersion: BACKUP_VERSION, dataModelVersion: DATA_MODEL_VERSION, data: { waves, preferences: prefs } };
 }
 
 export function validateBackup(value: unknown): Backup {
@@ -145,10 +197,17 @@ export function validateBackup(value: unknown): Backup {
   const data = object(root.data, ['waves', 'preferences'], 'contenu');
   if (!Array.isArray(data.waves)) invalid('liste des vagues');
   const ids = new Set<string>();
+  const entryIds = { assessments: new Set<string>(), discards: new Set<string>(), observations: new Set<string>() };
   const waves = data.waves.map((value) => {
     const w = wave(value);
     if (ids.has(w.id)) invalid('identifiant de vague en double');
     ids.add(w.id);
+    for (const kind of TRACKING_LISTS) {
+      for (const entry of w[kind]) {
+        if (entryIds[kind].has(entry.id)) invalid('identifiant du suivi en double');
+        entryIds[kind].add(entry.id);
+      }
+    }
     return w;
   });
   return {

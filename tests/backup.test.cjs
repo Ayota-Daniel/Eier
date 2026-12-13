@@ -59,6 +59,7 @@ const { reconcileReminders } = require('../src/lib/reminderPlan');
 const { previewCalendarTransfer, transferRestoredWaves } = require('../src/lib/calendarTransfer');
 const { createDialogController, DIALOG_VARIANTS } = require('../src/lib/dialog');
 const { LIGHT, DARK } = require('../src/theme');
+const { emptyTracking } = require('../src/lib/tracking');
 after(() => {
   require.extensions['.ts'] = previousTsLoader;
   Module._load = load;
@@ -67,6 +68,7 @@ after(() => {
 const date = '2026-12-12T12:15:00.000Z';
 const prefs = { appearance: 'dark', defaultReminderMinutes: 0, lastSpeciesId: 'caille-japonaise' };
 const hen = {
+  ...emptyTracking(),
   id: 'm0-poule-1', j0: { year: 2028, month: 2, day: 29 }, speciesId: 'poule',
   days: { mirage1: 7, mirage2: 14, eclosoir: 18, eclosion: 21 },
   reminderMinutes: 385, addedAt: date, exportedAt: date,
@@ -98,7 +100,7 @@ test('export vide, aller-retour et préservation exacte des champs métier', () 
   assert.deepEqual(deserializeBackup(serializeBackup(empty, '1.4.3', date)).data, empty);
   assert.deepEqual(backup.data, data);
   assert.equal(backup.backupVersion, BACKUP_VERSION);
-  assert.equal(backup.dataModelVersion, 1);
+  assert.equal(backup.dataModelVersion, 2);
   assert.equal(backup.appVersion, '1.4.3');
   assert.equal(backup.createdAt, date);
   const example = fs.readFileSync(require.resolve('../docs/exemple-sauvegarde.eier.json'), 'utf8');
@@ -108,6 +110,8 @@ test('export vide, aller-retour et préservation exacte des champs métier', () 
 test('migrations du format et des vagues locales anciennes', () => {
   const v1 = JSON.parse(source);
   v1.backupVersion = 1;
+  v1.dataModelVersion = 1;
+  v1.data.waves = v1.data.waves.map(({ initialEggCount, assessments, discards, observations, ...legacy }) => legacy);
   delete v1.data.waves[1].reminderMinutes;
   assert.deepEqual(deserializeBackup(JSON.stringify(v1)), backup);
   const raw = JSON.stringify([

@@ -8,12 +8,12 @@ Eier exporte un fichier `Eier-sauvegarde-<date>.json`, encodé en UTF-8 et de ty
 |---|---|
 | `format` | Identifiant fixe `app.eier.backup` |
 | `backupVersion` | Version du format de fichier. La version actuelle est `2`. Eier lit les versions `1` et `2`. |
-| `dataModelVersion` | Version du modèle métier transporté. La version actuelle est `1`. |
+| `dataModelVersion` | Version du modèle métier transporté. La version actuelle est `2`. Eier lit les modèles `1` et `2`. |
 | `appVersion` | Version d’Eier qui a produit le fichier, par exemple `1.4.3` |
 | `createdAt` | Horodatage UTC ISO 8601 de la capture des données |
 | `data` | Objet avec `waves` et `preferences` |
 
-Le modèle forme un contrat indépendant du stockage. Une future version utilisant SQLite pourra lire et valider ce fichier avant de traduire `data` dans ses tables.
+Le modèle portable est indépendant du stockage SQLite. Le schéma de la base évolue selon ses propres versions.
 
 ## Données métier
 
@@ -27,8 +27,22 @@ Le modèle forme un contrat indépendant du stockage. Une future version utilisa
 | `reminderMinutes` | Minute locale après minuit, de `0` à `1439` |
 | `addedAt` | Date d’enregistrement de la vague en UTC ISO 8601 |
 | `exportedAt` | Date du dernier export agenda `.ics`, si présente |
+| `initialEggCount` | Quantité initiale strictement positive ou `null` lorsqu’elle est inconnue |
+| `assessments` | Résultats des mirages. Une entrée par étape, ou une liste vide. |
+| `discards` | Exclusions d’œufs, ou une liste vide. |
+| `observations` | Journal des observations, ou une liste vide. |
 
-Les quatre débuts d’étapes sont entiers, compris entre 0 et 366 et placés dans l’ordre des étapes. Chaque fin doit atteindre ou dépasser son propre début et rester dans cette même limite. Les fenêtres peuvent se recouper, comme dans le calendrier historique de l’oie. Plusieurs vagues de même date et espèce sont acceptées si leurs identifiants sont distincts. Eier 1.4.3 ne possède aucun champ de quantité.
+Les quatre débuts d’étapes sont entiers, compris entre 0 et 366 et placés dans l’ordre des étapes. Chaque fin doit atteindre ou dépasser son propre début et rester dans cette même limite. Les fenêtres peuvent se recouper, comme dans le calendrier historique de l’oie. Plusieurs vagues de même date et espèce sont acceptées si leurs identifiants sont distincts.
+
+Les entrées de suivi ont un `id` unique par liste dans le fichier, ainsi que `createdAt` et `updatedAt` en UTC ISO 8601 avec millisecondes. `occurredAt` est un jour civil `AAAA-MM-JJ` pour les mirages et exclusions, et un horodatage UTC ISO 8601 avec millisecondes pour les observations. Les quatre champs de suivi sont obligatoires pour le modèle 2.
+
+| Liste | Champs propres à l’entrée |
+|---|---|
+| `assessments` | `stage` vaut `mirage1` ou `mirage2`, `qualifyingCount` est un entier positif ou nul, `note` est un texte ou `null`. |
+| `discards` | `stage` décrit le moment, `category` décrit le motif, `quantity` est un entier strictement positif, `note` peut être `null` sauf pour la catégorie `other`. |
+| `observations` | `stage` décrit le moment ou vaut `null`, `content` contient le texte. |
+
+Les clés utilisables pour les moments et catégories et les règles de contrôle sont détaillées dans le modèle métier. [Suivi M2](reports/M2-incubation-tracking.md)
 
 ## Préférences portables
 
@@ -44,6 +58,8 @@ Les comptes, calendriers, événements, notifications, permissions et options de
 
 La version pilote `1` acceptait une vague sans `reminderMinutes`. Son import applique alors `defaultReminderMinutes` de ce même fichier. Les heures individuelles présentes, les jours et les fenêtres restent inchangés. Le format `2` exige une heure explicite pour chaque vague. La version `1` est un contrat de test de migration. La version publique 1.4.2 ne produisait aucun fichier de sauvegarde Eier.
 
+Pour un modèle 1, Eier ajoute une quantité initiale `null` et trois listes vides. Les vagues, dates et réglages portables conservent leurs valeurs. Les exports M2 utilisent le format 2 et le modèle 2, que les builds M0R et M1 ne lisent pas.
+
 La taille maximale est de **512 Kio (524 288 octets)**. L’application consulte la taille annoncée par le fournisseur et borne la lecture à un octet de plus que cette limite. Les dates, espèces, fenêtres, heures, identifiants et champs obligatoires sont vérifiés avant l’aperçu. Les versions inconnues, champs étrangers, structures incorrectes et identifiants dupliqués sont rejetés. Le fichier est une sauvegarde de données en clair sans signature ni chiffrement. Un fichier syntaxiquement et sémantiquement valable peut contenir des données qui ont été modifiées hors d’Eier.
 
-Consulter l’[exemple fictif](exemple-sauvegarde.eier.json) et le [rapport M0R](reports/M0R-consolidation.md).
+Consulter l’[exemple fictif au modèle 1](exemple-sauvegarde.eier.json) et le [rapport M0R](reports/M0R-consolidation.md).

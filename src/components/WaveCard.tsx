@@ -9,6 +9,7 @@ import type { SyncState, Wave } from '../lib/storage';
 import { speciesForWave } from '../lib/species';
 import { Palette, themedStyles, useTheme } from '../theme';
 import { SpeciesIcon } from './SpeciesIcon';
+import { WaveTrackingPanel } from './WaveTrackingPanel';
 import { Text } from './ui';
 
 type Props = {
@@ -127,6 +128,7 @@ export function WaveCard({ wave, reminderLabel, onEditReminder, today, expanded,
               : ''}
           </Text>
 
+          <WaveTrackingPanel wave={wave} today={today} />
           <View style={s.actions}>
             <Pressable onPress={onExport} style={({ pressed }) => [s.btn, pressed && { opacity: 0.6 }]}>
               <Icon name="export-variant" size={20} color={C.text} />

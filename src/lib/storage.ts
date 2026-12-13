@@ -30,6 +30,8 @@ export type Wave = {
   j0: Day;
   /** Espèce incubée (voir species.ts). Absent sur les vagues des versions < 1.2 = poule. */
   speciesId: string;
+  /** Quantité à la mise en incubation, absente sur les anciennes vagues. */
+  initialEggCount?: number;
   /** Jours des étapes au moment de la création (le catalogue peut changer ensuite). */
   days?: StageDays;
   until?: Partial<StageDays>;

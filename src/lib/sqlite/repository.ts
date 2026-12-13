@@ -1,9 +1,11 @@
 import type { Intent } from '../calendarTransfer';
-import { KEYS, readSnapshot, type Journal, type KeyValueStore, type Snapshot } from '../persistenceCore';
+import { KEYS, readSnapshot, type Journal, type KeyValueStore } from '../persistenceCore';
 import { dayKey } from '../stages';
 import { decodeHistory, sortWaves } from '../storage';
+import { validateTracking } from '../tracking';
 import { inTransaction, type BindValue, type SqlConnection } from './schema';
 import { dayFromKey, readWaves, writeWaves } from './waves';
+import { createTrackingRepository } from './tracking';
 
 // Les clés M0 sont un adaptateur de lecture pour les snapshots de récupération. En
 // SQLite les préférences et métadonnées ont des colonnes typées et des responsabilités distinctes.
@@ -27,6 +29,7 @@ export function canonicalJson(value: unknown): string {
 }
 
 export function createRepository(db: SqlConnection) {
+  const tracking = createTrackingRepository(db);
   async function getItem(key: string): Promise<string | null> {
     if (key === KEYS.history) return JSON.stringify(await readWaves(db));
     if (key === KEYS.journal) {
@@ -79,6 +82,7 @@ export function createRepository(db: SqlConnection) {
 
   const store: KeyValueStore = {
     getItem,
+    tracking,
     readWaves: () => readWaves(db),
     saveWaves: (waves) => inTransaction(db, () => writeWaves(db, sortWaves(waves))),
     setItem: (key, value) => inTransaction(db, () => write(key, value)),
@@ -86,12 +90,21 @@ export function createRepository(db: SqlConnection) {
     commitReplacement: (before, after) => inTransaction(db, async () => {
       const current = await readSnapshot(store);
       if (canonicalJson(current) !== canonicalJson(before)) throw new Error('Les données ont changé. Ouvrez un nouvel aperçu.');
-      const journal: Journal = { version: 1, state: 'committed', createdAt: new Date().toISOString(), before };
+      const journal: Journal = { version: 2, state: 'committed', createdAt: new Date().toISOString(), before };
       await write(KEYS.journal, JSON.stringify(journal));
       // La destination du téléphone ne figure pas parmi les écritures d'une restauration.
-      for (const key of [KEYS.history, KEYS.species, KEYS.reminder, KEYS.theme]) await write(key, after[key as keyof Snapshot]);
+      const restored = decodeHistory(after[KEYS.history]);
+      const countById = new Map(restored.map((wave) => [wave.id, wave.initialEggCount ?? null]));
+      for (const group of after.tracking ?? []) {
+        if (!countById.has(group.waveId)) throw new Error('Une entrée du suivi ne correspond à aucune vague.');
+        validateTracking({ initialEggCount: countById.get(group.waveId) ?? null, ...group });
+      }
+      await writeWaves(db, restored, true);
+      await tracking.replaceAll(after.tracking ?? []);
+      for (const key of [KEYS.species, KEYS.reminder, KEYS.theme] as const) await write(key, after[key]);
       const saved = await readSnapshot(store);
-      if (canonicalJson(decodeHistory(saved[KEYS.history])) !== canonicalJson(decodeHistory(after[KEYS.history])) ||
+      if (canonicalJson(decodeHistory(saved[KEYS.history])) !== canonicalJson(restored) ||
+          canonicalJson(saved.tracking ?? []) !== canonicalJson(after.tracking ?? []) ||
           ([KEYS.destination, KEYS.species, KEYS.reminder, KEYS.theme] as const).some((key) => saved[key] !== after[key])) {
         throw new Error('La restauration n’a pas pu être vérifiée. Les données précédentes ont été conservées.');
       }

@@ -1,4 +1,4 @@
-import { KEYS, readRecoveryPoint, type KeyValueStore } from '../persistenceCore';
+import { KEYS, RESTORE_KEYS, readRecoveryPoint, type KeyValueStore } from '../persistenceCore';
 import { decodeHistory, type Wave } from '../storage';
 import { dayKey, type Day } from '../stages';
 import { canonicalJson, createRepository } from './repository';
@@ -104,8 +104,8 @@ export async function importLegacy(db: SqlConnection, legacy: LegacyStore): Prom
     const journal = await readRecoveryPoint({ getItem: async () => originalJournal });
     const checkpoint = journal?.state === 'pending' ? { ...journal, state: 'rolledBack' } : journal;
     if (journal) {
-      check(timestamp(journal.createdAt), KEYS.journal);
-      for (const [key, value] of Object.entries(journal.before)) checkItem(key, value);
+      check(journal.version === 1 && timestamp(journal.createdAt), KEYS.journal);
+      for (const key of RESTORE_KEYS) checkItem(key, journal.before[key]);
     }
     const { store, write } = createRepository(db);
     for (const key of known) {
@@ -114,8 +114,8 @@ export async function importLegacy(db: SqlConnection, legacy: LegacyStore): Prom
         check(canonicalJson(await readRecoveryPoint(store)) === canonicalJson(checkpoint), key);
         continue;
       }
-      const rollback = journal?.state === 'pending' && Object.hasOwn(journal.before, key);
-      const value = rollback ? journal.before[key as keyof typeof journal.before] : await legacy.getItem(key);
+      const restoreKey = RESTORE_KEYS.find((candidate) => candidate === key);
+      const value = journal?.state === 'pending' && restoreKey ? journal.before[restoreKey] : await legacy.getItem(key);
       checkItem(key, value);
       if (value !== null) await write(key, value);
       const saved = await store.getItem(key);

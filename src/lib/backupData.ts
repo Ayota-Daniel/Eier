@@ -3,19 +3,30 @@ import { KEYS, replaceSnapshot, type KeyValueStore, type Snapshot } from './pers
 import { decodeReminderMinutes, decodeTheme } from './settings';
 import { dayKey } from './stages';
 import { decodeHistory, waveReminderMinutes, type Wave } from './storage';
+import { emptyTracking, type WaveRecords } from './tracking';
 
 export function toBackupData(snapshot: Snapshot): BackupData {
+  const tracking = new Map(snapshot.tracking?.map((record) => [record.waveId, record]));
+  const waves = decodeHistory(snapshot[KEYS.history]);
+  const waveIds = new Set(waves.map((wave) => wave.id));
+  if (tracking.size !== (snapshot.tracking?.length ?? 0) || [...tracking.keys()].some((id) => !waveIds.has(id))) {
+    throw new BackupError('Le suivi des vagues est incohérent.');
+  }
   return {
-    waves: decodeHistory(snapshot[KEYS.history]).map((w) => ({
-      id: w.id,
-      j0: w.j0,
-      speciesId: w.speciesId,
-      days: w.days!, // decodeHistory applique les jours historiques manquants.
-      until: w.until,
-      reminderMinutes: waveReminderMinutes(w),
-      addedAt: w.addedAt,
-      exportedAt: w.exportedAt,
-    })),
+    waves: waves.map((w) => {
+      const { assessments, discards, observations } = tracking.get(w.id) ?? emptyTracking();
+      return {
+        initialEggCount: w.initialEggCount ?? null, assessments, discards, observations,
+        id: w.id,
+        j0: w.j0,
+        speciesId: w.speciesId,
+        days: w.days!, // decodeHistory applique les jours historiques manquants.
+        until: w.until,
+        reminderMinutes: waveReminderMinutes(w),
+        addedAt: w.addedAt,
+        exportedAt: w.exportedAt,
+      };
+    }),
     preferences: {
       appearance: decodeTheme(snapshot[KEYS.theme]),
       defaultReminderMinutes: decodeReminderMinutes(snapshot[KEYS.reminder]),
@@ -42,16 +53,20 @@ export function prepareRestore(backup: Backup, before: Snapshot): RestorePreview
 }
 
 export function fromBackupData(data: BackupData, destination: string | null): Snapshot {
-  const waves: Wave[] = data.waves.map(({ id, j0, speciesId, days, until, reminderMinutes, addedAt, exportedAt }) => ({
-    id, key: dayKey(j0), j0, speciesId, days, until, reminderMinutes, addedAt, exportedAt,
+  const waves: Wave[] = data.waves.map(({ id, j0, speciesId, days, until, reminderMinutes, addedAt, exportedAt, initialEggCount }) => ({
+    id, key: dayKey(j0), j0, speciesId, days, until, reminderMinutes, addedAt, exportedAt, initialEggCount: initialEggCount ?? undefined,
     destination: 'local', events: [], sync: 'local', notificationIds: [], restored: true,
   }));
+  const tracking: WaveRecords[] = data.waves.map(({ id, assessments, discards, observations }) => ({ waveId: id, assessments, discards, observations }))
+    .filter((record) => record.assessments.length || record.discards.length || record.observations.length)
+    .sort((a, b) => a.waveId < b.waveId ? -1 : a.waveId > b.waveId ? 1 : 0);
   return {
     [KEYS.history]: JSON.stringify(waves),
     [KEYS.destination]: destination,
     [KEYS.species]: data.preferences.lastSpeciesId,
     [KEYS.reminder]: String(data.preferences.defaultReminderMinutes),
     [KEYS.theme]: data.preferences.appearance === 'system' ? null : data.preferences.appearance,
+    ...(tracking.length ? { tracking } : {}),
   };
 }
 

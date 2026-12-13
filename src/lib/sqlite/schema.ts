@@ -20,7 +20,7 @@ export async function inTransaction<T>(db: SqlConnection, work: () => Promise<T>
   }
 }
 
-const MIGRATIONS = [`
+export const MIGRATIONS = [`
   CREATE TABLE incubation_waves (
     id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
     j0 TEXT NOT NULL,
@@ -72,6 +72,43 @@ const MIGRATIONS = [`
     day TEXT NOT NULL,
     PRIMARY KEY (wave_id, stage)
   );
+`, `
+  ALTER TABLE incubation_waves ADD COLUMN initial_egg_count INTEGER
+    CHECK(initial_egg_count IS NULL OR (typeof(initial_egg_count) = 'integer' AND initial_egg_count BETWEEN 1 AND 9007199254740991));
+  CREATE TABLE wave_assessments (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    wave_id TEXT NOT NULL REFERENCES incubation_waves(id) ON DELETE CASCADE,
+    stage_key TEXT NOT NULL CHECK(stage_key IN ('mirage1','mirage2')),
+    qualifying_count INTEGER NOT NULL CHECK(typeof(qualifying_count) = 'integer' AND qualifying_count BETWEEN 0 AND 9007199254740991),
+    occurred_at TEXT NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(wave_id, stage_key)
+  );
+  CREATE TABLE egg_discard_events (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    wave_id TEXT NOT NULL REFERENCES incubation_waves(id) ON DELETE CASCADE,
+    stage_key TEXT NOT NULL CHECK(stage_key IN ('before_mirage1','mirage1','between_mirages','mirage2','after_mirage2','eclosoir','eclosion','other')),
+    category_key TEXT NOT NULL CHECK(category_key IN ('unfertilized','embryonic_death','poor_development','damaged','contaminated','other')),
+    quantity INTEGER NOT NULL CHECK(typeof(quantity) = 'integer' AND quantity BETWEEN 1 AND 9007199254740991),
+    occurred_at TEXT NOT NULL,
+    note TEXT CHECK(category_key <> 'other' OR (note IS NOT NULL AND length(trim(note)) > 0)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE wave_observations (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    wave_id TEXT NOT NULL REFERENCES incubation_waves(id) ON DELETE CASCADE,
+    stage_key TEXT CHECK(stage_key IN ('before_mirage1','mirage1','between_mirages','mirage2','after_mirage2','eclosoir','eclosion','other')),
+    content TEXT NOT NULL CHECK(length(trim(content)) > 0),
+    occurred_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX wave_assessments_history ON wave_assessments(wave_id, occurred_at, id);
+  CREATE INDEX egg_discard_history ON egg_discard_events(wave_id, occurred_at, id);
+  CREATE INDEX wave_observations_history ON wave_observations(wave_id, occurred_at, id);
 `];
 
 export async function migrateSchema(db: SqlConnection): Promise<void> {

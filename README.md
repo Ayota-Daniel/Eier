@@ -170,7 +170,7 @@ du jour J au premier lancement.
 3. Sous la carte, **Heure du rappel** : l'heure à laquelle vous serez prévenu le jour de chaque
    étape **de cette vague** (6h00 par défaut, ou l'heure par défaut choisie dans les Réglages).
    Touchez-la pour en choisir une autre. Chaque vague garde son heure.
-4. Appuyez sur **« Ajouter une vague d'incubation »**.
+4. Indiquez le **Nombre d’œufs** si vous le connaissez, puis appuyez sur **« Ajouter une vague d'incubation »**. Vous pourrez compléter la quantité plus tard.
 5. Sous le bouton, une petite ligne rappelle où la vague sera enregistrée
    (ex. *Google Agenda · vous@gmail.com* ou *Sur ce téléphone uniquement*).
 6. Une **feuille de confirmation** remonte du bas : les 4 dates, l'agenda utilisé, l'heure du
@@ -365,6 +365,12 @@ confirmation au moment d'appuyer sur « Ajouter une vague d'incubation ».
 Les vagues sont stockées sur le téléphone : elles sont effacées si vous désinstallez l'appli
 ou videz ses données.
 
+### Suivi de l’incubation
+
+Dépliez une vague pour trouver son **Suivi de l’incubation**. Renseignez sa quantité initiale, puis les œufs fécondés au premier mirage et les œufs bien développés au second. Les actions apparaissent à partir de la date planifiée pour cette vague et restent disponibles ensuite. Indiquez la date réelle si vous saisissez un résultat en retard.
+
+Utilisez **Ajouter des œufs écartés** pour les œufs effectivement retirés. Choisissez leur quantité, leur catégorie et le moment du retrait. Le bilan soustrait uniquement ces exclusions de la quantité initiale. **Consulter l’historique** affiche les résultats, les exclusions et les observations. Vous pouvez y corriger les exclusions et modifier ou supprimer les observations. Les sauvegardes JSON incluent le suivi. [Modèle et règles du suivi](docs/reports/M2-incubation-tracking.md)
+
 ---
 
 ## 8. Dépannage
@@ -395,7 +401,7 @@ ou videz ses données.
   veille au premier plan (`specialUse`), relance au démarrage, exemption de batterie, écrans
   « démarrage automatique » des constructeurs, `getHistoricalProcessExitReasons` (arrêts forcés)
 - `expo-file-system` (`File` / `Paths`) + `expo-sharing` : export `.ics`
-- `@react-native-async-storage/async-storage` : agenda choisi + vagues
+- `expo-sqlite` : vagues, suivi, réglages et journaux locaux. AsyncStorage est lu lors de la migration des anciennes installations.
 - `@react-native-community/datetimepicker`, `@expo/vector-icons`, `expo-haptics`,
   `react-native-safe-area-context`, `expo-splash-screen`, `expo-system-ui`, `expo-build-properties`
 
