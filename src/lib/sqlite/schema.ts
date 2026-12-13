@@ -1,0 +1,88 @@
+export type BindValue = string | number | null;
+
+/** Surface SQLite commune à Expo et au moteur utilisé par les tests Node. */
+export interface SqlConnection {
+  execAsync(sql: string): Promise<void>;
+  runAsync(sql: string, ...params: BindValue[]): Promise<unknown>;
+  getFirstAsync<T>(sql: string, ...params: BindValue[]): Promise<T | null>;
+  getAllAsync<T>(sql: string, ...params: BindValue[]): Promise<T[]>;
+}
+
+export async function inTransaction<T>(db: SqlConnection, work: () => Promise<T>): Promise<T> {
+  await db.execAsync('BEGIN IMMEDIATE');
+  try {
+    const result = await work();
+    await db.execAsync('COMMIT');
+    return result;
+  } catch (error) {
+    await db.execAsync('ROLLBACK').catch(() => undefined);
+    throw error;
+  }
+}
+
+const MIGRATIONS = [`
+  CREATE TABLE incubation_waves (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    j0 TEXT NOT NULL,
+    species_id TEXT NOT NULL CHECK(length(species_id) > 0),
+    days TEXT NOT NULL CHECK(json_valid(days) AND json_type(days) = 'object'),
+    until_days TEXT CHECK(until_days IS NULL OR (json_valid(until_days) AND json_type(until_days) = 'object')),
+    added_at TEXT NOT NULL,
+    destination TEXT NOT NULL CHECK(destination IN ('local', 'calendar')),
+    calendar_id TEXT,
+    calendar_title TEXT,
+    calendar_account TEXT,
+    events TEXT NOT NULL CHECK(json_valid(events) AND json_type(events) = 'array'),
+    notification_ids TEXT CHECK(notification_ids IS NULL OR (json_valid(notification_ids) AND json_type(notification_ids) = 'array')),
+    reminder_hour INTEGER CHECK(reminder_hour BETWEEN 0 AND 23),
+    reminder_minutes INTEGER CHECK(reminder_minutes BETWEEN 0 AND 1439),
+    calendar_reminder_minutes INTEGER CHECK(calendar_reminder_minutes BETWEEN 0 AND 1439),
+    sync_state TEXT NOT NULL CHECK(sync_state IN ('local', 'pending', 'synced', 'device', 'missing')),
+    synced_at TEXT,
+    restored INTEGER CHECK(restored = 1),
+    exported_at TEXT,
+    position INTEGER NOT NULL CHECK(position >= 0)
+  );
+  CREATE INDEX incubation_waves_history ON incubation_waves(j0 DESC, added_at DESC, position);
+  CREATE TABLE app_settings (
+    singleton INTEGER NOT NULL PRIMARY KEY CHECK(singleton = 1),
+    calendar_destination TEXT CHECK(calendar_destination IS NULL OR (json_valid(calendar_destination) AND json_type(calendar_destination) = 'object')),
+    species_id TEXT,
+    reminder_minutes INTEGER CHECK(reminder_minutes BETWEEN 0 AND 1439),
+    theme TEXT CHECK(theme IN ('system', 'light', 'dark')),
+    keep_alive INTEGER CHECK(keep_alive IN (0, 1))
+  );
+  INSERT INTO app_settings(singleton) VALUES (1);
+  CREATE TABLE app_metadata (
+    singleton INTEGER NOT NULL PRIMARY KEY CHECK(singleton = 1),
+    legacy_imported INTEGER NOT NULL DEFAULT 0 CHECK(legacy_imported IN (0, 1)),
+    last_exit INTEGER CHECK(last_exit >= 0),
+    last_backup TEXT
+  );
+  INSERT INTO app_metadata(singleton) VALUES (1);
+  CREATE TABLE recovery_checkpoint (
+    singleton INTEGER NOT NULL PRIMARY KEY CHECK(singleton = 1),
+    snapshot TEXT NOT NULL CHECK(json_valid(snapshot) AND json_type(snapshot) = 'object')
+  );
+  CREATE TABLE calendar_transfer_intents (
+    wave_id TEXT NOT NULL CHECK(length(wave_id) > 0),
+    stage TEXT NOT NULL CHECK(stage IN ('mirage1','mirage2','eclosoir','eclosion')),
+    calendar_id TEXT NOT NULL CHECK(length(calendar_id) > 0),
+    account TEXT NOT NULL,
+    day TEXT NOT NULL,
+    PRIMARY KEY (wave_id, stage)
+  );
+`];
+
+export async function migrateSchema(db: SqlConnection): Promise<void> {
+  await inTransaction(db, async () => {
+    const version = (await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version'))?.user_version;
+    if (version === undefined || version < 0 || version > MIGRATIONS.length) {
+      throw new Error('Cette version d’Eier ne peut pas ouvrir le stockage local.');
+    }
+    for (let i = version; i < MIGRATIONS.length; i++) {
+      await db.execAsync(MIGRATIONS[i]);
+      await db.execAsync(`PRAGMA user_version = ${i + 1}`);
+    }
+  });
+}

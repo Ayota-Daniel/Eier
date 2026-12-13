@@ -1,5 +1,5 @@
 /**
- * Réglages de l'appli mémorisés sur le téléphone (AsyncStorage).
+ * Réglages de l'appli mémorisés sur le téléphone (SQLite).
  * Lus aussi par la tâche de fond : toujours passer par ces fonctions.
  */
 import { withStorage } from './persistence';
@@ -37,11 +37,7 @@ export function setThemePref(pref: ThemePref): Promise<void> {
 
 /** Veille en arrière-plan activée ? (non par défaut : option pour les téléphones qui ferment Eier) */
 export async function getKeepAlivePref(): Promise<boolean> {
-  try {
-    return (await withStorage((store) => store.getItem(KEYS.keepAlive))) === 'on';
-  } catch {
-    return false;
-  }
+  return (await withStorage((store) => store.getItem(KEYS.keepAlive))) === 'on';
 }
 
 export async function setKeepAlivePref(on: boolean): Promise<void> {
@@ -50,11 +46,7 @@ export async function setKeepAlivePref(on: boolean): Promise<void> {
 
 /** Horodatage du dernier arrêt forcé déjà signalé à l'utilisateur. */
 export async function getSeenExit(): Promise<number> {
-  try {
-    return Number(await withStorage((store) => store.getItem(KEYS.lastExit))) || 0;
-  } catch {
-    return 0;
-  }
+  return Number(await withStorage((store) => store.getItem(KEYS.lastExit))) || 0;
 }
 
 export async function setSeenExit(timestamp: number): Promise<void> {
