@@ -111,7 +111,8 @@ test('mise à jour 1.4.3 avec une ou plusieurs vagues et les données locales co
   for (const waves of [[linked], [linked, quail]]) {
     const committed = { version: 1, state: 'committed', createdAt: stamp, before: snapshot };
     const source = {
-      ...snapshot, [KEYS.history]: history(waves), [KEYS.journal]: JSON.stringify(committed),
+      ...snapshot, [KEYS.destination]: JSON.stringify({ ...JSON.parse(destination), color: null }),
+      [KEYS.history]: history(waves), [KEYS.journal]: JSON.stringify(committed),
       [KEYS.transfer]: JSON.stringify(intents), [KEYS.keepAlive]: 'on', [KEYS.lastExit]: '1734120000000', [KEYS.lastBackup]: stamp,
     };
     const f = fixture(t, source);

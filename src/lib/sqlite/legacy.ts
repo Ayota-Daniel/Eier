@@ -73,7 +73,7 @@ function checkItem(key: string, value: string | null): void {
       check(dest && typeof dest === 'object' && !Array.isArray(dest), key);
       if (dest.kind === 'local') check(Object.keys(dest).length === 1, key);
       else check((dest.kind === 'calendar' || dest.kind === undefined) && presentText(dest.id) && text(dest.title) && text(dest.account) &&
-        (dest.color === undefined || text(dest.color)) && Object.keys(dest).every((k) => ['kind', 'id', 'title', 'account', 'color'].includes(k)), key);
+        (dest.color == null || text(dest.color)) && Object.keys(dest).every((k) => ['kind', 'id', 'title', 'account', 'color'].includes(k)), key);
       break;
     }
     case KEYS.species: check(presentText(value), key); break;

@@ -23,7 +23,7 @@ export type CalendarOption = {
   title: string;
   account: string;
   accountType: string;
-  color?: string;
+  color?: string | null;
   isPrimary: boolean;
 };
 

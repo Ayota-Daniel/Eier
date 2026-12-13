@@ -11,7 +11,7 @@ import { DEFAULT_SPECIES_ID, LEGACY_DAYS_V120, StageDays, getSpecies } from './s
 /** Où écrire les vagues : un agenda du téléphone, ou nulle part (mode local). */
 export type Destination =
   | { kind: 'local' }
-  | { kind: 'calendar'; id: string; title: string; account: string; color?: string };
+  | { kind: 'calendar'; id: string; title: string; account: string; color?: string | null };
 
 /**
  * État de synchronisation d'une vague :
