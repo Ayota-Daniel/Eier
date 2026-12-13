@@ -38,7 +38,7 @@ Les quatre débuts d’étapes sont entiers, compris entre 0 et 366 et placés d
 | `defaultReminderMinutes` | Minute locale proposée pour les nouvelles vagues, de `0` à `1439` |
 | `lastSpeciesId` | Dernière espèce sélectionnée ou `null` |
 
-Les comptes, calendriers, événements, notifications, permissions et options de veille propres au téléphone sont exclus du fichier. La restauration remplace les vagues et les trois préférences, et choisit **Sans agenda** comme destination des nouvelles vagues. Les événements déjà présents dans un agenda restent en place. L’utilisateur peut choisir un agenda pour ses prochaines vagues dans les réglages.
+Les comptes, calendriers, événements, notifications, permissions et options de veille propres au téléphone sont exclus du fichier. La restauration remplace les vagues et les trois préférences portables. Eier conserve la destination configurée sur le téléphone. Les vagues importées commencent en mode local, avec leurs propres rappels. Après le bilan ou depuis les réglages, un transfert facultatif peut relier leurs étapes du jour et des jours suivants au calendrier sélectionné. Les événements déjà présents dans le calendrier restent en place.
 
 ## Versions, validation et limites
 
@@ -46,4 +46,4 @@ La version pilote `1` acceptait une vague sans `reminderMinutes`. Son import app
 
 La taille maximale est de **512 Kio (524 288 octets)**. L’application consulte la taille annoncée par le fournisseur et borne la lecture à un octet de plus que cette limite. Les dates, espèces, fenêtres, heures, identifiants et champs obligatoires sont vérifiés avant l’aperçu. Les versions inconnues, champs étrangers, structures incorrectes et identifiants dupliqués sont rejetés. Le fichier est une sauvegarde de données en clair sans signature ni chiffrement. Un fichier syntaxiquement et sémantiquement valable peut contenir des données qui ont été modifiées hors d’Eier.
 
-Consulter l’[exemple fictif](exemple-sauvegarde.eier.json) et le [rapport M0](reports/M0-backup-restore.md).
+Consulter l’[exemple fictif](exemple-sauvegarde.eier.json) et le [rapport M0R](reports/M0R-consolidation.md).

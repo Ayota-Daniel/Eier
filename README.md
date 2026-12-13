@@ -129,7 +129,7 @@ cailles mises en incubateur ensemble).
 
 ## 2. Installer / mettre à jour l'APK
 
-Utilisez l’APK de la version que vous souhaitez installer (Android 7.0 ou plus récent). Pour la version 1.4.3 de test, le fichier compilé localement est `dist/Eier-1.4.3.apk`.
+Utilisez l’APK de la version que vous souhaitez installer (Android 7.0 ou plus récent). Le nom du build M0R signé indique le milestone et le commit. Consultez le [rapport M0R](docs/reports/M0R-consolidation.md) pour retrouver le fichier de test.
 
 1. Copiez l'APK sur le téléphone (câble USB, Google Drive, e-mail à vous-même…).
 2. Ouvrez-le depuis l'application **Fichiers** (ou la notification de téléchargement).
@@ -142,7 +142,7 @@ Utilisez l’APK de la version que vous souhaitez installer (Android 7.0 ou plus
 **poule** (seule espèce gérée jusque-là) ; celles de la 1.0 reçoivent aussi leurs notifications
 du jour J au premier lancement.
 
-> Depuis un ordinateur, avec le débogage USB : `adb install -r dist/Eier-1.4.3.apk`
+> Depuis un ordinateur, avec le débogage USB, installez l’APK de test avec `adb install -r chemin/vers/Eier-1.4.3-M0R-<commit>.apk`.
 
 ---
 
@@ -214,9 +214,11 @@ dans l'agenda où elles ont été écrites.
 1. Dans **Réglages** → **Sauvegarde et restauration**, touchez **Créer une sauvegarde**. Choisissez un dossier sur le téléphone. Si Android refuse l’accès au dossier téléchargements, choisissez **Documents** ou créez un sous-dossier. Attendez la confirmation et la mise à jour de la date du dernier export.
 2. Copiez le fichier `.json` en lieu sûr. Il contient vos vagues et les réglages portables **en clair**. Vous pouvez le transférer par câble ou avec une clé USB. Le fichier `.ics` reste destiné à l’agenda.
 3. Pour recharger le fichier, touchez **Restaurer une sauvegarde**. Lisez la date, la version d’Eier et le nombre de vagues. Touchez ensuite **Remplacer** pour remplacer les vagues actuelles et restaurer l’apparence, la dernière espèce et l’heure de rappel par défaut.
-4. **Exporter le point de récupération** permet de sauvegarder séparément l’état datant d’avant la dernière opération de restauration. Vous pouvez ensuite restaurer ce fichier comme une sauvegarde normale. Le point local suit l’installation d’Eier, donc exportez-le avant de désinstaller l’application.
+4. **Exporter le point de récupération** permet de sauvegarder séparément l’état datant d’avant le dernier remplacement. Réimporter un fichier identique conserve ce point de récupération. Vous pouvez ensuite restaurer ce fichier comme une sauvegarde normale. Le point local suit l’installation d’Eier, donc exportez-le avant de désinstaller l’application.
 
-Les vagues restaurées apparaissent **Dans l’appli**. Les anciens événements peuvent toujours figurer dans votre agenda et continuer à sonner. Eier reprogramme ses rappels futurs avec l’heure de chaque vague. En cas d’erreur ou d’autorisation refusée, utilisez **Relancer les rappels** dans cette même section. Les options de veille et autorisations restent celles de ce téléphone.
+Les vagues restaurées apparaissent **Dans l’appli**. Eier conserve le calendrier choisi dans les réglages et reprogramme ses rappels futurs avec l’heure de chaque vague. En cas d’erreur ou d’autorisation refusée, utilisez **Relancer les rappels** dans cette même section. Si les vagues ou les préférences ont changé pendant l’aperçu, rouvrez la sauvegarde pour voir un aperçu à jour.
+
+Après la restauration ou plus tard dans **Sauvegarde et restauration**, touchez **Synchroniser avec mon calendrier** pour transférer les étapes du jour et des jours suivants. L’aperçu affiche le calendrier sélectionné, le nombre de vagues et le nombre maximal d’événements à créer. Des événements issus d’une ancienne installation peuvent encore exister. Vérifiez le calendrier avant de confirmer en cas de doute. Si un transfert est interrompu, relancez-le depuis la même section pour retrouver les événements déjà créés. Pour une étape incertaine, Eier demande une vérification manuelle avant d’autoriser une nouvelle création. Une vague dont le transfert est engagé reste liée au calendrier choisi pour cette opération.
 
 Le fichier peut contenir jusqu’à **512 Kio**. Consultez le [format de sauvegarde](docs/format-sauvegarde.md) et un [exemple fictif](docs/exemple-sauvegarde.eier.json).
 
@@ -457,8 +459,7 @@ npm run build:apk
 Ce script régénère `android/` depuis `app.json` (`expo prebuild --clean`), compile avec Gradle
 (`assembleRelease`) et copie le résultat dans `dist/Eier-<version>.apk`.
 
-**Avant de publier une nouvelle version**, augmentez dans `app.json` `version` et
-`android.versionCode` (et `version` dans `package.json`), sinon Android refusera la mise à jour.
+Pour un build intermédiaire, augmentez `android.versionCode` quand une mise à jour Android le nécessite et identifiez l’APK par le milestone et le commit. La version visible reste `1.4.3` jusqu’à la fin des milestones.
 
 ### Signature
 
@@ -589,7 +590,7 @@ eier/
 
 ### Tests effectués (émulateur Android 11, APK release)
 
-Les vérifications de la 1.4.3 figurent dans le [rapport M0](docs/reports/M0-backup-restore.md).
+Les vérifications des builds 1.4.3 figurent dans les rapports [M0](docs/reports/M0-backup-restore.md) et [M0R](docs/reports/M0R-consolidation.md).
 
 **1.3.0**
 
@@ -641,6 +642,7 @@ fond déclenchée naturellement par Android après 15 min.
 
 ## 13. Historique des versions
 
+- **1.4.3 (M0R)** : aperçu de restauration protégé, point de récupération conservé lors d’un import identique, transfert facultatif et récupérable vers le calendrier choisi, et dialogues au thème d’Eier.
 - **1.4.3 (M0)** : sauvegarde JSON portable, restauration avec aperçu et point de récupération, et reconstruction des rappels locaux.
 - **1.4.2** : **une heure de rappel par vague** (choisie à l'ajout, modifiable dans le lot ;
   l'heure des Réglages devient l'heure par défaut) ; **fiabilité appli fermée, sans rien
