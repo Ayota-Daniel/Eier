@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   AppState,
   LayoutAnimation,
   Linking,
@@ -86,6 +85,7 @@ import {
   requestIgnoreBatteryOptimizations,
   setKeepAlive,
 } from './modules/eier-sync';
+import { DialogProvider, useDialog } from './src/components/AppDialog';
 import { SettingsSheet } from './src/components/SettingsSheet';
 import { SpeciesCard, SpeciesSheet } from './src/components/SpeciesPicker';
 import { DEFAULT_SPECIES_ID, Species, getSpecies, shortName, speciesForWave } from './src/lib/species';
@@ -99,15 +99,11 @@ import type { ReminderStatus } from './src/lib/reminderPlan';
 
 type PermState = 'unknown' | 'granted' | 'denied' | 'blocked';
 
-function showStorageError(error: unknown) {
-  Alert.alert('Opération impossible', error instanceof Error ? error.message : 'Impossible d’accéder aux données d’Eier.');
-}
-
 export default function App() {
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        <Main />
+        <DialogProvider><Main /></DialogProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );
@@ -115,6 +111,10 @@ export default function App() {
 
 function Main() {
   const { c: C, mode, applyPref } = useTheme();
+  const showDialog = useDialog();
+  const showStorageError = useCallback((error: unknown) => {
+    void showDialog({ title: 'Opération impossible', variant: 'error', message: error instanceof Error ? error.message : 'Impossible d’accéder aux données d’Eier.' });
+  }, [showDialog]);
   const s = useStyles();
   const [j0, setJ0] = useState<Day>(() => dayFromDate(new Date()));
   const [showPicker, setShowPicker] = useState(false);
@@ -148,12 +148,12 @@ function Main() {
   }, []);
 
   const onRestored = (result: RestoreResult) => {
+    if (!result.changed) return;
     applyReminderResult(result);
     applyPref(result.preferences.appearance);
     setDefaultMin(result.preferences.defaultReminderMinutes);
     setWaveMin(result.preferences.defaultReminderMinutes);
     setSpeciesId(result.preferences.lastSpeciesId ?? DEFAULT_SPECIES_ID);
-    setDest({ kind: 'local' });
     setExpanded(new Set());
     setAdded(null);
   };
@@ -245,7 +245,7 @@ function Main() {
       setHistory(r.history);
       setInitialized(true);
     })().catch(showStorageError);
-  }, [applyReminderResult, requestCalendarAccess, refreshCalendars]);
+  }, [applyReminderResult, requestCalendarAccess, refreshCalendars, showStorageError]);
 
   // ---- Retour dans l’appli et suivi de la synchro ------------------------------
   useEffect(() => {
@@ -266,7 +266,7 @@ function Main() {
       })().catch(showStorageError);
     });
     return () => sub.remove();
-  }, [applyReminderResult, initialized, refreshCalendars]);
+  }, [applyReminderResult, initialized, refreshCalendars, showStorageError]);
 
   useEffect(() => {
     if (!appActive || pendingCount === 0 || !initialized) return;
@@ -282,11 +282,12 @@ function Main() {
   }, [appActive, initialized, pendingCount]);
 
   // ---- Menu agenda ------------------------------------------------------------
-  const openSettings = (what: string) => {
-    Alert.alert(`${what} refusé`, "Autorisez-le dans les paramètres de l'application Eier.", [
-      { text: 'Plus tard', style: 'cancel' },
-      { text: 'Ouvrir les paramètres', onPress: () => Linking.openSettings() },
-    ]);
+  const openSettings = async (what: string) => {
+    const choice = await showDialog({
+      title: `${what} refusé`, variant: 'warning', message: "Autorisez-le dans les paramètres de l’application Eier.",
+      actions: [{ key: 'cancel', label: 'Plus tard', tone: 'secondary' }, { key: 'settings', label: 'Ouvrir les paramètres' }],
+    });
+    if (choice === 'settings') await Linking.openSettings();
   };
 
   const onAskPermission = async () => {
@@ -362,24 +363,19 @@ function Main() {
       const now = new Date().toISOString();
       setHistory(await updateWaves((w) => (ids.has(w.id) ? { ...w, exportedAt: now } : w)));
     } catch (e) {
-      Alert.alert('Export impossible', String((e as Error)?.message ?? e));
+      void showDialog({ title: 'Export impossible', message: String((e as Error)?.message ?? e), variant: 'error' });
     }
   };
 
   // ---- Ajout d'une vague -------------------------------------------------------
-  const confirmDuplicate = () =>
-    new Promise<boolean>((resolve) => {
-      if (!existing) return resolve(true);
-      Alert.alert(
-        'Vague déjà ajoutée',
-        `Le lot ${shortName(species)} du ${formatDay(j0)} existe déjà (ajouté le ${new Date(existing.addedAt).toLocaleDateString('fr-FR')}).\n\nL'ajouter quand même ?`,
-        [
-          { text: 'Annuler', style: 'cancel', onPress: () => resolve(false) },
-          { text: 'Oui, en double', style: 'destructive', onPress: () => resolve(true) },
-        ],
-        { cancelable: true, onDismiss: () => resolve(false) },
-      );
-    });
+  const confirmDuplicate = async () => {
+    if (!existing) return true;
+    return await showDialog({
+      title: 'Vague déjà ajoutée', variant: 'confirmation',
+      message: `Le lot ${shortName(species)} du ${formatDay(j0)} existe déjà (ajouté le ${new Date(existing.addedAt).toLocaleDateString('fr-FR')}). L’ajouter quand même ?`,
+      actions: [{ key: 'cancel', label: 'Annuler', tone: 'secondary' }, { key: 'add', label: 'Oui, en double' }],
+    }) === 'add';
+  };
 
   const createWave = async (target: Extract<Destination, { kind: 'calendar' }> | null) => {
     const waveId = newWaveId();
@@ -424,6 +420,12 @@ function Main() {
   };
 
   const addLocal = () => createWave(null);
+  const confirmLocalFallback = async (title: string, message: string, variant: 'warning' | 'error') => {
+    const choice = await showDialog({
+      title, message, variant, actions: [{ key: 'cancel', label: 'Annuler', tone: 'secondary' }, { key: 'local', label: 'Enregistrer dans l’appli' }],
+    });
+    if (choice === 'local') await addLocal();
+  };
 
   const addWave = async () => {
     if (!initialized || !(await confirmDuplicate())) return;
@@ -435,26 +437,16 @@ function Main() {
     try {
       if (dest?.kind === 'calendar') {
         if (perm !== 'granted' && !(await requestCalendarAccess())) {
-          return Alert.alert(
-            "Pas d'accès à l'agenda",
-            "Voulez-vous enregistrer la vague dans l'appli uniquement ? Vous pourrez l'exporter en .ics.",
-            [
-              { text: 'Annuler', style: 'cancel' },
-              { text: "Enregistrer dans l'appli", onPress: () => addLocal().catch(showStorageError) },
-            ],
+          return await confirmLocalFallback(
+            "Pas d’accès à l’agenda", "Voulez-vous enregistrer la vague dans l’appli uniquement ? Vous pourrez l’exporter en .ics.", 'warning',
           );
         }
         try {
           await createWave(dest);
         } catch (e) {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-          Alert.alert(
-            "Impossible d'écrire dans l'agenda",
-            `${(e as Error)?.message ?? e}\n\nEnregistrer la vague dans l'appli uniquement (exportable en .ics) ?`,
-            [
-              { text: 'Annuler', style: 'cancel' },
-              { text: "Enregistrer dans l'appli", onPress: () => addLocal().catch(showStorageError) },
-            ],
+          await confirmLocalFallback(
+            "Impossible d’écrire dans l’agenda", `${(e as Error)?.message ?? e}\n\nEnregistrer la vague dans l’appli uniquement ?`, 'error',
           );
         }
       } else {
@@ -491,24 +483,21 @@ function Main() {
     applyReminderResult(result);
   };
 
-  const removeWave = (w: Wave) => {
+  const removeWave = async (w: Wave) => {
     const inCal = w.destination === 'calendar' && w.events.length > 0 && w.sync !== 'missing';
-    Alert.alert(
-      `Supprimer le lot du ${formatDay(w.j0)} ?`,
-      inCal
-        ? "Les rappels de l'appli seront annulés. Supprimer aussi les 4 événements de l'agenda ?"
-        : "Les rappels de l'appli seront annulés." +
-            (w.exportedAt ? ' Les événements déjà importés via .ics restent dans votre agenda.' : ''),
-      [
-        { text: 'Annuler', style: 'cancel' },
-        ...(inCal ? [{ text: "Garder dans l'agenda", onPress: () => drop(w.id, false).catch(showStorageError) }] : []),
-        {
-          text: inCal ? "Supprimer de l'agenda" : 'Supprimer',
-          style: 'destructive' as const,
-          onPress: () => drop(w.id, inCal).catch(showStorageError),
-        },
+    const choice = await showDialog({
+      title: `Supprimer le lot du ${formatDay(w.j0)} ?`, variant: 'destructive',
+      message: inCal
+        ? `Les rappels de l’appli seront annulés. Supprimer aussi les événements de l’agenda (${w.events.length}) ?`
+        : 'Les rappels de l’appli seront annulés.' +
+          (w.exportedAt || w.events.length ? ' Les événements déjà écrits ou importés restent dans votre agenda.' : ''),
+      actions: [
+        { key: 'cancel', label: 'Annuler', tone: 'secondary' },
+        ...(inCal ? [{ key: 'keep', label: 'Garder dans l’agenda', tone: 'secondary' as const }] : []),
+        { key: 'delete', label: inCal ? 'Supprimer de l’agenda' : 'Supprimer', tone: 'destructive' },
       ],
-    );
+    });
+    if (choice === 'delete' || choice === 'keep') await drop(w.id, choice === 'delete' && inCal);
   };
 
   // ---- Date ------------------------------------------------------------------------
@@ -686,7 +675,7 @@ function Main() {
                 expanded={expanded.has(w.id)}
                 onToggle={() => toggle(w.id)}
                 onExport={() => exportWaves([w])}
-                onDelete={() => removeWave(w)}
+                onDelete={() => removeWave(w).catch(showStorageError)}
               />
             </View>
           ))
@@ -736,6 +725,8 @@ function Main() {
         calendars={calendars}
         destination={dest}
         waveCount={history.length}
+        restoredPending={history.filter((wave) => wave.restored && wave.destination === 'local').length}
+        onCalendarTransfer={setHistory}
         onChoose={(d) => onChoose(d).catch(showStorageError)}
         onAskPermission={onAskPermission}
         onAddAccount={onAddAccount}
@@ -755,12 +746,13 @@ function Main() {
         onAutostart={openAutostartSettings}
         onTest={async () => {
           const ok = await scheduleTestNotification();
-          Alert.alert(
-            ok ? 'Notification d’essai dans 1 minute' : 'Notifications désactivées',
-            ok
-              ? 'Fermez Eier comme d’habitude (applis récentes, écran verrouillé…). Si la notification « Test Eier réussi » arrive, les rappels fonctionnent appli fermée.'
+          void showDialog({
+            title: ok ? 'Notification d’essai dans 1 minute' : 'Notifications désactivées',
+            variant: ok ? 'info' : 'warning',
+            message: ok
+              ? 'Fermez Eier comme d’habitude. Si la notification « Test Eier réussi » arrive, les rappels fonctionnent appli fermée.'
               : 'Autorisez d’abord les notifications d’Eier.',
-          );
+          });
         }}
         notificationsOn={notifOk}
         onEnableNotifications={() => enableNotifications().catch(showStorageError)}

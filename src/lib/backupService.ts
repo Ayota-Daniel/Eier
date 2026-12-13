@@ -1,10 +1,10 @@
 import { Directory, File, FileMode } from 'expo-file-system';
 import { expo } from '../../app.json';
-import { toBackupData, restoreConfirmedData } from './backupData';
-import { BackupError, checkBackupSize, deserializeBackup, MAX_BACKUP_BYTES, serializeBackup, type Backup, type PortablePreferences } from './backupFormat';
+import { toBackupData, prepareRestore, restoreConfirmedData, type RestorePreview } from './backupData';
+import { BackupError, checkBackupSize, deserializeBackup, MAX_BACKUP_BYTES, serializeBackup, type PortablePreferences } from './backupFormat';
 import { withStorage } from './persistence';
 import { KEYS, readRecoveryPoint, readSnapshot } from './persistenceCore';
-import { loadHistory } from './storage';
+import type { Wave } from './storage';
 import { rearmRemindersIn, type ReminderResult } from './sync';
 
 function isCancelled(error: unknown): boolean {
@@ -65,8 +65,8 @@ async function readBackupFile(file: File): Promise<string> {
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
-export type RestorePreview = { backup: Backup; currentCount: number };
-export type RestoreResult = ReminderResult & { preferences: PortablePreferences };
+export type { RestorePreview } from './backupData';
+export type RestoreResult = (ReminderResult & { changed: true; preferences: PortablePreferences }) | { changed: false; history: Wave[] };
 
 export async function previewBackup(): Promise<RestorePreview | null> {
   let file: File;
@@ -86,13 +86,14 @@ export async function previewBackup(): Promise<RestorePreview | null> {
     if (error instanceof BackupError) throw error;
     throw new BackupError('Impossible de lire ce fichier. Copiez-le sur le téléphone et réessayez.');
   }
-  return { backup: deserializeBackup(contents), currentCount: (await loadHistory()).length };
+  const backup = deserializeBackup(contents);
+  return withStorage(async (store) => prepareRestore(backup, await readSnapshot(store)));
 }
 
 export function restoreBackup(preview: RestorePreview): Promise<RestoreResult> {
   return withStorage(async (store) => {
     const result = await restoreConfirmedData(store, preview, await readSnapshot(store), (waves) => rearmRemindersIn(store, waves));
     if (!result) throw new Error('Aperçu de restauration manquant.');
-    return { ...result, preferences: preview.backup.data.preferences };
+    return result.changed ? { ...result.result, changed: true, preferences: preview.backup.data.preferences } : result;
   });
 }

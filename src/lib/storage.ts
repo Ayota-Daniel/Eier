@@ -49,22 +49,24 @@ export type Wave = {
   calendarReminderMinutes?: number;
   sync: SyncState;
   syncedAt?: string;
+  /** Vague issue d’une restauration et éligible à l’envoi facultatif. */
+  restored?: true;
   exportedAt?: string;
 };
 
 // ---- Destination ---------------------------------------------------------
 
-export async function loadDestination(): Promise<Destination | null> {
-  try {
-    const raw = await withStorage((store) => store.getItem(KEYS.destination));
-    if (!raw) return null;
-    const v = JSON.parse(raw);
-    // Ancien format (v1.0) : { id, title, account, color }
-    if (!v.kind) return { kind: 'calendar', id: v.id, title: v.title, account: v.account, color: v.color };
-    return v as Destination;
-  } catch {
-    return null;
-  }
+export async function readDestination(store: KeyValueStore): Promise<Destination | null> {
+  const raw = await store.getItem(KEYS.destination);
+  if (!raw) return null;
+  const v = JSON.parse(raw);
+  // Ancien format (v1.0) : { id, title, account, color }
+  if (!v.kind) return { kind: 'calendar', id: v.id, title: v.title, account: v.account, color: v.color };
+  return v as Destination;
+}
+
+export function loadDestination(): Promise<Destination | null> {
+  return withStorage(readDestination).catch(() => null);
 }
 
 export async function saveDestination(d: Destination): Promise<void> {

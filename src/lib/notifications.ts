@@ -97,13 +97,13 @@ export async function scheduleTestNotification(): Promise<boolean> {
   }
 }
 
-export async function notifySynced(j0: Day, species: Species, calendarName?: string): Promise<void> {
+export async function notifySynced(j0: Day, species: Species, calendarName?: string, count = 4): Promise<void> {
   await setupNotifications();
   try {
     await Notifications.scheduleNotificationAsync({
       content: {
         title: '✅ Vague synchronisée',
-        body: `${shortName(species)} · ${lotLabel(j0)} : les 4 étapes sont dans ${calendarName ? `« ${calendarName} »` : 'Google Agenda'}.`,
+        body: `${shortName(species)} · ${lotLabel(j0)} : ${count === 1 ? 'une étape est' : `les ${count} étapes sont`} dans ${calendarName ? `« ${calendarName} »` : 'Google Agenda'}.`,
       },
       trigger: { channelId: CHANNEL_SYNC },
     });

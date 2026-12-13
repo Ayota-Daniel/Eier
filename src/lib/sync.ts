@@ -12,7 +12,7 @@ import * as TaskManager from 'expo-task-manager';
 import * as BackgroundTask from 'expo-background-task';
 import { getEventsSyncStatus, requestCalendarSync } from '../../modules/eier-sync';
 import { cancelScheduledReminder, listScheduledReminders, notificationsAllowed, notifySynced, scheduleReminder, setupNotifications } from './notifications';
-import { setEventsReminder } from './calendar';
+import { hasPermission, setEventsReminder, verifyCalendarEvent } from './calendar';
 import { addDays, dayFromDate, formatDayShort, formatTime, nextStage } from './stages';
 import { Wave, readHistory, waveReminderMinutes, writeHistory } from './storage';
 import { withStorage } from './persistence';
@@ -29,12 +29,15 @@ export function checkPendingSyncs(): Promise<{ history: Wave[]; changed: boolean
 
 async function checkPendingSyncsIn(store: KeyValueStore): Promise<{ history: Wave[]; changed: boolean }> {
   const history = await readHistory(store);
+  if (!history.some((w) => w.sync === 'pending' && w.events.length) || !(await hasPermission())) {
+    return { history, changed: false };
+  }
   let changed = false;
 
   for (const w of history) {
     if (w.sync !== 'pending' || w.events.length === 0) continue;
     const statuses = await getEventsSyncStatus(w.events.map((e) => e.eventId));
-    if (!statuses) continue;
+    if (!statuses || statuses.length !== w.events.length) continue;
 
     const existing = statuses.filter((s) => s.exists);
     if (existing.length === 0) {
@@ -42,16 +45,16 @@ async function checkPendingSyncsIn(store: KeyValueStore): Promise<{ history: Wav
       changed = true;
       continue;
     }
-    if (existing.some((s) => s.accountType === 'LOCAL')) {
+    if (existing.length === w.events.length && existing.every((s) => s.accountType === 'LOCAL')) {
       w.sync = 'device';
       changed = true;
       continue;
     }
-    if (existing.every((s) => s.synced)) {
+    if (existing.length === w.events.length && existing.every((s) => s.synced)) {
       w.sync = 'synced';
       w.syncedAt = new Date().toISOString();
       changed = true;
-      await notifySynced(w.j0, speciesForWave(w), w.calendarAccount || w.calendarTitle);
+      await notifySynced(w.j0, speciesForWave(w), w.calendarAccount || w.calendarTitle, w.events.length);
     }
   }
 
@@ -103,7 +106,7 @@ function calendarMinutes(w: Wave): number {
 
 /** Mémorise l'heure réellement posée dans l'agenda si elle ne l'était pas encore (vagues ≤ 1.4.1). */
 function snapshotCalendarMinutes(w: Wave): boolean {
-  if (w.destination !== 'calendar' || w.calendarReminderMinutes !== undefined) return false;
+  if (!w.events.length || w.calendarReminderMinutes !== undefined) return false;
   w.calendarReminderMinutes = calendarMinutes(w);
   return true;
 }
@@ -127,9 +130,15 @@ async function syncCalendarRemindersIn(store: KeyValueStore, calendarGranted: bo
       w.reminderMinutes = wanted;
       changed = true;
     }
-    if (w.destination !== 'calendar' || w.events.length === 0 || calendarMinutes(w) === wanted) continue;
+    if (w.events.length === 0 || calendarMinutes(w) === wanted) continue;
     if (!calendarGranted) continue;
-    await setEventsReminder(w.events.map((e) => e.eventId), wanted);
+    if (w.restored && w.calendarId) {
+      try {
+        for (const { eventId } of w.events) await verifyCalendarEvent(eventId, w.calendarId, wanted);
+      } catch {
+        continue;
+      }
+    } else await setEventsReminder(w.events.map((e) => e.eventId), wanted);
     w.calendarReminderMinutes = wanted;
     changed = true;
   }
