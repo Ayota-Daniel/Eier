@@ -1,0 +1,76 @@
+import { BackupError, type Backup, type BackupData } from './backupFormat';
+import { KEYS, replaceSnapshot, type KeyValueStore, type Snapshot } from './persistenceCore';
+import { decodeReminderMinutes, decodeTheme } from './settings';
+import { dayKey } from './stages';
+import { decodeHistory, waveReminderMinutes, type Wave } from './storage';
+
+export function toBackupData(snapshot: Snapshot): BackupData {
+  return {
+    waves: decodeHistory(snapshot[KEYS.history]).map((w) => ({
+      id: w.id,
+      j0: w.j0,
+      speciesId: w.speciesId,
+      days: w.days!, // decodeHistory applique les jours historiques manquants.
+      until: w.until,
+      reminderMinutes: waveReminderMinutes(w),
+      addedAt: w.addedAt,
+      exportedAt: w.exportedAt,
+    })),
+    preferences: {
+      appearance: decodeTheme(snapshot[KEYS.theme]),
+      defaultReminderMinutes: decodeReminderMinutes(snapshot[KEYS.reminder]),
+      lastSpeciesId: snapshot[KEYS.species],
+    },
+  };
+}
+
+/** Ordre indépendant des propriétés JSON et du classement de l’historique. */
+export function portableRevision(data: BackupData): string {
+  const waves = [...data.waves].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  return JSON.stringify({ ...data, waves }, (_key, value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
+  });
+}
+
+export type RestorePreview = { backup: Backup; currentCount: number; revision: string; identical: boolean };
+
+export function prepareRestore(backup: Backup, before: Snapshot): RestorePreview {
+  const current = toBackupData(before);
+  const revision = portableRevision(current);
+  return { backup, currentCount: current.waves.length, revision, identical: portableRevision(backup.data) === revision };
+}
+
+export function fromBackupData(data: BackupData, destination: string | null): Snapshot {
+  const waves: Wave[] = data.waves.map(({ id, j0, speciesId, days, until, reminderMinutes, addedAt, exportedAt }) => ({
+    id, key: dayKey(j0), j0, speciesId, days, until, reminderMinutes, addedAt, exportedAt,
+    destination: 'local', events: [], sync: 'local', notificationIds: [], restored: true,
+  }));
+  return {
+    [KEYS.history]: JSON.stringify(waves),
+    [KEYS.destination]: destination,
+    [KEYS.species]: data.preferences.lastSpeciesId,
+    [KEYS.reminder]: String(data.preferences.defaultReminderMinutes),
+    [KEYS.theme]: data.preferences.appearance === 'system' ? null : data.preferences.appearance,
+  };
+}
+
+export async function restoreConfirmedData<T>(
+  store: KeyValueStore,
+  preview: RestorePreview | null,
+  before: Snapshot,
+  afterCommit: (waves: Wave[]) => Promise<T>,
+): Promise<{ changed: true; result: T } | { changed: false; history: Wave[] } | null> {
+  if (!preview) return null;
+  const current = portableRevision(toBackupData(before));
+  if (current !== preview.revision) {
+    throw new BackupError('Vos vagues ou vos préférences ont changé. Ouvrez un nouvel aperçu de la sauvegarde.');
+  }
+  if (portableRevision(preview.backup.data) === current) {
+    return { changed: false, history: decodeHistory(before[KEYS.history]) };
+  }
+  const after = fromBackupData(preview.backup.data, before[KEYS.destination]);
+  const waves = decodeHistory(after[KEYS.history]);
+  await replaceSnapshot(store, before, after);
+  return { changed: true, result: await afterCommit(waves) };
+}

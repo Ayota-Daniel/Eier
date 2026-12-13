@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   AppState,
   LayoutAnimation,
   Linking,
@@ -54,26 +53,28 @@ import {
   loadLastSpecies,
   newWaveId,
   saveDestination,
-  saveHistory,
+  readHistory,
+  updateWaves,
+  waveReminderMinutes,
+  writeHistory,
   saveLastSpecies,
 } from './src/lib/storage';
 import {
   askNotificationPermission,
   notificationsAllowed,
-  scheduleWaveReminders,
   scheduleTestNotification,
   setupNotifications,
 } from './src/lib/notifications';
 import {
   checkPendingSyncs,
-  nudgePendingSyncs,
+  refreshPendingSyncs,
   registerSyncTask,
-  removeReminders,
   rearmReminders,
+  rearmRemindersIn,
+  type ReminderResult,
   keepAliveText,
   setWaveReminder,
   syncCalendarReminders,
-  waveReminderMinutes,
 } from './src/lib/sync';
 import {
   getLastExit,
@@ -84,6 +85,7 @@ import {
   requestIgnoreBatteryOptimizations,
   setKeepAlive,
 } from './modules/eier-sync';
+import { DialogProvider, useDialog } from './src/components/AppDialog';
 import { SettingsSheet } from './src/components/SettingsSheet';
 import { SpeciesCard, SpeciesSheet } from './src/components/SpeciesPicker';
 import { DEFAULT_SPECIES_ID, Species, getSpecies, shortName, speciesForWave } from './src/lib/species';
@@ -91,6 +93,9 @@ import { WaveCard } from './src/components/WaveCard';
 import { AddedSheet } from './src/components/AddedSheet';
 import { Text } from './src/components/ui';
 import { ThemeProvider, themedStyles, useTheme } from './src/theme';
+import { withStorage } from './src/lib/persistence';
+import type { RestoreResult } from './src/lib/backupService';
+import type { ReminderStatus } from './src/lib/reminderPlan';
 
 type PermState = 'unknown' | 'granted' | 'denied' | 'blocked';
 
@@ -98,14 +103,18 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        <Main />
+        <DialogProvider><Main /></DialogProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );
 }
 
 function Main() {
-  const { c: C, mode } = useTheme();
+  const { c: C, mode, applyPref } = useTheme();
+  const showDialog = useDialog();
+  const showStorageError = useCallback((error: unknown) => {
+    void showDialog({ title: 'Opération impossible', variant: 'error', message: error instanceof Error ? error.message : 'Impossible d’accéder aux données d’Eier.' });
+  }, [showDialog]);
   const s = useStyles();
   const [j0, setJ0] = useState<Day>(() => dayFromDate(new Date()));
   const [showPicker, setShowPicker] = useState(false);
@@ -121,20 +130,33 @@ function Main() {
   const [waveMin, setWaveMin] = useState(DEFAULT_REMINDER_MINUTES);
   /** Sélecteur d'heure ouvert : pour la prochaine vague, ou pour une vague existante. */
   const [timeEdit, setTimeEdit] = useState<{ waveId: string | null; minutes: number } | null>(null);
-  const [keepAliveOn, setKeepAliveOn] = useState(false);
+  const [keepAliveOn, setKeepAliveOn] = useState<boolean | null>(null);
   const [batteryOk, setBatteryOk] = useState(true);
   const [forceStopAt, setForceStopAt] = useState<number | null>(null);
   const [history, setHistory] = useState<Wave[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [initialized, setInitialized] = useState(false);
+  const [reminderStatus, setReminderStatus] = useState<ReminderStatus>('ok');
   const [appActive, setAppActive] = useState(true);
   const [added, setAdded] = useState<Wave | null>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const cardY = useRef<Record<string, number>>({});
-  const historyRef = useRef<Wave[]>([]);
-  useLayoutEffect(() => {
-    historyRef.current = history;
-  }, [history]);
+  const applyReminderResult = useCallback((result: ReminderResult) => {
+    setHistory(result.history);
+    setReminderStatus(result.status);
+  }, []);
+
+  const onRestored = (result: RestoreResult) => {
+    if (!result.changed) return;
+    applyReminderResult(result);
+    applyPref(result.preferences.appearance);
+    setDefaultMin(result.preferences.defaultReminderMinutes);
+    setWaveMin(result.preferences.defaultReminderMinutes);
+    setSpeciesId(result.preferences.lastSpeciesId ?? DEFAULT_SPECIES_ID);
+    setExpanded(new Set());
+    setAdded(null);
+  };
 
   const today = dayFromDate(new Date());
   const isToday = dayKey(j0) === dayKey(today);
@@ -216,56 +238,56 @@ function Main() {
       // Alarmes des événements d'agenda alignées sur l'heure de chaque vague (anciennes vagues…)
       await syncCalendarReminders(granted);
       // Réarmer toutes les notifications (Android peut les avoir effacées)
-      setHistory(await rearmReminders());
+      applyReminderResult(await rearmReminders());
 
       await registerSyncTask();
-      const h = await loadHistory();
-      await nudgePendingSyncs(h);
-      const r = await checkPendingSyncs();
+      const r = await refreshPendingSyncs();
       setHistory(r.history);
-    })();
-  }, [requestCalendarAccess, refreshCalendars]);
+      setInitialized(true);
+    })().catch(showStorageError);
+  }, [applyReminderResult, requestCalendarAccess, refreshCalendars, showStorageError]);
 
-  // ---- Retour dans l'appli (après Paramètres / ajout de compte) -----------
+  // ---- Retour dans l’appli et suivi de la synchro ------------------------------
   useEffect(() => {
-    const sub = AppState.addEventListener('change', async (state) => {
+    const sub = AppState.addEventListener('change', (state) => {
       setAppActive(state === 'active');
-      if (state !== 'active') return;
-      setNotifOk(await notificationsAllowed());
-      setBatteryOk(isIgnoringBatteryOptimizations());
-      const res = await hasPermission();
-      if (res) {
-        setPerm('granted');
-        await refreshCalendars();
-      }
-      // Notifications ou agenda autorisés entre-temps, alarmes effacées : tout réarmer
-      await syncCalendarReminders(res);
-      await rearmReminders();
-      const r = await checkPendingSyncs();
-      setHistory(r.history);
+      if (state !== 'active' || !initialized) return;
+      (async () => {
+        setNotifOk(await notificationsAllowed());
+        setBatteryOk(isIgnoringBatteryOptimizations());
+        const granted = await hasPermission();
+        if (granted) {
+          setPerm('granted');
+          await refreshCalendars();
+        }
+        await syncCalendarReminders(granted);
+        applyReminderResult(await rearmReminders());
+        setHistory((await checkPendingSyncs()).history);
+      })().catch(showStorageError);
     });
     return () => sub.remove();
-  }, [refreshCalendars]);
+  }, [applyReminderResult, initialized, refreshCalendars, showStorageError]);
 
-  // ---- Suivi de synchro pendant que l'appli est ouverte ----------------------
   useEffect(() => {
-    if (!appActive || pendingCount === 0) return;
-    const t = setInterval(async () => {
-      const r = await checkPendingSyncs();
-      if (r.changed) {
-        setHistory(r.history);
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      }
+    if (!appActive || pendingCount === 0 || !initialized) return;
+    const t = setInterval(() => {
+      checkPendingSyncs().then((r) => {
+        if (r.changed) {
+          setHistory(r.history);
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }
+      }).catch(() => { /* Un nouvel essai aura lieu au prochain cycle. */ });
     }, 5000);
     return () => clearInterval(t);
-  }, [appActive, pendingCount]);
+  }, [appActive, initialized, pendingCount]);
 
   // ---- Menu agenda ------------------------------------------------------------
-  const openSettings = (what: string) => {
-    Alert.alert(`${what} refusé`, "Autorisez-le dans les paramètres de l'application Eier.", [
-      { text: 'Plus tard', style: 'cancel' },
-      { text: 'Ouvrir les paramètres', onPress: () => Linking.openSettings() },
-    ]);
+  const openSettings = async (what: string) => {
+    const choice = await showDialog({
+      title: `${what} refusé`, variant: 'warning', message: "Autorisez-le dans les paramètres de l’application Eier.",
+      actions: [{ key: 'cancel', label: 'Plus tard', tone: 'secondary' }, { key: 'settings', label: 'Ouvrir les paramètres' }],
+    });
+    if (choice === 'settings') await Linking.openSettings();
   };
 
   const onAskPermission = async () => {
@@ -283,7 +305,7 @@ function Main() {
   const enableNotifications = async () => {
     const r = await askNotificationPermission();
     setNotifOk(r.granted);
-    if (r.granted) setHistory(await rearmReminders());
+    if (r.granted) applyReminderResult(await rearmReminders());
     else if (!r.canAskAgain) openSettings('Les notifications');
   };
 
@@ -305,12 +327,12 @@ function Main() {
     Haptics.selectionAsync();
     if (target.waveId === null) return setWaveMin(m);
     if (m === target.minutes) return;
-    setHistory(await setWaveReminder(target.waveId, m, perm === 'granted'));
+    applyReminderResult(await setWaveReminder(target.waveId, m, perm === 'granted'));
   };
 
   // ---- Fiabilité : veille en arrière-plan ---------------------------------------
   useEffect(() => {
-    setKeepAlive(keepAliveOn, keepAliveText(history));
+    if (keepAliveOn !== null) setKeepAlive(keepAliveOn, keepAliveText(history));
   }, [keepAliveOn, history]);
 
   const onKeepAlive = async (on: boolean) => {
@@ -320,7 +342,7 @@ function Main() {
   };
 
   const dismissForceStop = () => {
-    if (forceStopAt) setSeenExit(forceStopAt);
+    if (forceStopAt) setSeenExit(forceStopAt).catch(showStorageError);
     setForceStopAt(null);
   };
 
@@ -339,87 +361,74 @@ function Main() {
       await shareIcs(waves.map((w) => ({ j0: w.j0, species: speciesForWave(w), reminderMinutes: waveReminderMinutes(w) })));
       const ids = new Set(waves.map((w) => w.id));
       const now = new Date().toISOString();
-      setHistory(await saveHistory(historyRef.current.map((w) => (ids.has(w.id) ? { ...w, exportedAt: now } : w))));
+      setHistory(await updateWaves((w) => (ids.has(w.id) ? { ...w, exportedAt: now } : w)));
     } catch (e) {
-      Alert.alert('Export impossible', String((e as Error)?.message ?? e));
+      void showDialog({ title: 'Export impossible', message: String((e as Error)?.message ?? e), variant: 'error' });
     }
   };
 
   // ---- Ajout d'une vague -------------------------------------------------------
-  const confirmDuplicate = () =>
-    new Promise<boolean>((resolve) => {
-      if (!existing) return resolve(true);
-      Alert.alert(
-        'Vague déjà ajoutée',
-        `Le lot ${shortName(species)} du ${formatDay(j0)} existe déjà (ajouté le ${new Date(existing.addedAt).toLocaleDateString('fr-FR')}).\n\nL'ajouter quand même ?`,
-        [
-          { text: 'Annuler', style: 'cancel', onPress: () => resolve(false) },
-          { text: 'Oui, en double', style: 'destructive', onPress: () => resolve(true) },
-        ],
-        { cancelable: true, onDismiss: () => resolve(false) },
-      );
+  const confirmDuplicate = async () => {
+    if (!existing) return true;
+    return await showDialog({
+      title: 'Vague déjà ajoutée', variant: 'confirmation',
+      message: `Le lot ${shortName(species)} du ${formatDay(j0)} existe déjà (ajouté le ${new Date(existing.addedAt).toLocaleDateString('fr-FR')}). L’ajouter quand même ?`,
+      actions: [{ key: 'cancel', label: 'Annuler', tone: 'secondary' }, { key: 'add', label: 'Oui, en double' }],
+    }) === 'add';
+  };
+
+  const createWave = async (target: Extract<Destination, { kind: 'calendar' }> | null) => {
+    const waveId = newWaveId();
+    const result = await withStorage(async (store) => {
+      const history = await readHistory(store);
+      const events = target ? await addWaveToCalendar(target.id, j0, species, waveMin) : [];
+      const wave: Wave = {
+        id: waveId, key: dayKey(j0), j0, speciesId: species.id, days: species.days, until: species.until,
+        reminderMinutes: waveMin, addedAt: new Date().toISOString(),
+        destination: target ? 'calendar' : 'local', events, sync: target ? 'pending' : 'local',
+      };
+      if (target) {
+        wave.calendarReminderMinutes = waveMin;
+        wave.calendarId = target.id;
+        wave.calendarTitle = target.title;
+        wave.calendarAccount = target.account;
+      }
+      let saved: Wave[];
+      try {
+        saved = await writeHistory(store, [...history, wave]);
+      } catch (error) {
+        const verified = await readHistory(store).catch(() => null);
+        if (verified?.some((w) => w.id === waveId)) return rearmRemindersIn(store, verified, false);
+        if (target && verified) await deleteEvents(events.map((e) => e.eventId));
+        throw error;
+      }
+      if (target) {
+        const accountType = await requestCalendarSync(target.id).catch(() => null);
+        if (accountType === 'LOCAL') {
+          wave.sync = 'device';
+          // L’ajout a déjà réussi. Le suivi pourra confirmer l’agenda local si cette écriture échoue.
+          await writeHistory(store, saved).catch(() => {});
+        }
+      }
+      return rearmRemindersIn(store, saved, false);
     });
-
-  const saveWave = async (w: Wave) => {
-    const next = await saveHistory([...historyRef.current, w]);
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setHistory(next);
-    setExpanded(new Set([w.id]));
+    applyReminderResult(result);
+    setExpanded(new Set([waveId]));
+    setAdded(result.history.find((w) => w.id === waveId) ?? null);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
   };
 
-  const addLocal = async () => {
-    const wave: Wave = {
-      id: newWaveId(),
-      key: dayKey(j0),
-      j0,
-      speciesId: species.id,
-      days: species.days,
-      reminderMinutes: waveMin,
-      until: species.until,
-      addedAt: new Date().toISOString(),
-      destination: 'local',
-      events: [],
-      notificationIds: await scheduleWaveReminders(j0, species, waveMin),
-      sync: 'local',
-    };
-    await saveWave(wave);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setAdded(wave);
-  };
-
-  const addToCalendar = async (d: Extract<Destination, { kind: 'calendar' }>) => {
-    const events = await addWaveToCalendar(d.id, j0, species, waveMin);
-    let accountType: string | null = null;
-    try {
-      accountType = await requestCalendarSync(d.id); // envoi immédiat vers Google
-    } catch {
-      // best effort
-    }
-    const wave: Wave = {
-      id: newWaveId(),
-      key: dayKey(j0),
-      j0,
-      speciesId: species.id,
-      days: species.days,
-      reminderMinutes: waveMin,
-      until: species.until,
-      addedAt: new Date().toISOString(),
-      destination: 'calendar',
-      calendarReminderMinutes: waveMin,
-      calendarId: d.id,
-      calendarTitle: d.title,
-      calendarAccount: d.account,
-      events,
-      notificationIds: await scheduleWaveReminders(j0, species, waveMin),
-      sync: accountType === 'LOCAL' ? 'device' : 'pending',
-    };
-    await saveWave(wave);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setAdded(wave);
+  const addLocal = () => createWave(null);
+  const confirmLocalFallback = async (title: string, message: string, variant: 'warning' | 'error') => {
+    const choice = await showDialog({
+      title, message, variant, actions: [{ key: 'cancel', label: 'Annuler', tone: 'secondary' }, { key: 'local', label: 'Enregistrer dans l’appli' }],
+    });
+    if (choice === 'local') await addLocal();
   };
 
   const addWave = async () => {
-    if (!(await confirmDuplicate())) return;
+    if (!initialized || !(await confirmDuplicate())) return;
 
     // Pas encore de destination : proposer le choix si des agendas existent.
     if (!dest && perm === 'granted' && calendars.length > 0) return setMenuOpen(true);
@@ -428,31 +437,23 @@ function Main() {
     try {
       if (dest?.kind === 'calendar') {
         if (perm !== 'granted' && !(await requestCalendarAccess())) {
-          return Alert.alert(
-            "Pas d'accès à l'agenda",
-            "Voulez-vous enregistrer la vague dans l'appli uniquement ? Vous pourrez l'exporter en .ics.",
-            [
-              { text: 'Annuler', style: 'cancel' },
-              { text: "Enregistrer dans l'appli", onPress: addLocal },
-            ],
+          return await confirmLocalFallback(
+            "Pas d’accès à l’agenda", "Voulez-vous enregistrer la vague dans l’appli uniquement ? Vous pourrez l’exporter en .ics.", 'warning',
           );
         }
         try {
-          await addToCalendar(dest);
+          await createWave(dest);
         } catch (e) {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-          Alert.alert(
-            "Impossible d'écrire dans l'agenda",
-            `${(e as Error)?.message ?? e}\n\nEnregistrer la vague dans l'appli uniquement (exportable en .ics) ?`,
-            [
-              { text: 'Annuler', style: 'cancel' },
-              { text: "Enregistrer dans l'appli", onPress: addLocal },
-            ],
+          await confirmLocalFallback(
+            "Impossible d’écrire dans l’agenda", `${(e as Error)?.message ?? e}\n\nEnregistrer la vague dans l’appli uniquement ?`, 'error',
           );
         }
       } else {
         await addLocal();
       }
+    } catch (error) {
+      showStorageError(error);
     } finally {
       setBusy(false);
     }
@@ -469,31 +470,34 @@ function Main() {
     });
   };
 
-  const drop = async (w: Wave, alsoCalendar: boolean) => {
-    await removeReminders(w);
-    if (alsoCalendar) await deleteEvents(w.events.map((e) => e.eventId));
+  const drop = async (waveId: string, alsoCalendar: boolean) => {
+    const result = await withStorage(async (store) => {
+      const history = await readHistory(store);
+      const wave = history.find((w) => w.id === waveId);
+      if (!wave) return { history, status: 'ok' } as const;
+      if (alsoCalendar) await deleteEvents(wave.events.map((e) => e.eventId));
+      const remaining = await writeHistory(store, history.filter((w) => w.id !== waveId));
+      return rearmRemindersIn(store, remaining, false);
+    });
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setHistory(await saveHistory(historyRef.current.filter((x) => x.id !== w.id)));
+    applyReminderResult(result);
   };
 
-  const removeWave = (w: Wave) => {
+  const removeWave = async (w: Wave) => {
     const inCal = w.destination === 'calendar' && w.events.length > 0 && w.sync !== 'missing';
-    Alert.alert(
-      `Supprimer le lot du ${formatDay(w.j0)} ?`,
-      inCal
-        ? "Les rappels de l'appli seront annulés. Supprimer aussi les 4 événements de l'agenda ?"
-        : "Les rappels de l'appli seront annulés." +
-            (w.exportedAt ? ' Les événements déjà importés via .ics restent dans votre agenda.' : ''),
-      [
-        { text: 'Annuler', style: 'cancel' },
-        ...(inCal ? [{ text: "Garder dans l'agenda", onPress: () => drop(w, false) }] : []),
-        {
-          text: inCal ? "Supprimer de l'agenda" : 'Supprimer',
-          style: 'destructive' as const,
-          onPress: () => drop(w, inCal),
-        },
+    const choice = await showDialog({
+      title: `Supprimer le lot du ${formatDay(w.j0)} ?`, variant: 'destructive',
+      message: inCal
+        ? `Les rappels de l’appli seront annulés. Supprimer aussi les événements de l’agenda (${w.events.length}) ?`
+        : 'Les rappels de l’appli seront annulés.' +
+          (w.exportedAt || w.events.length ? ' Les événements déjà écrits ou importés restent dans votre agenda.' : ''),
+      actions: [
+        { key: 'cancel', label: 'Annuler', tone: 'secondary' },
+        ...(inCal ? [{ key: 'keep', label: 'Garder dans l’agenda', tone: 'secondary' as const }] : []),
+        { key: 'delete', label: inCal ? 'Supprimer de l’agenda' : 'Supprimer', tone: 'destructive' },
       ],
-    );
+    });
+    if (choice === 'delete' || choice === 'keep') await drop(w.id, choice === 'delete' && inCal);
   };
 
   // ---- Date ------------------------------------------------------------------------
@@ -582,7 +586,7 @@ function Main() {
             mode="time"
             is24Hour
             display="default"
-            onChange={onTimePicked}
+            onChange={(e, d) => onTimePicked(e, d).catch(showStorageError)}
           />
         )}
 
@@ -618,7 +622,7 @@ function Main() {
         {/* Bouton principal */}
         <Pressable
           onPress={addWave}
-          disabled={busy}
+          disabled={busy || !initialized}
           style={({ pressed }) => [s.primary, (pressed || busy) && s.primaryPressed]}
           accessibilityRole="button"
         >
@@ -641,7 +645,7 @@ function Main() {
 
         {!notifOk && (
           <Pressable
-            onPress={enableNotifications}
+            onPress={() => enableNotifications().catch(showStorageError)}
             style={s.notifWarn}
           >
             <Icon name="bell-off-outline" size={22} color={C.warnText} />
@@ -671,7 +675,7 @@ function Main() {
                 expanded={expanded.has(w.id)}
                 onToggle={() => toggle(w.id)}
                 onExport={() => exportWaves([w])}
-                onDelete={() => removeWave(w)}
+                onDelete={() => removeWave(w).catch(showStorageError)}
               />
             </View>
           ))
@@ -684,7 +688,7 @@ function Main() {
         onClose={() => setSpeciesOpen(false)}
         onSelect={(sp: Species) => {
           setSpeciesId(sp.id);
-          saveLastSpecies(sp.id);
+          saveLastSpecies(sp.id).catch(showStorageError);
           setSpeciesOpen(false);
           Haptics.selectionAsync();
         }}
@@ -721,7 +725,9 @@ function Main() {
         calendars={calendars}
         destination={dest}
         waveCount={history.length}
-        onChoose={onChoose}
+        restoredPending={history.filter((wave) => wave.restored && wave.destination === 'local').length}
+        onCalendarTransfer={setHistory}
+        onChoose={(d) => onChoose(d).catch(showStorageError)}
         onAskPermission={onAskPermission}
         onAddAccount={onAddAccount}
         onExport={() => {
@@ -729,9 +735,9 @@ function Main() {
           exportWaves(history);
         }}
         reminderMinutes={defaultMin}
-        onReminderChange={onDefaultChange}
-        keepAliveOn={keepAliveOn}
-        onKeepAlive={onKeepAlive}
+        onReminderChange={(m) => onDefaultChange(m).catch(showStorageError)}
+        keepAliveOn={keepAliveOn ?? false}
+        onKeepAlive={(on) => onKeepAlive(on).catch(showStorageError)}
         batteryOk={batteryOk}
         onBattery={() => {
           if (!requestIgnoreBatteryOptimizations()) openSettings("L'arrière-plan");
@@ -740,15 +746,23 @@ function Main() {
         onAutostart={openAutostartSettings}
         onTest={async () => {
           const ok = await scheduleTestNotification();
-          Alert.alert(
-            ok ? 'Notification d’essai dans 1 minute' : 'Notifications désactivées',
-            ok
-              ? 'Fermez Eier comme d’habitude (applis récentes, écran verrouillé…). Si la notification « Test Eier réussi » arrive, les rappels fonctionnent appli fermée.'
+          void showDialog({
+            title: ok ? 'Notification d’essai dans 1 minute' : 'Notifications désactivées',
+            variant: ok ? 'info' : 'warning',
+            message: ok
+              ? 'Fermez Eier comme d’habitude. Si la notification « Test Eier réussi » arrive, les rappels fonctionnent appli fermée.'
               : 'Autorisez d’abord les notifications d’Eier.',
-          );
+          });
         }}
         notificationsOn={notifOk}
-        onEnableNotifications={enableNotifications}
+        onEnableNotifications={() => enableNotifications().catch(showStorageError)}
+        onRestored={onRestored}
+        reminderStatus={reminderStatus}
+        onRetryReminders={async () => {
+          const result = await rearmReminders();
+          applyReminderResult(result);
+          return result.status;
+        }}
       />
     </SafeAreaView>
   );

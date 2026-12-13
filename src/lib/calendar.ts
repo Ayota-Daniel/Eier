@@ -16,7 +16,7 @@ import {
   eventDescription,
   planWave,
 } from './stages';
-import type { Species } from './species';
+import type { Species, StageKey } from './species';
 
 export type CalendarOption = {
   id: string;
@@ -92,6 +92,7 @@ export async function addWaveToCalendar(
   j0: Day,
   species: Species,
   reminderMinutes: number,
+  only?: { stageKey: StageKey; marker: string },
 ): Promise<CreatedEvent[]> {
   const calendar = await ExpoCalendar.get(calendarId);
   const created: CreatedEvent[] = [];
@@ -99,10 +100,11 @@ export async function addWaveToCalendar(
 
   try {
     for (const ev of planWave(j0, species)) {
+      if (only && ev.stage.key !== only.stageKey) continue;
       const bounds = allDayBounds(ev.day);
       const obj = await calendar.createEvent({
         title: ev.title,
-        notes: eventDescription(ev.stage, j0, species),
+        notes: eventDescription(ev.stage, j0, species) + (only ? `\n\n${only.marker}` : ''),
         allDay: true,
         ...bounds,
         // Pour un événement journée entière, le décalage est compté depuis
@@ -113,7 +115,7 @@ export async function addWaveToCalendar(
       created.push({ stageKey: ev.stage.key, eventId: obj.id });
     }
   } catch (e) {
-    for (const obj of createdObjs) {
+    for (const obj of only ? [] : createdObjs) {
       try {
         await obj.delete();
       } catch {
@@ -123,6 +125,31 @@ export async function addWaveToCalendar(
     throw e;
   }
   return created;
+}
+
+/** Le marqueur est écrit avec l’événement. Il est donc vérifiable après une interruption JS. */
+export async function findMarkedEvent(calendarId: string, day: Day, marker: string): Promise<string | null | 'ambiguous'> {
+  const calendar = await ExpoCalendar.get(calendarId);
+  const { startDate, endDate } = allDayBounds(day);
+  const margin = 2 * 24 * 60 * 60 * 1000;
+  const events = await calendar.listEvents(new Date(startDate.getTime() - margin), new Date(endDate.getTime() + margin));
+  const matches = events.filter((ev) => ev.notes?.split(/\r?\n/).includes(marker));
+  if (!matches.length) return null;
+  const [event] = matches;
+  return matches.length === 1 && event.id && event.allDay && new Date(event.startDate).getTime() === startDate.getTime()
+    ? event.id : 'ambiguous';
+}
+
+export async function verifyCalendarEvent(id: string, calendarId: string, reminderMinutes: number): Promise<void> {
+  const event = await ExpoCalendarEvent.get(id);
+  if (event.id !== id || event.calendarId !== calendarId) throw new Error('Événement d’agenda introuvable.');
+  if (!event.alarms?.some((alarm) => alarm.relativeOffset === reminderMinutes)) {
+    await event.update({ alarms: [{ relativeOffset: reminderMinutes }] });
+    const updated = await ExpoCalendarEvent.get(id);
+    if (!updated.alarms?.some((alarm) => alarm.relativeOffset === reminderMinutes)) {
+      throw new Error('Le rappel d’agenda n’a pas pu être vérifié.');
+    }
+  }
 }
 
 /**

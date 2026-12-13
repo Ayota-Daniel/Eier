@@ -1,0 +1,118 @@
+export const KEYS = {
+  history: 'eier.history.v1',
+  destination: 'eier.calendar.v1',
+  species: 'eier.species.v1',
+  reminder: 'eier.reminder.v1',
+  theme: 'eier.theme.v1',
+  keepAlive: 'eier.keepalive.v1',
+  lastExit: 'eier.lastexit.v1',
+  lastBackup: 'eier.backup.exported.v1',
+  journal: 'eier.backup.recovery.v1',
+} as const;
+
+const RESTORE_KEYS = [KEYS.history, KEYS.destination, KEYS.species, KEYS.reminder, KEYS.theme] as const;
+const MAX_JOURNAL_BYTES = 1536 * 1024;
+
+export type KeyValueStore = {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+  removeItem(key: string): Promise<void>;
+};
+export type Snapshot = Record<(typeof RESTORE_KEYS)[number], string | null>;
+type Journal = { version: 1; state: 'pending' | 'committed' | 'rolledBack'; createdAt: string; before: Snapshot };
+
+export class RecoveryError extends Error {}
+
+export async function readSnapshot(store: KeyValueStore): Promise<Snapshot> {
+  const entries = await Promise.all(RESTORE_KEYS.map(async (key) => [key, await store.getItem(key)] as const));
+  return Object.fromEntries(entries) as Snapshot;
+}
+
+async function writeSnapshot(store: KeyValueStore, snapshot: Snapshot): Promise<void> {
+  for (const key of RESTORE_KEYS) {
+    const value = snapshot[key];
+    if (value === null) await store.removeItem(key);
+    else await store.setItem(key, value);
+  }
+  const saved = await readSnapshot(store);
+  if (RESTORE_KEYS.some((key) => saved[key] !== snapshot[key])) throw new Error('Données relues différentes.');
+}
+
+export async function readRecoveryPoint(store: KeyValueStore): Promise<Journal | null> {
+  const content = await store.getItem(KEYS.journal);
+  if (content === null) return null;
+  try {
+    const journal = JSON.parse(content) as Journal;
+    if (journal.version === 1 && ['pending', 'committed', 'rolledBack'].includes(journal.state) &&
+      typeof journal.createdAt === 'string' && Number.isFinite(Date.parse(journal.createdAt)) && journal.before &&
+      RESTORE_KEYS.every((key) => Object.hasOwn(journal.before, key) && (journal.before[key] === null || typeof journal.before[key] === 'string'))) {
+      return journal;
+    }
+  } catch {
+    // Un journal illisible bloque les écritures jusqu’à récupération.
+  }
+  throw new RecoveryError('Le point de récupération est illisible. Les écritures ont été suspendues pour protéger vos données.');
+}
+
+async function rollback(store: KeyValueStore, journal: Journal): Promise<void> {
+  try {
+    await writeSnapshot(store, journal.before);
+    await store.setItem(KEYS.journal, JSON.stringify({ ...journal, state: 'rolledBack' }));
+  } catch {
+    throw new RecoveryError('Le point de récupération est conservé. Rouvrez Eier pour réessayer la récupération.');
+  }
+}
+
+/** Même file pour React et TaskManager dans le ReactHost Android. */
+export function createPersistence(store: KeyValueStore) {
+  let queue: Promise<unknown> = Promise.resolve();
+  let checked = false;
+  return function withStorage<T>(operation: (store: KeyValueStore) => Promise<T>): Promise<T> {
+    const run = queue.then(async () => {
+      try {
+        if (!checked) {
+          const journal = await readRecoveryPoint(store);
+          if (journal?.state === 'pending') await rollback(store, journal);
+          checked = true;
+        }
+        return await operation(store);
+      } catch (error) {
+        checked = false;
+        throw error;
+      }
+    });
+    queue = run.catch(() => undefined);
+    return run;
+  };
+}
+
+/** À appeler dans withStorage après validation et confirmation. Le marqueur est le point de commit. */
+export async function replaceSnapshot(store: KeyValueStore, before: Snapshot, after: Snapshot): Promise<void> {
+  const journal: Journal = { version: 1, state: 'pending', createdAt: new Date().toISOString(), before };
+  const pending = JSON.stringify(journal);
+  if (new TextEncoder().encode(pending).length > MAX_JOURNAL_BYTES) {
+    throw new RecoveryError('L’historique actuel est trop volumineux pour créer un point de récupération.');
+  }
+  try {
+    await store.setItem(KEYS.journal, pending);
+    if (await store.getItem(KEYS.journal) !== pending) throw new Error('Point de récupération non vérifié.');
+  } catch {
+    throw new RecoveryError('Impossible de vérifier le point de récupération. Le remplacement n’a pas commencé.');
+  }
+  try {
+    await writeSnapshot(store, after);
+    await store.setItem(KEYS.journal, JSON.stringify({ ...journal, state: 'committed' }));
+  } catch {
+    // Une écriture native peut avoir abouti malgré un échec de sa réponse JS.
+    let saved: Journal | null;
+    try {
+      saved = await readRecoveryPoint(store);
+    } catch {
+      throw new RecoveryError('Impossible de vérifier le remplacement. Rouvrez Eier pour reprendre la récupération.');
+    }
+    if (saved?.state === 'committed') return;
+    if (saved?.state !== 'pending') throw new RecoveryError('Le point de récupération est indisponible.');
+    await rollback(store, saved);
+    throw new RecoveryError('La restauration a échoué. Les données précédentes ont été récupérées.');
+  }
+}
