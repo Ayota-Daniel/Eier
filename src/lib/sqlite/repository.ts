@@ -1,9 +1,15 @@
 import type { Intent } from '../calendarTransfer';
-import { KEYS, readSnapshot, type Journal, type KeyValueStore, type Snapshot } from '../persistenceCore';
+import { expo } from '../../../app.json';
+import { toBackupData } from '../backupData';
+import { estimateBackupBytes } from '../backupFormat';
+import { BACKUP_GROWTH_BYTES } from '../backupSize';
+import { KEYS, readSnapshot, type Journal, type KeyValueStore } from '../persistenceCore';
 import { dayKey } from '../stages';
 import { decodeHistory, sortWaves } from '../storage';
+import { trackingToday, validateTracking } from '../tracking';
 import { inTransaction, type BindValue, type SqlConnection } from './schema';
 import { dayFromKey, readWaves, writeWaves } from './waves';
+import { createTrackingRepository } from './tracking';
 
 // Les clés M0 sont un adaptateur de lecture pour les snapshots de récupération. En
 // SQLite les préférences et métadonnées ont des colonnes typées et des responsabilités distinctes.
@@ -27,6 +33,13 @@ export function canonicalJson(value: unknown): string {
 }
 
 export function createRepository(db: SqlConnection) {
+  async function checkGrowth() {
+    const data = toBackupData(await readSnapshot(store));
+    if (estimateBackupBytes(data, expo.version) > BACKUP_GROWTH_BYTES) {
+      throw new Error('L’historique approche la limite de sauvegarde de 4 Mio. Ce changement augmenterait sa taille.');
+    }
+  }
+  const tracking = createTrackingRepository(db, checkGrowth);
   async function getItem(key: string): Promise<string | null> {
     if (key === KEYS.history) return JSON.stringify(await readWaves(db));
     if (key === KEYS.journal) {
@@ -79,19 +92,35 @@ export function createRepository(db: SqlConnection) {
 
   const store: KeyValueStore = {
     getItem,
+    tracking,
     readWaves: () => readWaves(db),
-    saveWaves: (waves) => inTransaction(db, () => writeWaves(db, sortWaves(waves))),
+    saveWaves: (waves) => inTransaction(db, async () => {
+      const previous = await db.getFirstAsync<{ count: number }>('SELECT count(*) AS count FROM incubation_waves');
+      await writeWaves(db, sortWaves(waves));
+      if (previous && waves.length > previous.count) await checkGrowth();
+    }),
     setItem: (key, value) => inTransaction(db, () => write(key, value)),
     removeItem: (key) => inTransaction(db, () => write(key, null)),
     commitReplacement: (before, after) => inTransaction(db, async () => {
       const current = await readSnapshot(store);
       if (canonicalJson(current) !== canonicalJson(before)) throw new Error('Les données ont changé. Ouvrez un nouvel aperçu.');
-      const journal: Journal = { version: 1, state: 'committed', createdAt: new Date().toISOString(), before };
+      const journal: Journal = { version: 3, state: 'committed', createdAt: new Date().toISOString(), before };
       await write(KEYS.journal, JSON.stringify(journal));
       // La destination du téléphone ne figure pas parmi les écritures d'une restauration.
-      for (const key of [KEYS.history, KEYS.species, KEYS.reminder, KEYS.theme]) await write(key, after[key as keyof Snapshot]);
+      const restored = decodeHistory(after[KEYS.history]);
+      const waveById = new Map(restored.map((wave) => [wave.id, wave]));
+      const today = trackingToday();
+      for (const group of after.tracking ?? []) {
+        const wave = waveById.get(group.waveId);
+        if (!wave) throw new Error('Une entrée du suivi ne correspond à aucune vague.');
+        validateTracking({ initialEggCount: wave.initialEggCount ?? null, ...group }, { j0: wave.key, today });
+      }
+      await writeWaves(db, restored, true);
+      await tracking.replaceAll(after.tracking ?? []);
+      for (const key of [KEYS.species, KEYS.reminder, KEYS.theme] as const) await write(key, after[key]);
       const saved = await readSnapshot(store);
-      if (canonicalJson(decodeHistory(saved[KEYS.history])) !== canonicalJson(decodeHistory(after[KEYS.history])) ||
+      if (canonicalJson(decodeHistory(saved[KEYS.history])) !== canonicalJson(restored) ||
+          canonicalJson(saved.tracking ?? []) !== canonicalJson(after.tracking ?? []) ||
           ([KEYS.destination, KEYS.species, KEYS.reminder, KEYS.theme] as const).some((key) => saved[key] !== after[key])) {
         throw new Error('La restauration n’a pas pu être vérifiée. Les données précédentes ont été conservées.');
       }

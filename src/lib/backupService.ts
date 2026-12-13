@@ -1,7 +1,7 @@
 import { Directory, File, FileMode } from 'expo-file-system';
 import { expo } from '../../app.json';
 import { toBackupData, prepareRestore, restoreConfirmedData, type RestorePreview } from './backupData';
-import { BackupError, checkBackupSize, deserializeBackup, MAX_BACKUP_BYTES, serializeBackup, type PortablePreferences } from './backupFormat';
+import { BackupError, checkBackupSize, deserializeBackup, estimateBackupBytes, MAX_BACKUP_BYTES, serializeBackup, type PortablePreferences } from './backupFormat';
 import { withStorage } from './persistence';
 import { KEYS, readRecoveryPoint, readSnapshot } from './persistenceCore';
 import type { Wave } from './storage';
@@ -19,6 +19,7 @@ export async function getBackupInfo() {
   return withStorage(async (store) => ({
     lastExport: await store.getItem(KEYS.lastBackup),
     recoveryAt: (await readRecoveryPoint(store))?.createdAt ?? null,
+    size: estimateBackupBytes(toBackupData(await readSnapshot(store)), expo.version),
   }));
 }
 
@@ -26,7 +27,7 @@ export async function exportBackup(recovery = false): Promise<{ date: string; re
   const contents = await withStorage(async (store) => {
     const point = recovery ? await readRecoveryPoint(store) : null;
     if (recovery && !point) throw new BackupError('Aucun point de récupération disponible.');
-    const backup = toBackupData(point?.before ?? await readSnapshot(store));
+    const backup = toBackupData(point?.before ?? await readSnapshot(store), point?.version === 2);
     return serializeBackup(backup, expo.version, point?.createdAt);
   });
   let directory: Directory;
@@ -55,12 +56,24 @@ export async function exportBackup(recovery = false): Promise<{ date: string; re
 async function readBackupFile(file: File): Promise<string> {
   checkBackupSize(file.size);
   const handle = file.open(FileMode.ReadOnly);
-  let bytes: Uint8Array;
+  const chunks: Uint8Array[] = [];
+  let total = 0;
   try {
-    bytes = await handle.readBytes(MAX_BACKUP_BYTES + 1);
-    checkBackupSize(bytes.length);
+    for (;;) {
+      const chunk = await handle.readBytes(Math.min(256 * 1024, MAX_BACKUP_BYTES + 1 - total));
+      if (!chunk.length) break;
+      total += chunk.length;
+      checkBackupSize(total);
+      chunks.push(chunk);
+    }
   } finally {
     handle.close();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
   }
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }

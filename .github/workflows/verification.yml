@@ -32,7 +32,7 @@ jobs:
       - name: Installer les dépendances (package-lock.json)
         run: npm ci
 
-      - name: Tests métier et transactions sur SQLite (Node.js)
+      - name: Tests métier, suivi des vagues et migrations sur SQLite (Node.js)
         run: npm test
 
       - name: Typecheck (tsc)

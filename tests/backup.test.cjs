@@ -59,6 +59,7 @@ const { reconcileReminders } = require('../src/lib/reminderPlan');
 const { previewCalendarTransfer, transferRestoredWaves } = require('../src/lib/calendarTransfer');
 const { createDialogController, DIALOG_VARIANTS } = require('../src/lib/dialog');
 const { LIGHT, DARK } = require('../src/theme');
+const { emptyTracking } = require('../src/lib/tracking');
 after(() => {
   require.extensions['.ts'] = previousTsLoader;
   Module._load = load;
@@ -67,6 +68,7 @@ after(() => {
 const date = '2026-12-12T12:15:00.000Z';
 const prefs = { appearance: 'dark', defaultReminderMinutes: 0, lastSpeciesId: 'caille-japonaise' };
 const hen = {
+  ...emptyTracking(),
   id: 'm0-poule-1', j0: { year: 2028, month: 2, day: 29 }, speciesId: 'poule',
   days: { mirage1: 7, mirage2: 14, eclosoir: 18, eclosion: 21 },
   reminderMinutes: 385, addedAt: date, exportedAt: date,
@@ -83,7 +85,14 @@ const proposed = fromBackupData(data, null);
 
 function inputFile(contents) {
   const bytes = new TextEncoder().encode(contents);
-  return { size: bytes.length, open: () => ({ readBytes: async (max) => bytes.slice(0, max), close() {} }) };
+  return { size: bytes.length, open: () => {
+    let offset = 0;
+    return { async readBytes(max) {
+      const part = bytes.slice(offset, offset + max);
+      offset += part.length;
+      return part;
+    }, close() {} };
+  } };
 }
 
 beforeEach(() => {
@@ -98,7 +107,7 @@ test('export vide, aller-retour et préservation exacte des champs métier', () 
   assert.deepEqual(deserializeBackup(serializeBackup(empty, '1.4.3', date)).data, empty);
   assert.deepEqual(backup.data, data);
   assert.equal(backup.backupVersion, BACKUP_VERSION);
-  assert.equal(backup.dataModelVersion, 1);
+  assert.equal(backup.dataModelVersion, 3);
   assert.equal(backup.appVersion, '1.4.3');
   assert.equal(backup.createdAt, date);
   const example = fs.readFileSync(require.resolve('../docs/exemple-sauvegarde.eier.json'), 'utf8');
@@ -108,6 +117,8 @@ test('export vide, aller-retour et préservation exacte des champs métier', () 
 test('migrations du format et des vagues locales anciennes', () => {
   const v1 = JSON.parse(source);
   v1.backupVersion = 1;
+  v1.dataModelVersion = 1;
+  v1.data.waves = v1.data.waves.map(({ initialEggCount, assessments, discards, observations, ...legacy }) => legacy);
   delete v1.data.waves[1].reminderMinutes;
   assert.deepEqual(deserializeBackup(JSON.stringify(v1)), backup);
   const raw = JSON.stringify([
@@ -131,8 +142,8 @@ test('rejet des fichiers corrompus, futurs, invalides, incohérents et volumineu
   };
   assert.throws(() => deserializeBackup('{'), /incomplet/);
   assert.throws(() => deserializeBackup('{}'), /pas une sauvegarde/);
-  assert.throws(() => deserializeBackup(' '.repeat(MAX_BACKUP_BYTES + 1)), /512 Kio/);
-  assert.throws(() => deserializeBackup('é'.repeat(MAX_BACKUP_BYTES / 2 + 1)), /512 Kio/);
+  assert.throws(() => deserializeBackup(' '.repeat(MAX_BACKUP_BYTES + 1)), /4 Mio/);
+  assert.throws(() => deserializeBackup('é'.repeat(MAX_BACKUP_BYTES / 2 + 1)), /4 Mio/);
   reject((b) => { b.backupVersion = 99; }, /incompatible/);
   reject((b) => { b.dataModelVersion = 99; }, /incompatible/);
   reject((b) => { delete b.data.waves[0].id; }, /identifiant/);
@@ -176,7 +187,9 @@ test('lecture invalidante, aperçu et annulation laissent toutes les données in
   picker.file = async () => { throw new Error('Caused by: File picking was cancelled by the user'); };
   assert.equal(await previewBackup(), null);
   picker.file = async () => ({ size: MAX_BACKUP_BYTES + 1, open: () => assert.fail('Fichier volumineux ouvert') });
-  await assert.rejects(previewBackup(), /512 Kio/);
+  await assert.rejects(previewBackup(), /4 Mio/);
+  picker.file = async () => ({ ...inputFile(' '.repeat(MAX_BACKUP_BYTES + 1)), size: 0 });
+  await assert.rejects(previewBackup(), /4 Mio/);
   picker.file = async () => ({ size: 0, open: () => ({ readBytes: async () => { throw new Error(); }, close() {} }) });
   await assert.rejects(previewBackup(), /Impossible de lire/);
   picker.file = async () => inputFile(source);

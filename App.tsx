@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
+  Keyboard,
   LayoutAnimation,
   Linking,
   Platform,
@@ -91,11 +92,12 @@ import { SpeciesCard, SpeciesSheet } from './src/components/SpeciesPicker';
 import { DEFAULT_SPECIES_ID, Species, getSpecies, shortName, speciesForWave } from './src/lib/species';
 import { WaveCard } from './src/components/WaveCard';
 import { AddedSheet } from './src/components/AddedSheet';
-import { Text } from './src/components/ui';
+import { Text, TextInput } from './src/components/ui';
 import { ThemeProvider, themedStyles, useTheme } from './src/theme';
 import { withStorage } from './src/lib/persistence';
 import type { RestoreResult } from './src/lib/backupService';
 import type { ReminderStatus } from './src/lib/reminderPlan';
+import { parseEggCount } from './src/lib/tracking';
 
 type PermState = 'unknown' | 'granted' | 'denied' | 'blocked';
 
@@ -128,6 +130,7 @@ function Main() {
   /** Heure proposée pour les nouvelles vagues (Réglages) et heure choisie pour la prochaine vague. */
   const [defaultMin, setDefaultMin] = useState(DEFAULT_REMINDER_MINUTES);
   const [waveMin, setWaveMin] = useState(DEFAULT_REMINDER_MINUTES);
+  const [eggCount, setEggCount] = useState('');
   /** Sélecteur d'heure ouvert : pour la prochaine vague, ou pour une vague existante. */
   const [timeEdit, setTimeEdit] = useState<{ waveId: string | null; minutes: number } | null>(null);
   const [keepAliveOn, setKeepAliveOn] = useState<boolean | null>(null);
@@ -136,6 +139,7 @@ function Main() {
   const [history, setHistory] = useState<Wave[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const addingWave = useRef(false);
   const [initialized, setInitialized] = useState(false);
   const [reminderStatus, setReminderStatus] = useState<ReminderStatus>('ok');
   const [appActive, setAppActive] = useState(true);
@@ -377,13 +381,13 @@ function Main() {
     }) === 'add';
   };
 
-  const createWave = async (target: Extract<Destination, { kind: 'calendar' }> | null) => {
+  const createWave = async (target: Extract<Destination, { kind: 'calendar' }> | null, initialEggCount: number | undefined) => {
     const waveId = newWaveId();
     const result = await withStorage(async (store) => {
       const history = await readHistory(store);
       const events = target ? await addWaveToCalendar(target.id, j0, species, waveMin) : [];
       const wave: Wave = {
-        id: waveId, key: dayKey(j0), j0, speciesId: species.id, days: species.days, until: species.until,
+        id: waveId, key: dayKey(j0), j0, speciesId: species.id, days: species.days, until: species.until, initialEggCount,
         reminderMinutes: waveMin, addedAt: new Date().toISOString(),
         destination: target ? 'calendar' : 'local', events, sync: target ? 'pending' : 'local',
       };
@@ -414,47 +418,50 @@ function Main() {
     });
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     applyReminderResult(result);
+    setEggCount('');
     setExpanded(new Set([waveId]));
     setAdded(result.history.find((w) => w.id === waveId) ?? null);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
   };
 
-  const addLocal = () => createWave(null);
-  const confirmLocalFallback = async (title: string, message: string, variant: 'warning' | 'error') => {
+  const confirmLocalFallback = async (title: string, message: string, variant: 'warning' | 'error', count: number | undefined) => {
     const choice = await showDialog({
       title, message, variant, actions: [{ key: 'cancel', label: 'Annuler', tone: 'secondary' }, { key: 'local', label: 'Enregistrer dans l’appli' }],
     });
-    if (choice === 'local') await addLocal();
+    if (choice === 'local') await createWave(null, count);
   };
 
   const addWave = async () => {
-    if (!initialized || !(await confirmDuplicate())) return;
-
-    // Pas encore de destination : proposer le choix si des agendas existent.
-    if (!dest && perm === 'granted' && calendars.length > 0) return setMenuOpen(true);
-
+    if (!initialized || addingWave.current) return;
+    Keyboard.dismiss();
+    addingWave.current = true;
     setBusy(true);
     try {
+      const count = eggCount.trim() ? parseEggCount(eggCount, 1) : undefined;
+      if (!(await confirmDuplicate())) return;
+      // Pas encore de destination : proposer le choix si des agendas existent.
+      if (!dest && perm === 'granted' && calendars.length > 0) return setMenuOpen(true);
       if (dest?.kind === 'calendar') {
         if (perm !== 'granted' && !(await requestCalendarAccess())) {
           return await confirmLocalFallback(
-            "Pas d’accès à l’agenda", "Voulez-vous enregistrer la vague dans l’appli uniquement ? Vous pourrez l’exporter en .ics.", 'warning',
+            "Pas d’accès à l’agenda", "Voulez-vous enregistrer la vague dans l’appli uniquement ? Vous pourrez l’exporter en .ics.", 'warning', count,
           );
         }
         try {
-          await createWave(dest);
+          await createWave(dest, count);
         } catch (e) {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
           await confirmLocalFallback(
-            "Impossible d’écrire dans l’agenda", `${(e as Error)?.message ?? e}\n\nEnregistrer la vague dans l’appli uniquement ?`, 'error',
+            "Impossible d’écrire dans l’agenda", `${(e as Error)?.message ?? e}\n\nEnregistrer la vague dans l’appli uniquement ?`, 'error', count,
           );
         }
       } else {
-        await addLocal();
+        await createWave(null, count);
       }
     } catch (error) {
       showStorageError(error);
     } finally {
+      addingWave.current = false;
       setBusy(false);
     }
   };
@@ -488,8 +495,8 @@ function Main() {
     const choice = await showDialog({
       title: `Supprimer le lot du ${formatDay(w.j0)} ?`, variant: 'destructive',
       message: inCal
-        ? `Les rappels de l’appli seront annulés. Supprimer aussi les événements de l’agenda (${w.events.length}) ?`
-        : 'Les rappels de l’appli seront annulés.' +
+        ? `Le suivi de la vague sera supprimé et ses rappels Eier annulés. Supprimer aussi les événements de l’agenda (${w.events.length}) ?`
+        : 'Le suivi de la vague sera supprimé et ses rappels Eier annulés.' +
           (w.exportedAt || w.events.length ? ' Les événements déjà écrits ou importés restent dans votre agenda.' : ''),
       actions: [
         { key: 'cancel', label: 'Annuler', tone: 'secondary' },
@@ -532,7 +539,7 @@ function Main() {
         </Pressable>
       </View>
 
-      <ScrollView ref={scrollRef} contentContainerStyle={s.scroll}>
+      <ScrollView ref={scrollRef} contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
         {/* Date J0 */}
         <Text style={s.label}>Mise en incubateur (J0)</Text>
         <Pressable
@@ -589,6 +596,12 @@ function Main() {
             onChange={(e, d) => onTimePicked(e, d).catch(showStorageError)}
           />
         )}
+
+        <View style={s.eggCountCard}>
+          <Text style={s.timeLabel}>Nombre d’œufs</Text>
+          <TextInput value={eggCount} onChangeText={setEggCount} editable={!busy} inputMode="numeric"
+            accessibilityLabel="Nombre d’œufs" placeholder="Facultatif" placeholderTextColor={C.muted} style={s.eggCountInput} />
+        </View>
 
         {forceStopAt !== null && (
           <View style={s.stopCard}>
@@ -787,6 +800,8 @@ const useStyles = themedStyles((C) => ({
     minHeight: 72,
   },
   timeLabel: { fontSize: 16, fontWeight: '800', color: C.text },
+  eggCountCard: { backgroundColor: C.card, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 10, gap: 3, marginTop: 10 },
+  eggCountInput: { minHeight: 44, paddingHorizontal: 10, borderWidth: 1, borderColor: C.border, borderRadius: 10, color: C.text, fontSize: 16 },
   timeHint: { fontSize: 13, color: C.muted, marginTop: 1 },
   timePill: { backgroundColor: C.primaryTint, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6 },
   timeValue: { fontSize: 20, fontWeight: '800', color: C.link, fontVariant: ['tabular-nums'] },

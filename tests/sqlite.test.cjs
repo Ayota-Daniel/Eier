@@ -27,6 +27,8 @@ const { decodeDestination, decodeHistory, readHistory, waveReminderMinutes, writ
 const { prepareRestore, restoreConfirmedData, toBackupData, fromBackupData } = require('../src/lib/backupData');
 const { deserializeBackup, serializeBackup } = require('../src/lib/backupFormat');
 const { LEGACY_DAYS_V120 } = require('../src/lib/species');
+const { MIGRATIONS } = require('../src/lib/sqlite/schema');
+const { summarizeTracking, validateTracking, emptyTracking, parseEggCount, DISCARD_CATEGORIES } = require('../src/lib/tracking');
 const { previewCalendarTransfer, transferRestoredWaves } = require('../src/lib/calendarTransfer');
 after(() => {
   require.extensions['.ts'] = previousTsLoader;
@@ -99,10 +101,11 @@ test('SQLite neuf et historique hérité vide, schéma et marqueur persistants',
     const open = f.runtime();
     assert.deepEqual(await open(readHistory), []);
     const query = f.connect();
-    assert.equal((await query.getFirstAsync('PRAGMA user_version')).user_version, 1);
+    assert.equal((await query.getFirstAsync('PRAGMA user_version')).user_version, 3);
     assert.equal((await query.getFirstAsync('SELECT legacy_imported FROM app_metadata')).legacy_imported, 1);
     const tables = await query.getAllAsync("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name");
-    assert.deepEqual(tables.map(({ name }) => name), ['app_metadata', 'app_settings', 'calendar_transfer_intents', 'incubation_waves', 'recovery_checkpoint']);
+    assert.deepEqual(tables.map(({ name }) => name), ['app_metadata', 'app_settings', 'calendar_transfer_intents', 'egg_discard_events',
+      'incubation_waves', 'recovery_checkpoint', 'wave_assessments', 'wave_observations']);
     assert.deepEqual(Object.fromEntries(f.entries), entries);
   }
 });
@@ -344,4 +347,386 @@ test('transfert calendrier interrompu puis repris avec nouvelle connexion SQLite
   assert.equal(devices.get('événement préexistant'), '42');
   assert.equal((await open((store) => previewCalendarTransfer(store, port, today))).state, 'empty');
   assert.equal(await open((store) => store.getItem(KEYS.transfer)), '[]');
+});
+
+test('schéma 1 → 3 sur SQLite existant, rollback d’un DDL incomplet et reprise', async (t) => {
+  const f = fixture(t);
+  const old = f.connect();
+  await old.execAsync(MIGRATIONS[0]);
+  await old.execAsync('PRAGMA user_version = 1');
+  await old.runAsync('UPDATE app_metadata SET legacy_imported = 1');
+  await old.runAsync(`INSERT INTO incubation_waves (id,j0,species_id,days,added_at,destination,events,notification_ids,reminder_minutes,sync_state,position)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`, linked.id, linked.key, linked.speciesId, JSON.stringify(linked.days), linked.addedAt,
+    linked.destination, JSON.stringify(linked.events), JSON.stringify(linked.notificationIds), linked.reminderMinutes, linked.sync, 0);
+  await old.execAsync('CREATE TABLE wave_observations (blocker INTEGER)');
+  f.failReadWith(wrong);
+  await assert.rejects(f.runtime()(wrong), /Impossible d’ouvrir/);
+  assert.equal((await old.getFirstAsync('PRAGMA user_version')).user_version, 1);
+  assert.ok(!(await old.getAllAsync('PRAGMA table_info(incubation_waves)')).some((column) => column.name === 'initial_egg_count'));
+  assert.equal(await old.getFirstAsync("SELECT name FROM sqlite_schema WHERE name='wave_assessments'"), null);
+  await old.execAsync('DROP TABLE wave_observations');
+  await f.runtime()(async (store) => {
+    const [wave] = await readHistory(store);
+    assert.deepEqual(wave.events, linked.events);
+    assert.deepEqual(wave.notificationIds, linked.notificationIds);
+    assert.equal(wave.reminderMinutes, linked.reminderMinutes);
+    assert.deepEqual(await store.tracking.load(linked.id), emptyTracking());
+  });
+  assert.equal((await old.getFirstAsync('PRAGMA user_version')).user_version, 3);
+  assert.equal((await old.getFirstAsync('SELECT initial_egg_count FROM incubation_waves')).initial_egg_count, null);
+});
+
+const mirage1 = (count, day = '2026-12-13') => ({
+  kind: 'assessment', value: { stage: 'mirage1', occurredAt: day, qualifyingCount: count, note: 'Saisie après le jour prévu' },
+});
+const mirage2 = (count) => ({
+  kind: 'assessment', value: { stage: 'mirage2', occurredAt: '2026-12-13', qualifyingCount: count, note: null },
+});
+const excluded = (stage, quantity, category = 'damaged', note = null, overlap = 0, day = '2026-12-13') => ({
+  kind: 'discard', value: { stage, category, quantity, occurredAt: day, note,
+    qualifiedDiscardCount: stage === 'mirage1' || stage === 'mirage2' ? overlap : null },
+});
+const observed = (occurredAt, content, stage = null) => ({ kind: 'observation', value: { occurredAt, content, stage } });
+const then = '2026-12-13T07:25:00.000Z';
+const later = '2026-12-13T09:00:00.000Z';
+
+test('quantités facultatives, mirages tardifs et résultat nul confirmé sans inventer le Mirage 1', async (t) => {
+  const f = fixture(t, { [KEYS.history]: history([quail]) });
+  const access = f.runtime();
+  assert.equal(parseEggCount(' 100 ', 1), 100);
+  assert.equal(parseEggCount('0', 0), 0);
+  for (const raw of ['-2', '1.5', '0', '', '1e2']) assert.throws(() => parseEggCount(raw, 1));
+  await access(async (store) => {
+    const repo = store.tracking;
+    const save = (change, id, now = then) => repo.change(quail.id, change, id, now);
+    const second = await save(mirage2(7), 'mirage-deux');
+    assert.equal(second.assessments.length, 1);
+    assert.equal(summarizeTracking(second).mirage1.qualifying, null);
+    assert.equal(summarizeTracking(second).mirage2.available, null);
+    assert.equal(summarizeTracking(second).remaining, null);
+    const first = await save(mirage1(0), 'mirage-un');
+    assert.equal(summarizeTracking(first).mirage1.qualifying, 0);
+    for (const count of [0, -1, 2.5, 6]) await assert.rejects(save({ kind: 'quantity', count }, 'unused'));
+    assert.equal((await repo.load(quail.id)).initialEggCount, null);
+    await save({ kind: 'quantity', count: 10 }, 'unused');
+    await assert.rejects(save(mirage2(11), 'unused'), /Mirage 2/);
+    const edited = await save(mirage2(9), 'unused', later);
+    const updated = edited.assessments.find((record) => record.stage === 'mirage2');
+    assert.deepEqual([updated.id, updated.createdAt, updated.updatedAt, updated.qualifyingCount], ['mirage-deux', then, later, 9]);
+    assert.equal(summarizeTracking(edited).remaining, 10);
+    await assert.rejects(save(mirage1(11), 'unused'), /Mirage 1/);
+    await assert.rejects(save(mirage1(1, '2026-02-31'), 'unused'), /date/);
+  });
+});
+
+test('exclusions par étape et catégorie, quantités exactes et refus des corrections incohérentes', async (t) => {
+  const f = fixture(t, { [KEYS.history]: history([quail]) });
+  await f.runtime()(async ({ tracking: repo }) => {
+    let nextId = 0;
+    const save = (change, now = then) => repo.change(quail.id, change, `id-${++nextId}`, now);
+    await save({ kind: 'quantity', count: 100 });
+    await save(mirage1(80));
+    const first = await save(excluded('mirage1', 15, 'unfertilized'));
+    const firstId = first.discards[0].id;
+    const secondStarted = await save(mirage2(75));
+    const firstSummary = summarizeTracking(secondStarted).mirage1;
+    assert.deepEqual([firstSummary.available, firstSummary.qualifying, firstSummary.excluded, firstSummary.unclassified], [100, 80, 15, 5]);
+    assert.equal(summarizeTracking(secondStarted).mirage2.available, 85);
+    const second = await save(excluded('mirage2', 8, 'embryonic_death'));
+    const secondSummary = summarizeTracking(second).mirage2;
+    assert.deepEqual([secondSummary.available, secondSummary.qualifying, secondSummary.excluded, secondSummary.unclassified], [85, 75, 8, 2]);
+    assert.equal(summarizeTracking(second).remaining, 77);
+    await assert.rejects(save({ ...excluded('mirage1', 18, 'unfertilized'), id: firstId }), /Mirage 2/);
+    await assert.rejects(save(excluded('before_mirage1', 7)), /Mirage 1/);
+    await assert.rejects(save(excluded('other', 95)), /quantité initiale/);
+    await assert.rejects(save(excluded('other', 0)), /strictement positif/);
+    await assert.rejects(save(excluded('other', 1, 'other', '  ')), /motif/);
+    assert.deepEqual(await repo.load(quail.id), second);
+    const correction = await save({ ...excluded('mirage1', 14, 'unfertilized'), id: firstId }, later);
+    assert.equal(correction.discards.find((item) => item.id === firstId).updatedAt, later);
+    const removed = await save({ kind: 'deleteDiscard', id: firstId });
+    assert.equal(summarizeTracking(removed).mirage2.available, 100);
+    for (const category of Object.keys(DISCARD_CATEGORIES)) {
+      await save(excluded('after_mirage2', 1, category, category === 'other' ? 'Cassé lors du contrôle' : null));
+    }
+    const last = await repo.load(quail.id);
+    assert.equal(last.discards.length, 9);
+    assert.equal(summarizeTracking(last).remaining, 84);
+  });
+});
+
+test('observations datées, édition, ordre chronologique et suppression en cascade après réouverture', async (t) => {
+  const f = fixture(t, { [KEYS.history]: history([quail]) });
+  const access = f.runtime();
+  await access(async (store) => {
+    await store.tracking.change(quail.id, observed(later, 'Deuxième observation', 'eclosoir'), 'later', then);
+    await store.tracking.change(quail.id, observed(then, 'Première observation'), 'first', then);
+    await store.tracking.change(quail.id, { ...observed(then, 'Texte corrigé'), id: 'first' }, 'unused', later);
+    await store.tracking.change(quail.id, mirage1(1), 'assessment', then);
+    await store.tracking.change(quail.id, excluded('after_mirage2', 1), 'discarded', then);
+  });
+  f.closeAll();
+  await f.runtime()(async (store) => {
+    const state = await store.tracking.load(quail.id);
+    assert.deepEqual(state.observations.map(({ id, content, stage }) => [id, content, stage]),
+      [['first', 'Texte corrigé', null], ['later', 'Deuxième observation', 'eclosoir']]);
+    await assert.rejects(store.tracking.change(quail.id, observed(then, ' '), 'empty', later), /Saisissez/);
+    await store.tracking.change(quail.id, { kind: 'deleteObservation', id: 'first' }, 'unused', later);
+    assert.deepEqual((await store.tracking.load(quail.id)).observations.map((item) => item.id), ['later']);
+    await writeHistory(store, []);
+  });
+  const sql = f.connect();
+  for (const table of ['incubation_waves', 'wave_assessments', 'egg_discard_events', 'wave_observations']) {
+    assert.equal((await sql.getFirstAsync(`SELECT count(*) AS n FROM ${table}`)).n, 0);
+  }
+  await sql.execAsync('PRAGMA foreign_keys = ON');
+  await assert.rejects(sql.runAsync("INSERT INTO wave_observations VALUES ('orphan','absent',NULL,'note','a','b','c')"), /FOREIGN KEY/);
+});
+
+test('écritures de suivi concurrentes et rafraîchissement natif gardent la quantité et les entrées', async (t) => {
+  const f = fixture(t);
+  const front = f.runtime();
+  const back = f.runtime();
+  await front((store) => writeHistory(store, [{ ...linked, initialEggCount: 20 }]));
+  await Promise.all([
+    front((store) => store.tracking.change(linked.id, excluded('before_mirage1', 4), 'first-discard', then)),
+    back(async (store) => {
+      const [wave] = await readHistory(store);
+      await writeHistory(store, [{ ...wave, initialEggCount: undefined, notificationIds: ['refreshed'] }]);
+      await store.tracking.change(linked.id, mirage1(15), 'first-assessment', then);
+    }),
+  ]);
+  const state = await front((store) => store.tracking.load(linked.id));
+  assert.equal(state.initialEggCount, 20);
+  assert.equal(state.discards.length, 1);
+  assert.equal(state.assessments.length, 1);
+  assert.equal(summarizeTracking(state).remaining, 16);
+  assert.deepEqual((await front(readHistory))[0].notificationIds, ['refreshed']);
+});
+
+test('sauvegarde M2 et restauration atomique du suivi, aperçu périmé, point de récupération et fichiers M0R', async (t) => {
+  const f = fixture(t, { ...snapshot, [KEYS.history]: history([linked, quail]) });
+  const open = f.runtime();
+  const exported = await open(async (store) => {
+    await store.tracking.change(linked.id, { kind: 'quantity', count: 100 }, 'unused', then);
+    await store.tracking.change(linked.id, mirage1(80), 'M1', then);
+    await store.tracking.change(linked.id, mirage2(75), 'M2', then);
+    await store.tracking.change(linked.id, excluded('mirage1', 15), 'D1', then);
+    await store.tracking.change(linked.id, observed(then, 'Une observation', 'mirage2'), 'O1', then);
+    return deserializeBackup(serializeBackup(toBackupData(await readSnapshot(store)), '1.4.3', then));
+  });
+  const expected = exported.data.waves.find(({ id }) => id === linked.id);
+  assert.equal(exported.backupVersion, 2);
+  assert.equal(exported.dataModelVersion, 3);
+  assert.equal(exported.data.waves.find(({ id }) => id === quail.id).initialEggCount, null);
+  validateTracking(expected);
+  assert.equal(summarizeTracking(expected).remaining, 85);
+
+  await open(async (store) => {
+    const initial = await readSnapshot(store);
+    const preview = prepareRestore(backup, initial);
+    await store.tracking.change(linked.id, observed(later, 'Nouvelle note'), 'O2', later);
+    const before = await readSnapshot(store);
+    await assert.rejects(restoreConfirmedData(store, preview, before, wrong), /nouvel aperçu/);
+    const currentPreview = prepareRestore(backup, before);
+    f.failRunWith((_name, sql) => { if (sql === 'DELETE FROM wave_observations') throw new Error('remplacement interrompu'); });
+    await assert.rejects(restoreConfirmedData(store, currentPreview, before, wrong), /remplacement interrompu/);
+    assert.deepEqual(await readSnapshot(store), before);
+    assert.equal(await readRecoveryPoint(store), null);
+
+    f.failRunWith(() => {});
+    await restoreConfirmedData(store, currentPreview, before, async (waves) => waves.length);
+    assert.deepEqual(await store.tracking.load(linked.id), emptyTracking());
+    const recovery = await readRecoveryPoint(store);
+    assert.deepEqual(recovery.before, before);
+    assert.equal(recovery.version, 3);
+    assert.equal(toBackupData(recovery.before).waves.find(({ id }) => id === linked.id).observations.length, 2);
+
+    const now = await readSnapshot(store);
+    await restoreConfirmedData(store, prepareRestore(exported, now), now, async (waves) => waves.length);
+    const done = await readSnapshot(store);
+    assert.deepEqual(stable(toBackupData(done)), exported.data);
+    assert.equal(done[KEYS.destination], destination);
+    assert.deepEqual(await store.tracking.load(linked.id), {
+      initialEggCount: expected.initialEggCount, assessments: expected.assessments, discards: expected.discards, observations: expected.observations,
+    });
+    const checkpoint = await readRecoveryPoint(store);
+    assert.equal((await restoreConfirmedData(store, prepareRestore(exported, done), done, wrong)).changed, false);
+    assert.deepEqual(await readRecoveryPoint(store), checkpoint);
+  });
+
+  const corrupt = structuredClone(exported);
+  corrupt.data.waves.find(({ id }) => id === linked.id).discards[0].quantity = 101;
+  assert.throws(() => deserializeBackup(JSON.stringify(corrupt)), /œufs écartés/);
+  const duplicate = structuredClone(exported);
+  duplicate.data.waves.find(({ id }) => id === quail.id).observations = expected.observations;
+  assert.throws(() => deserializeBackup(JSON.stringify(duplicate)), /identifiant du suivi en double/);
+});
+
+test('90 œufs fécondés dont 5 écartés, 15 retraits et 85 restants sur 100 œufs', async (t) => {
+  const f = fixture(t, { [KEYS.history]: history([quail]) });
+  await f.runtime()(async ({ tracking }) => {
+    const save = (change, id) => tracking.change(quail.id, change, id, then);
+    await save({ kind: 'quantity', count: 100 }, 'unused');
+    await save(mirage1(90), 'mirage');
+    const dead = await save(excluded('mirage1', 5, 'embryonic_death', null, 5), 'dead');
+    assert.equal(summarizeTracking(dead).mirage1.qualifying, 90);
+    const complete = await save(excluded('mirage1', 10, 'unfertilized_confirmed', null, null), 'confirmed');
+    const summary = summarizeTracking(complete);
+    assert.deepEqual([summary.totalDiscarded, summary.remaining, summary.mirage1.available], [15, 85, 100]);
+    assert.deepEqual([summary.mirage1.qualifying, summary.mirage1.qualifiedExcluded, summary.mirage1.unclassified], [90, 5, 0]);
+    assert.equal(summary.mirage2.available, 85);
+    await assert.rejects(save({ ...excluded('mirage1', 5, 'embryonic_death', null, 4), id: 'dead' }, 'unused'), /Mirage 1/);
+    await assert.rejects(save({ ...excluded('mirage1', 10, 'unfertilized_confirmed', null, 1), id: 'confirmed' }, 'unused'), /compté/);
+    assert.deepEqual(await tracking.load(quail.id), complete);
+    const unknown = await save({ ...excluded('mirage1', 5, 'embryonic_death', null, null), id: 'dead' }, 'unused');
+    assert.equal(unknown.discards.find((entry) => entry.id === 'dead').qualifiedDiscardCount, null);
+    assert.equal(summarizeTracking(unknown).mirage1.unclassified, null);
+    const clear = await save({ ...excluded('mirage1', 10, 'clear_undetermined', null, null), id: 'confirmed' }, 'unused');
+    assert.equal(clear.discards.find((entry) => entry.id === 'confirmed').category, 'clear_undetermined');
+    assert.equal(summarizeTracking(clear).remaining, 85);
+    await save(mirage2(85), 'second');
+    await assert.rejects(save({ ...excluded('mirage1', 6, 'embryonic_death', null, null), id: 'dead' }, 'unused'), /Mirage 2/);
+  });
+});
+
+const oldLot = { ...linked, key: '2026-11-20', j0: { year: 2026, month: 11, day: 20 }, initialEggCount: 100 };
+
+test('dates réelles, chronologie partielle, retraits du même jour et attribution des moments autres', async (t) => {
+  const f = fixture(t);
+  const open = f.runtime();
+  await open((store) => writeHistory(store, [oldLot]));
+  const timing = { j0: oldLot.key, today: '2026-12-13' };
+  await open(async ({ tracking }) => {
+    const save = (change, id) => tracking.change(oldLot.id, change, id, then);
+    await assert.rejects(save(mirage1(80, '2026-11-19'), 'mirage'), /précède/);
+    await assert.rejects(save(mirage1(80, '2026-12-14'), 'mirage'), /futur/);
+    await assert.rejects(save(excluded('other', 1, 'damaged', null, null, '2026-11-19'), 'prior'), /précède/);
+    await assert.rejects(save(excluded('other', 1, 'damaged', null, null, '2026-12-14'), 'prior'), /futur/);
+    await save(mirage1(90, '2026-11-28'), 'mirage');
+    await assert.rejects(save({ ...mirage2(70), value: { ...mirage2(70).value, occurredAt: '2026-11-27' } }, 'second'), /avant le Mirage 1/);
+    const second = { ...mirage2(70), value: { ...mirage2(70).value, occurredAt: '2026-12-05' } };
+    await save(second, 'second');
+    await assert.rejects(save(excluded('before_mirage1', 2, 'damaged', null, null, '2026-11-29'), 'wrong'), /contredit/);
+    await assert.rejects(save(excluded('mirage1', 2, 'damaged', null, 0, '2026-11-27'), 'wrong'), /contredit/);
+    const early = await save(excluded('other', 3, 'damaged', null, null, '2026-11-21'), 'early');
+    assert.equal(summarizeTracking(early, timing).mirage1.available, 97);
+    const ambiguous = await save(excluded('other', 2, 'damaged', null, null, '2026-11-28'), 'same');
+    assert.equal(summarizeTracking(ambiguous, timing).mirage1.available, null);
+    assert.equal(summarizeTracking(ambiguous, timing).mirage2.available, 95);
+    const clarified = await save({ ...excluded('before_mirage1', 2, 'damaged', null, null, '2026-11-28'), id: 'same' }, 'unused');
+    assert.equal(summarizeTracking(clarified, timing).mirage1.available, 95);
+    assert.equal(summarizeTracking(clarified, timing).mirage1.unclassified, 5);
+    const after = await save(excluded('other', 4, 'damaged', null, null, '2026-12-06'), 'late');
+    assert.equal(summarizeTracking(after, timing).mirage2.available, 95);
+    assert.equal(summarizeTracking(after, timing).remaining, 91);
+    // L’exclusion « avant le Mirage 1 » du 28 interdit de déplacer le mirage au 27.
+    await assert.rejects(save(mirage1(90, '2026-11-27'), 'unused'), /contredit/);
+  });
+});
+
+test('migration SQLite M2, ancien point de récupération et dates historiques mises en doute', async (t) => {
+  const f = fixture(t);
+  const v2 = f.connect();
+  await v2.execAsync(MIGRATIONS[0]);
+  await v2.execAsync(MIGRATIONS[1]);
+  await v2.execAsync('PRAGMA user_version = 2');
+  await v2.runAsync('UPDATE app_metadata SET legacy_imported = 1');
+  await v2.runAsync(`INSERT INTO incubation_waves (id,j0,species_id,days,added_at,destination,events,sync_state,position,initial_egg_count)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`, oldLot.id, oldLot.key, oldLot.speciesId, JSON.stringify(oldLot.days), oldLot.addedAt, 'local', '[]', 'local', 0, 100);
+  await v2.runAsync('INSERT INTO wave_assessments VALUES (?,?,?,?,?,?,?,?)', 'v2-first', oldLot.id, 'mirage1', 90, '2026-11-19', null, then, later);
+  await v2.runAsync('INSERT INTO egg_discard_events VALUES (?,?,?,?,?,?,?,?,?)', 'v2-discard', oldLot.id, 'mirage1', 'unfertilized', 10, '2026-11-19', null, then, later);
+  await v2.execAsync('CREATE TABLE egg_discard_events_v3 (blocker INTEGER)');
+  await assert.rejects(f.runtime()(wrong), /Impossible d’ouvrir/);
+  assert.equal((await v2.getFirstAsync('PRAGMA user_version')).user_version, 2);
+  assert.ok(!(await v2.getAllAsync('PRAGMA table_info(wave_assessments)')).some((column) => column.name === 'legacy_timing'));
+  await v2.execAsync('DROP TABLE egg_discard_events_v3');
+
+  await f.runtime()(async (store) => {
+    const live = await store.tracking.load(oldLot.id);
+    assert.deepEqual(live.assessments.map(({ id, occurredAt, legacyTiming }) => [id, occurredAt, legacyTiming]), [['v2-first', '2026-11-19', true]]);
+    assert.deepEqual(live.discards.map(({ id, category, legacyTiming, qualifiedDiscardCount }) => [id, category, legacyTiming, qualifiedDiscardCount]),
+      [['v2-discard', 'unfertilized', true, null]]);
+    assert.equal(summarizeTracking(live, { j0: oldLot.key, today: '2026-12-13' }).mirage1.available, null);
+
+    const now = await readSnapshot(store);
+    const raw = toBackupData(now);
+    const old = {
+      format: 'app.eier.backup', backupVersion: 2, dataModelVersion: 2, appVersion: '1.4.3', createdAt: then,
+      data: { ...raw, waves: raw.waves.map((wave) => ({
+        ...wave, assessments: wave.assessments.map(({ legacyTiming, ...entry }) => entry),
+        discards: wave.discards.map(({ legacyTiming, qualifiedDiscardCount, ...entry }) => entry),
+      })) },
+    };
+    const previousWave = old.data.waves[0];
+    const previous = { ...now, tracking: [{ waveId: oldLot.id, assessments: previousWave.assessments, discards: previousWave.discards, observations: [] }] };
+    await store.setItem(KEYS.journal, JSON.stringify({ version: 2, state: 'committed', createdAt: then, before: previous }));
+    const point = await readRecoveryPoint(store);
+    const migrated = deserializeBackup(JSON.stringify(old));
+    assert.deepEqual(migrated.data, deserializeBackup(serializeBackup(toBackupData(point.before, point.version === 2), '1.4.3', then)).data);
+    assert.equal(migrated.data.waves[0].discards[0].qualifiedDiscardCount, null);
+    assert.equal((await restoreConfirmedData(store, prepareRestore(migrated, now), now, wrong)).changed, false);
+    assert.equal((await readRecoveryPoint(store)).version, 2);
+
+    const unauthorized = structuredClone(migrated);
+    delete unauthorized.data.waves[0].assessments[0].legacyTiming;
+    assert.throws(() => deserializeBackup(JSON.stringify(unauthorized)), /précède/);
+    await store.tracking.change(oldLot.id, { ...excluded('before_mirage1', 10, 'clear_undetermined', null, null, '2026-11-20'), id: 'v2-discard' }, 'unused', later);
+    await store.tracking.change(oldLot.id, mirage1(90, '2026-11-22'), 'unused', later);
+    const corrected = await store.tracking.load(oldLot.id);
+    assert.equal(corrected.assessments[0].legacyTiming, undefined);
+    assert.equal(summarizeTracking(corrected, { j0: oldLot.key, today: '2026-12-13' }).mirage1.available, 90);
+  });
+});
+
+test('le reclassement temporel d’un retrait M2 n’invalide pas une sauvegarde historique ni un bilan fiable', async (t) => {
+  const f = fixture(t);
+  const raw = {
+    ...backup,
+    dataModelVersion: 2,
+    data: { ...backup.data, waves: [{
+      ...backup.data.waves[0], j0: oldLot.j0, initialEggCount: 100,
+      assessments: [{ id: 'm2-old-a', ...mirage1(95, '2026-11-27').value, createdAt: then, updatedAt: then }],
+      discards: [{ id: 'm2-old-d', stage: 'other', quantity: 10, category: 'damaged', occurredAt: '2026-11-22', note: null, createdAt: then, updatedAt: then }],
+    }] },
+  };
+  const migrated = deserializeBackup(JSON.stringify(raw));
+  const wave = migrated.data.waves[0];
+  const timing = { j0: oldLot.key, today: '2026-12-13' };
+  assert.equal(summarizeTracking(wave, timing).mirage1.available, null);
+  const open = f.runtime();
+  await open(async (store) => {
+    const now = await readSnapshot(store);
+    await restoreConfirmedData(store, prepareRestore(migrated, now), now, async () => {});
+    await assert.rejects(store.tracking.change(wave.id, { kind: 'quantity', count: 99 }, 'unused', then), /incompatible/);
+    const fixed = await store.tracking.change(wave.id, mirage1(90, '2026-11-27'), 'unused', then);
+    assert.equal(summarizeTracking(fixed, timing).mirage1.available, 90);
+  });
+});
+
+test('fichier de plus de 512 Kio, limites en UTF-8 et refus atomique d’un ajout qui bloque l’export', async (t) => {
+  const { BACKUP_GROWTH_BYTES, MAX_BACKUP_BYTES, utf8Size } = require('../src/lib/backupSize');
+  assert.equal(utf8Size('abcé🪺\uD800'), new TextEncoder().encode('abcé🪺\uD800').length);
+  const notes = Array.from({ length: 1000 }, (_, index) => ({
+    id: `note-${index}`, occurredAt: then, createdAt: then, updatedAt: then, stage: null, content: 'a'.repeat(3990),
+  }));
+  const base = { ...backup.data.waves[0], observations: notes };
+  const content = serializeBackup({ ...backup.data, waves: [base] }, '1.4.3', then);
+  assert.ok(utf8Size(content) > 512 * 1024);
+  const pageSize = utf8Size(content);
+  assert.ok(pageSize > BACKUP_GROWTH_BYTES && pageSize < MAX_BACKUP_BYTES);
+  const large = deserializeBackup(content);
+  assert.equal(large.data.waves[0].observations.length, notes.length);
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    const now = await readSnapshot(store);
+    await restoreConfirmedData(store, prepareRestore(large, now), now, async () => {});
+    await assert.rejects(store.tracking.change(base.id, observed(then, 'Note suivante'), 'beyond', later), /limite de sauvegarde/);
+    assert.equal((await store.tracking.load(base.id)).observations.length, 1000);
+    await store.tracking.change(base.id, { ...observed(then, 'Note abrégée'), id: 'note-0' }, 'unused', later);
+    const reexport = serializeBackup(toBackupData(await readSnapshot(store)), '1.4.3', then);
+    assert.ok(utf8Size(reexport) < pageSize);
+    assert.equal(deserializeBackup(reexport).data.waves[0].observations.length, 1000);
+  });
+  assert.throws(() => deserializeBackup(content.padEnd(MAX_BACKUP_BYTES + 1, ' ')), /4 Mio/);
 });
