@@ -188,6 +188,8 @@ test('lecture invalidante, aperçu et annulation laissent toutes les données in
   assert.equal(await previewBackup(), null);
   picker.file = async () => ({ size: MAX_BACKUP_BYTES + 1, open: () => assert.fail('Fichier volumineux ouvert') });
   await assert.rejects(previewBackup(), /4 Mio/);
+  picker.file = async () => ({ ...inputFile(' '.repeat(MAX_BACKUP_BYTES + 1)), size: 0 });
+  await assert.rejects(previewBackup(), /4 Mio/);
   picker.file = async () => ({ size: 0, open: () => ({ readBytes: async () => { throw new Error(); }, close() {} }) });
   await assert.rejects(previewBackup(), /Impossible de lire/);
   picker.file = async () => inputFile(source);

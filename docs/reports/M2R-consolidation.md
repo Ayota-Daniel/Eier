@@ -27,3 +27,31 @@ La limite est de **4 Mio**, avec un avertissement à **3 Mio**. Les lectures son
 ## Tests
 
 Les 37 tests existants sont conservés. Les 5 scénarios supplémentaires incluent le cas à 90 % de fécondation, la validation des dates et du même jour, les retraits **Autre moment**, la conservation d’un point de récupération M2 et le refus transactionnel d’un ajout qui dépasserait le budget. Les tests d’intégration utilisent de vrais fichiers SQLite.
+
+TypeScript, ESLint, la vérification des icônes et les **42 tests** passent sur le commit du code M2R. [Exécution GitHub Actions](https://github.com/Ayota-Daniel/Eier/actions/runs/49164138383)
+
+## Recette Android
+
+La recette utilise une copie isolée du profil Android 11 x86_64 de M2 et des données fictives, hors connexion. L’installation signée de M2R par-dessus M2 a fait passer SQLite du schéma 2 au schéma 3. La comparaison des lignes confirme la conservation des vagues, des dates, des rappels, des résultats, des exclusions, de l’observation et du point de récupération existant. L’exclusion historique `unfertilized` conserve son identifiant et sa catégorie, avec un chevauchement `NULL`. Un fichier de **4 194 305 octets** a été refusé par le sélecteur d’Eier, avec le message de limite à 4 Mio.
+
+L’application a affiché **90 % de fécondation, 85 œufs restants et 0 restant à classer** pour le scénario de référence. En vidant le chevauchement via la correction d’exclusion, le restant à classer est devenu inconnu et les deux premiers chiffres sont restés identiques. Elle a distingué le premier mirage enregistré du deuxième mirage dont la date prévue était passée sans résultat. La mise en éclosoir et l’éclosion utilisaient le libellé de planification « Date prévue passée ».
+
+<img src="m2r-bilan-85.png" width="290" alt="Bilan M2R avec 90 % de fécondation, 15 œufs écartés et 85 restants">
+
+Le fichier de charge contenait **4 009 625 octets (3,82 Mio)**, deux vagues, un mirage, deux exclusions et 905 observations. Le réglage affichait l’avertissement de taille. L’export après restauration contenait le même suivi, avec les 905 observations comparées à leur source. La mesure part d’une action Android et se termine au premier relevé de l’écran attendu par UI Automator. Elle inclut cette latence d’observation. La mémoire est le RSS du processus Eier échantillonné toutes les 100 ms environ.
+
+| Opération sur Android | Temps observé | RSS au départ | RSS maximal relevé |
+| --- | ---: | ---: | ---: |
+| Sélection du fichier → aperçu de restauration | 2,62 s | 207,6 Mio | 234,6 Mio |
+| Confirmation du remplacement → bilan | 4,54 s | 232,6 Mio | 250,2 Mio |
+| Demande d’export → sélecteur de dossiers | 2,65 s | 245,8 Mio | 262,1 Mio |
+| Autorisation du dossier → export écrit et relu | 2,57 s | 235,6 Mio | 264,0 Mio |
+
+Ces mesures caractérisent cette recette sur émulateur. Le coût peut varier avec l’appareil, le fournisseur de fichiers et le nombre d’entrées. Un historique hérité déjà au-delà de 4 Mio reste sur l’appareil et les réglages signalent qu’il dépasse la limite d’export.
+
+## APK signé
+
+L’APK `dist/Eier-1.4.3-M2R-7015cbe.apk` correspond au commit `7015cbe`. Son manifeste indique `app.eier.incubation`, `versionName 1.4.3` et `versionCode 13`. Le certificat correspond à celui du build M2 testé et la mise à jour par-dessus M2 a réussi.
+
+- SHA-256 APK `507f2063ea3e6e9f3938bc221b128ec8e6d6aba22a9e0e232267be324db7d974`
+- SHA-256 du certificat `ee021c8961e1116d71b0f20fecdce8dcb382ab8ba3cb28636ea447a4d9c6e55f`
