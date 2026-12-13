@@ -1,13 +1,14 @@
 import { SPECIES, type StageDays, type StageKey } from './species';
 import { dayKey, type Day } from './stages';
 import { MAX_BACKUP_BYTES, utf8Size } from './backupSize';
+import { emptyHatching, validateHatching, type HatchCycle, type HatchTransfer, type NonHatchedCategory } from './hatching';
 import { emptyTracking, trackingToday, validateTracking, type Assessment, type Discard, type Observation, type Tracking } from './tracking';
 
 export { MAX_BACKUP_BYTES } from './backupSize';
 
 export const BACKUP_FORMAT = 'app.eier.backup';
 export const BACKUP_VERSION = 2;
-export const DATA_MODEL_VERSION = 3;
+export const DATA_MODEL_VERSION = 4;
 
 export type ThemePref = 'system' | 'light' | 'dark';
 export type PortablePreferences = {
@@ -24,6 +25,7 @@ export type PortableWave = Tracking & {
   reminderMinutes: number;
   addedAt: string;
   exportedAt?: string;
+  hatching: HatchCycle;
 };
 export type BackupData = { waves: PortableWave[]; preferences: PortablePreferences };
 export type Backup = {
@@ -104,6 +106,61 @@ function trackedNote(value: unknown): string | null {
   return value === null ? null : trackedText(value);
 }
 
+function boolean(value: unknown, label: string): boolean {
+  if (typeof value !== 'boolean') invalid(label);
+  return value;
+}
+
+function list<T>(value: unknown, fields: string[], label: string, entry: (obj: Record<string, unknown>) => T): T[] {
+  if (!Array.isArray(value)) invalid(label);
+  return value.map((item) => entry(object(item, fields, label)));
+}
+
+function trackingId(value: unknown) {
+  return pattern(value, /^[\w.:+-]+$/, 'identifiant du suivi');
+}
+
+function hatchFields(value: unknown, tracking: Tracking, j0: Day, today: string): HatchCycle {
+  const raw = object(value, ['transfer', 'events', 'mortalities', 'closures'], 'suivi des éclosions');
+  const dates = ['occurredAt', 'createdAt', 'updatedAt', 'note'];
+  const common = (entry: Record<string, unknown>) => ({
+    occurredAt: trackedText(entry.occurredAt), createdAt: trackedText(entry.createdAt), updatedAt: trackedText(entry.updatedAt), note: trackedNote(entry.note),
+  });
+  const transfer = raw.transfer === null ? null : object(raw.transfer, [...dates, 'mode', 'count'], 'mise en éclosoir');
+  const cycle: HatchCycle = {
+    transfer: transfer && { ...common(transfer), mode: trackedText(transfer.mode) as HatchTransfer['mode'],
+      count: transfer.count === null ? null : integer(transfer.count, 1, Number.MAX_SAFE_INTEGER, 'quantité transférée') },
+    events: list(raw.events, [...dates, 'id', 'minute', 'alive', 'dead', 'afterTransfer'], 'événement d’éclosion', (entry) => ({
+      ...common(entry), id: trackingId(entry.id), minute: entry.minute === null ? null : integer(entry.minute, 0, 1439, 'heure de l’éclosion'),
+      alive: integer(entry.alive, 0, Number.MAX_SAFE_INTEGER, 'éclosions vivantes'), dead: integer(entry.dead, 0, Number.MAX_SAFE_INTEGER, 'éclosions mortes'),
+      afterTransfer: boolean(entry.afterTransfer, 'ordre du transfert'),
+    })),
+    mortalities: ordered(list(raw.mortalities, [...dates, 'id', 'count', 'afterSameDayHatches'], 'mortalité', (entry) => ({
+      ...common(entry), id: trackingId(entry.id), count: integer(entry.count, 1, Number.MAX_SAFE_INTEGER, 'quantité de mortalités'),
+      afterSameDayHatches: boolean(entry.afterSameDayHatches, 'ordre des constats du même jour'),
+    }))),
+    closures: list(raw.closures, ['id', 'actualEnd', 'closedAt', 'reopenedAt', 'reopenNote', 'note', 'zeroConfirmed', 'nonHatched', 'completeness'], 'clôture', (entry) => {
+      if (entry.completeness !== 'complete' && entry.completeness !== 'incomplete') invalid('complétude du bilan');
+      const eggs = entry.nonHatched === null ? null : list(entry.nonHatched, ['category', 'count', 'note'], 'œufs non éclos', (item) => ({
+        category: trackedText(item.category) as NonHatchedCategory, count: integer(item.count, 1, Number.MAX_SAFE_INTEGER, 'quantité non éclose'), note: trackedNote(item.note),
+      }));
+      eggs?.sort((a, b) => a.category.localeCompare(b.category));
+      return {
+        id: trackingId(entry.id), actualEnd: trackedText(entry.actualEnd), closedAt: trackedText(entry.closedAt), reopenedAt: trackedNote(entry.reopenedAt),
+        reopenNote: trackedNote(entry.reopenNote), note: trackedNote(entry.note), zeroConfirmed: boolean(entry.zeroConfirmed, 'résultat zéro'),
+        nonHatched: eggs, completeness: entry.completeness,
+      };
+    }),
+  };
+  cycle.events.sort((a, b) => a.occurredAt.localeCompare(b.occurredAt) || (a.minute ?? -1) - (b.minute ?? -1) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  try {
+    validateHatching(cycle, tracking, { j0: dayKey(j0), today });
+    return cycle;
+  } catch (error) {
+    invalid(error instanceof Error ? error.message : 'suivi des éclosions');
+  }
+}
+
 function ordered<T extends { occurredAt: string; id: string }>(entries: T[]): T[] {
   const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
   return [...entries].sort((a, b) => compare(a.occurredAt, b.occurredAt) || compare(a.id, b.id));
@@ -129,10 +186,11 @@ function trackingFields(w: Record<string, unknown>, j0: Day, today: string): Tra
       ...common(item), ...legacyFlag(item.legacyTiming), stage: trackedText(item.stage) as Assessment['stage'],
       qualifyingCount: integer(item.qualifyingCount, 0, Number.MAX_SAFE_INTEGER, 'résultat du mirage'), note: trackedNote(item.note),
     }))),
-    discards: ordered(parse(w.discards, ['category', 'quantity', 'note', 'legacyTiming', 'qualifiedDiscardCount'], (item): Discard => ({
+    discards: ordered(parse(w.discards, ['category', 'quantity', 'note', 'legacyTiming', 'qualifiedDiscardCount', 'hatchAllocation'], (item): Discard => ({
       ...common(item), ...legacyFlag(item.legacyTiming), stage: trackedText(item.stage) as Discard['stage'], category: trackedText(item.category) as Discard['category'],
       quantity: integer(item.quantity, 1, Number.MAX_SAFE_INTEGER, 'quantité écartée'), note: trackedNote(item.note),
       qualifiedDiscardCount: item.qualifiedDiscardCount === null ? null : integer(item.qualifiedDiscardCount, 0, Number.MAX_SAFE_INTEGER, 'œufs comptés et écartés'),
+      ...(item.hatchAllocation === undefined ? {} : { hatchAllocation: trackedText(item.hatchAllocation) as Discard['hatchAllocation'] }),
     }))),
     observations: ordered(parse(w.observations, ['content'], (item): Observation => ({
       ...common(item), stage: item.stage === null ? null : trackedText(item.stage) as Observation['stage'], content: trackedText(item.content),
@@ -147,15 +205,16 @@ function trackingFields(w: Record<string, unknown>, j0: Day, today: string): Tra
 }
 
 function wave(value: unknown, today: string): PortableWave {
-  const w = object(value, [...WAVE_FIELDS, ...TRACKING_FIELDS], 'vague');
+  const w = object(value, [...WAVE_FIELDS, ...TRACKING_FIELDS, 'hatching'], 'vague');
   const from = object(w.days, STAGES, 'jours des étapes');
   const days = Object.fromEntries(STAGES.map((stage) => [stage, integer(from[stage], 0, 366, stage)])) as StageDays;
   if (STAGES.some((stage, i) => i > 0 && days[stage] < days[STAGES[i - 1]])) invalid('ordre des étapes');
   const j0 = civilDate(w.j0);
   const dayAt = (offset: number) => new Date(Date.UTC(j0.year, j0.month - 1, j0.day + offset));
   if (dayAt(days.eclosion).getUTCFullYear() > 9999) invalid('date d’éclosion');
+  const tracking = trackingFields(w, j0, today);
   const result: PortableWave = {
-    ...trackingFields(w, j0, today),
+    ...tracking, hatching: hatchFields(w.hatching, tracking, j0, today),
     id: pattern(w.id, /^[A-Za-z0-9._:+-]+$/, 'identifiant de vague'),
     j0,
     speciesId: species(w.speciesId),
@@ -184,7 +243,7 @@ export function migrateBackup(value: unknown): Record<string, unknown> {
   }
   const versioned = value as { backupVersion?: unknown; dataModelVersion?: unknown };
   if ((versioned.backupVersion !== 1 && versioned.backupVersion !== BACKUP_VERSION) ||
-      (versioned.dataModelVersion !== 1 && versioned.dataModelVersion !== 2 && versioned.dataModelVersion !== DATA_MODEL_VERSION) ||
+      (versioned.dataModelVersion !== 1 && versioned.dataModelVersion !== 2 && versioned.dataModelVersion !== 3 && versioned.dataModelVersion !== DATA_MODEL_VERSION) ||
       (versioned.backupVersion === 1 && versioned.dataModelVersion !== 1)) {
     throw new BackupError('Cette version de sauvegarde est incompatible avec cette version d’Eier.');
   }
@@ -194,16 +253,17 @@ export function migrateBackup(value: unknown): Record<string, unknown> {
   const prefs = preferences(data.preferences);
   if (!Array.isArray(data.waves)) invalid('liste des vagues');
   const waves = data.waves.map((value) => {
+    if (root.dataModelVersion === 3) return { ...object(value, [...WAVE_FIELDS, ...TRACKING_FIELDS], 'vague'), hatching: emptyHatching() };
     if (root.dataModelVersion === 2) {
       const entry = object(value, [...WAVE_FIELDS, ...TRACKING_FIELDS], 'vague');
       if (!Array.isArray(entry.assessments) || !Array.isArray(entry.discards)) invalid('liste du suivi');
-      return { ...entry,
+      return { ...entry, hatching: emptyHatching(),
         assessments: entry.assessments.map((item) => ({ ...object(item, [...ENTRY_FIELDS, 'qualifyingCount', 'note'], 'mirage'), legacyTiming: true })),
         discards: entry.discards.map((item) => ({ ...object(item, [...ENTRY_FIELDS, 'category', 'quantity', 'note'], 'exclusion'), legacyTiming: true, qualifiedDiscardCount: null })),
       };
     }
     const entry = object(value, WAVE_FIELDS, 'vague');
-    return { ...(root.backupVersion === 1 ? { reminderMinutes: prefs.defaultReminderMinutes } : {}), ...entry, ...emptyTracking() };
+    return { ...(root.backupVersion === 1 ? { reminderMinutes: prefs.defaultReminderMinutes } : {}), ...entry, ...emptyTracking(), hatching: emptyHatching() };
   });
   return { ...root, backupVersion: BACKUP_VERSION, dataModelVersion: DATA_MODEL_VERSION, data: { waves, preferences: prefs } };
 }
@@ -214,6 +274,7 @@ export function validateBackup(value: unknown): Backup {
   if (!Array.isArray(data.waves)) invalid('liste des vagues');
   const ids = new Set<string>();
   const entryIds = { assessments: new Set<string>(), discards: new Set<string>(), observations: new Set<string>() };
+  const hatchIds = { events: new Set<string>(), mortalities: new Set<string>(), closures: new Set<string>() };
   const today = trackingToday();
   const waves = data.waves.map((value) => {
     const w = wave(value, today);
@@ -224,6 +285,10 @@ export function validateBackup(value: unknown): Backup {
         if (entryIds[kind].has(entry.id)) invalid('identifiant du suivi en double');
         entryIds[kind].add(entry.id);
       }
+    }
+    for (const kind of ['events', 'mortalities', 'closures'] as const) for (const entry of w.hatching[kind]) {
+      if (hatchIds[kind].has(entry.id)) invalid('identifiant du suivi des éclosions en double');
+      hatchIds[kind].add(entry.id);
     }
     return w;
   });

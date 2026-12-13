@@ -373,6 +373,14 @@ Utilisez **Ajouter des œufs écartés** pour les œufs effectivement retirés. 
 
 Au mirage, un œuf écarté peut aussi avoir été compté dans le résultat. Si vous connaissez le chevauchement, renseignez le nombre d’œufs concernés dans l’exclusion, ou `0` si aucun. Laissez vide si vous ne savez pas. Distinguez **Non fécondé confirmé** de **Œuf clair / fécondation indéterminée**. Pour une exclusion le même jour qu’un mirage, indiquez si le retrait a eu lieu avant, pendant ou après. [Règles M2R](docs/reports/M2R-consolidation.md)
 
+### Éclosion et clôture
+
+Dans la vague, ouvrez **Éclosion et clôture**. Vous pouvez enregistrer la date et la quantité réellement mises en éclosoir, ou indiquer que vous utilisez le même équipement. Si le transfert est partiel, le bilan affiche les œufs qui n’ont pas été transférés. Précisez le groupe d’une exclusion lorsqu’un retrait pourrait concerner les œufs transférés ou ceux restés à part.
+
+Enregistrez uniquement les **nouvelles éclosions** depuis le dernier relevé. Séparez les poussins trouvés morts au premier constat des décès constatés après un premier relevé vivant. Le journal permet de relire et corriger ces saisies.
+
+Utilisez **Clôturer l’incubation** pour contrôler le bilan, classer les œufs non éclos qui n’ont pas déjà été retirés et confirmer la fin réelle. Si aucun poussin n’a éclos, confirmez explicitement le zéro. Une vague clôturée conserve son historique et cesse de recevoir les rappels locaux Eier. Ses événements d’agenda existants restent en place. Pour corriger le bilan, utilisez **Rouvrir l’incubation** et indiquez le motif. [Règles et recette M3](docs/reports/M3-hatching-tracking.md)
+
 ---
 
 ## 8. Dépannage

@@ -2,14 +2,16 @@ import type { Intent } from '../calendarTransfer';
 import { expo } from '../../../app.json';
 import { toBackupData } from '../backupData';
 import { estimateBackupBytes } from '../backupFormat';
-import { BACKUP_GROWTH_BYTES } from '../backupSize';
+import { BACKUP_GROWTH_BYTES, MAX_BACKUP_BYTES } from '../backupSize';
 import { KEYS, readSnapshot, type Journal, type KeyValueStore } from '../persistenceCore';
 import { dayKey } from '../stages';
 import { decodeHistory, sortWaves } from '../storage';
-import { trackingToday, validateTracking } from '../tracking';
+import { emptyTracking, trackingToday, validateTracking, type Tracking, type TrackingChange } from '../tracking';
+import { activeClosure, validateHatching } from '../hatching';
 import { inTransaction, type BindValue, type SqlConnection } from './schema';
 import { dayFromKey, readWaves, writeWaves } from './waves';
 import { createTrackingRepository } from './tracking';
+import { createHatchingRepository } from './hatching';
 
 // Les clés M0 sont un adaptateur de lecture pour les snapshots de récupération. En
 // SQLite les préférences et métadonnées ont des colonnes typées et des responsabilités distinctes.
@@ -33,13 +35,25 @@ export function canonicalJson(value: unknown): string {
 }
 
 export function createRepository(db: SqlConnection) {
-  async function checkGrowth() {
-    const data = toBackupData(await readSnapshot(store));
-    if (estimateBackupBytes(data, expo.version) > BACKUP_GROWTH_BYTES) {
+  async function checkGrowth(closing = false) {
+    const snapshot = await readSnapshot(store);
+    const data = toBackupData(snapshot);
+    // Chaque suivi ouvert réserve de la place à un bilan maximal. Une clôture
+    // utilise cette réserve et, au besoin, la marge générale de 64 Kio.
+    const open = snapshot.hatching?.filter((cycle) => !activeClosure(cycle)).length ?? 0;
+    const limit = closing ? MAX_BACKUP_BYTES - 1024 : BACKUP_GROWTH_BYTES;
+    if (estimateBackupBytes(data, expo.version) + open * 8192 > limit) {
       throw new Error('L’historique approche la limite de sauvegarde de 4 Mio. Ce changement augmenterait sa taille.');
     }
   }
-  const tracking = createTrackingRepository(db, checkGrowth);
+  async function validateEdit(id: string, after: Tracking, timing: { j0: string; today: string }, change: TrackingChange) {
+    if (change.kind === 'observation' || change.kind === 'deleteObservation') return;
+    const cycle = await hatching.readCycle(id);
+    if (activeClosure(cycle)) throw new Error('Rouvrez l’incubation avant de modifier le bilan clôturé.');
+    validateHatching(cycle, after, timing);
+  }
+  const tracking = createTrackingRepository(db, checkGrowth, validateEdit);
+  const hatching = createHatchingRepository(db, tracking.load, checkGrowth);
   async function getItem(key: string): Promise<string | null> {
     if (key === KEYS.history) return JSON.stringify(await readWaves(db));
     if (key === KEYS.journal) {
@@ -93,6 +107,7 @@ export function createRepository(db: SqlConnection) {
   const store: KeyValueStore = {
     getItem,
     tracking,
+    hatching,
     readWaves: () => readWaves(db),
     saveWaves: (waves) => inTransaction(db, async () => {
       const previous = await db.getFirstAsync<{ count: number }>('SELECT count(*) AS count FROM incubation_waves');
@@ -104,23 +119,33 @@ export function createRepository(db: SqlConnection) {
     commitReplacement: (before, after) => inTransaction(db, async () => {
       const current = await readSnapshot(store);
       if (canonicalJson(current) !== canonicalJson(before)) throw new Error('Les données ont changé. Ouvrez un nouvel aperçu.');
-      const journal: Journal = { version: 3, state: 'committed', createdAt: new Date().toISOString(), before };
+      const journal: Journal = { version: 4, state: 'committed', createdAt: new Date().toISOString(), before };
       await write(KEYS.journal, JSON.stringify(journal));
       // La destination du téléphone ne figure pas parmi les écritures d'une restauration.
       const restored = decodeHistory(after[KEYS.history]);
       const waveById = new Map(restored.map((wave) => [wave.id, wave]));
+      const trackingById = new Map((after.tracking ?? []).map((group) => [group.waveId, group]));
       const today = trackingToday();
       for (const group of after.tracking ?? []) {
         const wave = waveById.get(group.waveId);
         if (!wave) throw new Error('Une entrée du suivi ne correspond à aucune vague.');
         validateTracking({ initialEggCount: wave.initialEggCount ?? null, ...group }, { j0: wave.key, today });
       }
+      for (const cycle of after.hatching ?? []) {
+        const wave = waveById.get(cycle.waveId);
+        if (!wave) throw new Error('Un suivi d’éclosion ne correspond à aucune vague.');
+        const count = wave.initialEggCount ?? null;
+        const records = trackingById.get(wave.id);
+        validateHatching(cycle, records ? { ...records, initialEggCount: count } : emptyTracking(count), { j0: wave.key, today });
+      }
       await writeWaves(db, restored, true);
       await tracking.replaceAll(after.tracking ?? []);
+      await hatching.replaceAll(after.hatching ?? []);
       for (const key of [KEYS.species, KEYS.reminder, KEYS.theme] as const) await write(key, after[key]);
       const saved = await readSnapshot(store);
       if (canonicalJson(decodeHistory(saved[KEYS.history])) !== canonicalJson(restored) ||
           canonicalJson(saved.tracking ?? []) !== canonicalJson(after.tracking ?? []) ||
+          canonicalJson(saved.hatching ?? []) !== canonicalJson(after.hatching ?? []) ||
           ([KEYS.destination, KEYS.species, KEYS.reminder, KEYS.theme] as const).some((key) => saved[key] !== after[key])) {
         throw new Error('La restauration n’a pas pu être vérifiée. Les données précédentes ont été conservées.');
       }

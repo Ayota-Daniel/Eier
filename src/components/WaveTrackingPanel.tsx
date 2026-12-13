@@ -5,9 +5,9 @@ import { dayFromDate, dayKey, formatDay, formatTime, compareDays, planWave, type
 import { speciesForWave } from '../lib/species';
 import type { Wave } from '../lib/storage';
 import {
-  ASSESSMENT_STAGES, DISCARD_CATEGORIES, DISCARD_STAGES, NOTE_LIMIT, OBSERVATION_LIMIT,
+  ASSESSMENT_STAGES, DISCARD_CATEGORIES, DISCARD_STAGES, HATCH_ALLOCATIONS, NOTE_LIMIT, OBSERVATION_LIMIT,
   parseEggCount, summarizeTracking, type Assessment, type AssessmentStage, type Discard,
-  type DiscardCategory, type DiscardStage, type Observation, type Tracking, type TrackingChange,
+  type DiscardCategory, type DiscardStage, type HatchAllocation, type Observation, type Tracking, type TrackingChange,
 } from '../lib/tracking';
 import { loadTracking, saveTrackingChange } from '../lib/trackingService';
 import { themedStyles, useTheme } from '../theme';
@@ -28,8 +28,9 @@ const displayTime = (iso: string) => {
   return `${formatDay(dayFromDate(d))} à ${formatTime(d.getHours() * 60 + d.getMinutes())}`;
 };
 
-export function WaveTrackingPanel({ wave, today, onAssessmentsChange }: {
+export function WaveTrackingPanel({ wave, today, onAssessmentsChange, physicalTransfer, onSaved }: {
   wave: Wave; today: Day; onAssessmentsChange: (assessments: Assessment[] | null) => void;
+  physicalTransfer: boolean; onSaved: () => void;
 }) {
   const s = useStyles();
   const { c } = useTheme();
@@ -82,6 +83,7 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange }: {
       const updated = await saveTrackingChange(wave.id, action);
       setData(updated);
       setEditor(null);
+      onSaved();
     } catch (failure) {
       void showDialog({
         title: 'Suivi non enregistré', variant: 'error',
@@ -96,7 +98,7 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange }: {
   const summary = data && summarizeTracking(data, { j0: wave.key, today: dayKey(today).padStart(10, '0') });
   const plan = planWave(wave.j0, speciesForWave(wave));
   const historyEdit = editor && (editor.kind === 'discard' || editor.kind === 'observation') && editor.entry ? editor : null;
-  const form = editor && data && <TrackingEditor initial={data.initialEggCount} editor={editor} busy={busy}
+  const form = editor && (!wave.closed || editor.kind === 'observation') && data && <TrackingEditor initial={data.initialEggCount} editor={editor} busy={busy} physicalTransfer={physicalTransfer}
     key={editor.kind === 'assessment' ? editor.stage : editor.kind === 'quantity' ? editor.kind : editor.entry?.id ?? editor.kind}
     onCancel={() => setEditor(null)} onSubmit={(action) => change(action, editor.kind === 'discard' && editor.entry ? 'correction' : undefined)} />;
 
@@ -111,8 +113,8 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange }: {
           <Text style={s.text}>Quantité restante · {countText(summary.remaining, 'Inconnue')}</Text>
           {data.initialEggCount === null && <Text style={s.hint}>Renseignez le nombre initial pour calculer le restant et les taux.</Text>}
           {summary.historicalTimingIssue && <Text style={s.hint}>Des dates historiques demandent une vérification.</Text>}
-          <Action label={data.initialEggCount === null ? 'Renseigner le nombre d’œufs' : 'Modifier le nombre d’œufs'} disabled={busy}
-            onPress={() => setEditor({ kind: 'quantity' })} />
+          {!wave.closed && <Action label={data.initialEggCount === null ? 'Renseigner le nombre d’œufs' : 'Modifier le nombre d’œufs'} disabled={busy}
+            onPress={() => setEditor({ kind: 'quantity' })} />}
           {editor?.kind === 'quantity' && form}
           {stages.map((stage, index) => {
             const row = summary[stage];
@@ -135,12 +137,12 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange }: {
               {index === 1 && (canEnter || entry) && summary.mirage1.qualifying === null && (
                 <Text style={s.hint}>Le Mirage 1 n’a pas été renseigné.</Text>
               )}
-              {(canEnter || entry) && <Action label={entry ? `Modifier le ${label}` : `Enregistrer le ${label}`} disabled={busy}
+              {!wave.closed && (canEnter || entry) && <Action label={entry ? `Modifier le ${label}` : `Enregistrer le ${label}`} disabled={busy}
                 onPress={() => setEditor({ kind: 'assessment', stage, entry })} />}
               {editor?.kind === 'assessment' && editor.stage === stage && form}
             </View>;
           })}
-          <Action label="Ajouter des œufs écartés" disabled={busy} onPress={() => setEditor({ kind: 'discard' })} />
+          {!wave.closed && <Action label="Ajouter des œufs écartés" disabled={busy} onPress={() => setEditor({ kind: 'discard' })} />}
           <Action label="Ajouter une observation" disabled={busy} onPress={() => setEditor({ kind: 'observation' })} />
           {(editor?.kind === 'discard' || editor?.kind === 'observation') && !historyEdit && form}
           <Action label={historyOpen ? 'Masquer l’historique' : 'Consulter l’historique'} onPress={() => {
@@ -148,7 +150,7 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange }: {
             setHistoryOpen(!historyOpen);
           }} />
           {historyOpen && (
-            <TrackingHistory data={data} busy={busy} onEdit={setEditor} editor={historyEdit} form={form}
+            <TrackingHistory data={data} busy={busy} closed={!!wave.closed} onEdit={setEditor} editor={historyEdit} form={form}
               onDelete={(kind, id) => change({ kind, id }, 'suppression')} />
           )}
         </>}
@@ -166,9 +168,9 @@ function Action({ label, onPress, disabled, primary, danger }: {
   </Pressable>;
 }
 
-function Options<T extends string>({ label, options, value, onChoose, optional, disabled, exclude }: {
+function Options<T extends string>({ label, options, value, onChoose, optional, emptyLabel = 'Aucun moment associé', disabled, exclude }: {
   label: string; options: Readonly<Record<T, string>>; value: T | null; onChoose: (value: T | null) => void; optional?: boolean; disabled: boolean;
-  exclude?: T;
+  exclude?: T; emptyLabel?: string;
 }) {
   const s = useStyles();
   const [open, setOpen] = useState(false);
@@ -181,16 +183,16 @@ function Options<T extends string>({ label, options, value, onChoose, optional, 
   );
   return <View>
     <Text style={s.label}>{label}</Text>
-    <Action label={value === null ? (optional ? 'Aucun moment associé' : `Choisir · ${label}`) : options[value]} disabled={disabled} onPress={() => setOpen(!open)} />
+    <Action label={value === null ? (optional ? emptyLabel : `Choisir · ${label}`) : options[value]} disabled={disabled} onPress={() => setOpen(!open)} />
     {open && <View style={s.options}>
-      {optional && row(null, 'Aucun moment associé')}
+      {optional && row(null, emptyLabel)}
       {entries.map((key) => row(key, options[key]))}
     </View>}
   </View>;
 }
 
-function TrackingEditor({ editor, initial, busy, onCancel, onSubmit }: {
-  editor: Editor; initial: number | null; busy: boolean; onCancel: () => void; onSubmit: (change: TrackingChange) => void;
+function TrackingEditor({ editor, initial, busy, physicalTransfer, onCancel, onSubmit }: {
+  editor: Editor; initial: number | null; busy: boolean; physicalTransfer: boolean; onCancel: () => void; onSubmit: (change: TrackingChange) => void;
 }) {
   const { c } = useTheme();
   const s = useStyles();
@@ -211,6 +213,7 @@ function TrackingEditor({ editor, initial, busy, onCancel, onSubmit }: {
   });
   const [stage, setStage] = useState<DiscardStage | null>(editor.kind === 'discard' || editor.kind === 'observation' ? editor.entry?.stage ?? null : null);
   const [category, setCategory] = useState<DiscardCategory | null>(editor.kind === 'discard' ? editor.entry?.category ?? null : null);
+  const [allocation, setAllocation] = useState<HatchAllocation | null>(editor.kind === 'discard' ? editor.entry?.hatchAllocation ?? null : null);
   const [overlap, setOverlap] = useState(() => editor.kind === 'discard' && editor.entry?.qualifiedDiscardCount != null ? String(editor.entry.qualifiedDiscardCount) : '');
   const [picker, setPicker] = useState<'date' | 'time' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -242,6 +245,7 @@ function TrackingEditor({ editor, initial, busy, onCancel, onSubmit }: {
           onSubmit({ kind: 'discard', id: editor.entry?.id, value: {
             stage, category, quantity: parseEggCount(count, 1), occurredAt, note,
             qualifiedDiscardCount: showOverlap && overlap.trim() ? parseEggCount(overlap, 0) : null,
+            hatchAllocation: allocation ?? undefined,
           } });
           break;
         case 'observation':
@@ -288,6 +292,10 @@ function TrackingEditor({ editor, initial, busy, onCancel, onSubmit }: {
       {editor.kind === 'discard' && stage === 'other' && <Text style={s.hint}>
         Si le retrait a eu lieu le même jour qu’un mirage, précisez son moment pour calculer le bilan.
       </Text>}
+      {editor.kind === 'discard' && (physicalTransfer || allocation) && (
+        <Options label="Œufs concernés par le transfert" options={HATCH_ALLOCATIONS} value={allocation} onChoose={setAllocation} optional
+          emptyLabel="Groupe par rapport au transfert non précisé" disabled={busy} />
+      )}
       {showOverlap && <View>
         <Text style={s.label}>{overlapLabel}</Text>
         <Text style={s.hint}>Saisissez 0 si aucun. Laissez vide si vous ne savez pas.</Text>
@@ -307,8 +315,8 @@ function TrackingEditor({ editor, initial, busy, onCancel, onSubmit }: {
   </View>;
 }
 
-function TrackingHistory({ data, busy, onEdit, onDelete, editor, form }: {
-  data: Tracking; busy: boolean; onEdit: (editor: Editor) => void;
+function TrackingHistory({ data, busy, closed, onEdit, onDelete, editor, form }: {
+  data: Tracking; busy: boolean; closed: boolean; onEdit: (editor: Editor) => void;
   onDelete: (kind: 'deleteDiscard' | 'deleteObservation', id: string) => void;
   editor: Extract<Editor, { kind: 'discard' | 'observation' }> | null; form: React.ReactNode;
 }) {
@@ -324,14 +332,15 @@ function TrackingHistory({ data, busy, onEdit, onDelete, editor, form }: {
     {data.discards.map((entry) => <View key={entry.id} style={s.historyEntry}>
       <Text style={s.label}>{entry.quantity} écarté(s) · {DISCARD_CATEGORIES[entry.category]}</Text>
       <Text style={s.hint}>{displayDay(entry.occurredAt)} · {DISCARD_STAGES[entry.stage]}</Text>
+      {entry.hatchAllocation && <Text style={s.hint}>{HATCH_ALLOCATIONS[entry.hatchAllocation]}</Text>}
       {(entry.stage === 'mirage1' || entry.stage === 'mirage2') && entry.category !== 'unfertilized_confirmed' && (
         <Text style={s.hint}>Aussi comptés dans le résultat · {countText(entry.qualifiedDiscardCount, 'Inconnu')}</Text>
       )}
       {!!entry.note && <Text style={s.text}>{entry.note}</Text>}
-      <View style={s.buttons}>
+      {!closed && <View style={s.buttons}>
         <Action label="Modifier l’exclusion" disabled={busy} onPress={() => onEdit({ kind: 'discard', entry })} />
         <Action label="Supprimer l’exclusion" danger disabled={busy} onPress={() => onDelete('deleteDiscard', entry.id)} />
-      </View>
+      </View>}
       {editor?.kind === 'discard' && editor.entry?.id === entry.id && form}
     </View>)}
     {data.observations.map((entry) => <View key={entry.id} style={s.historyEntry}>

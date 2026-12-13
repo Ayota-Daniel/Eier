@@ -133,6 +133,55 @@ export const MIGRATIONS = [`
   DROP TABLE egg_discard_events;
   ALTER TABLE egg_discard_events_v3 RENAME TO egg_discard_events;
   CREATE INDEX egg_discard_history ON egg_discard_events(wave_id, occurred_at, id);
+`, `
+  ALTER TABLE egg_discard_events ADD COLUMN hatch_allocation TEXT CHECK(hatch_allocation IN ('before','inside','outside'));
+  CREATE TABLE wave_hatch_transfers (
+    wave_id TEXT NOT NULL PRIMARY KEY REFERENCES incubation_waves(id) ON DELETE CASCADE,
+    mode TEXT NOT NULL CHECK(mode IN ('physical','same_equipment')),
+    transferred_count INTEGER CHECK(transferred_count IS NULL OR (typeof(transferred_count) = 'integer' AND transferred_count BETWEEN 1 AND 9007199254740991)),
+    occurred_at TEXT NOT NULL, note TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    CHECK((mode = 'physical' AND transferred_count IS NOT NULL) OR (mode = 'same_equipment' AND transferred_count IS NULL))
+  );
+  CREATE TABLE wave_hatch_events (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    wave_id TEXT NOT NULL REFERENCES incubation_waves(id) ON DELETE CASCADE,
+    occurred_at TEXT NOT NULL,
+    minute INTEGER CHECK(minute IS NULL OR (typeof(minute) = 'integer' AND minute BETWEEN 0 AND 1439)),
+    hatched_alive_count INTEGER NOT NULL CHECK(typeof(hatched_alive_count) = 'integer' AND hatched_alive_count BETWEEN 0 AND 9007199254740991),
+    hatched_dead_count INTEGER NOT NULL CHECK(typeof(hatched_dead_count) = 'integer' AND hatched_dead_count BETWEEN 0 AND 9007199254740991),
+    after_transfer INTEGER NOT NULL CHECK(after_transfer IN (0,1)),
+    note TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    CHECK(hatched_alive_count > 0 OR hatched_dead_count > 0)
+  );
+  CREATE TABLE wave_hatch_mortalities (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    wave_id TEXT NOT NULL REFERENCES incubation_waves(id) ON DELETE CASCADE,
+    occurred_at TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK(typeof(quantity) = 'integer' AND quantity BETWEEN 1 AND 9007199254740991),
+    after_same_day_hatches INTEGER NOT NULL CHECK(after_same_day_hatches IN (0,1)),
+    note TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  );
+  CREATE TABLE wave_closures (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    wave_id TEXT NOT NULL REFERENCES incubation_waves(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK(position >= 0),
+    actual_end TEXT NOT NULL, closed_at TEXT NOT NULL, reopened_at TEXT, reopen_note TEXT, note TEXT,
+    completeness TEXT NOT NULL CHECK(completeness IN ('complete','incomplete')),
+    zero_confirmed INTEGER NOT NULL CHECK(zero_confirmed IN (0,1)),
+    non_hatched_known INTEGER NOT NULL CHECK(non_hatched_known IN (0,1)),
+    CHECK((reopened_at IS NULL AND reopen_note IS NULL) OR (reopened_at IS NOT NULL AND reopen_note IS NOT NULL AND length(trim(reopen_note)) > 0)),
+    UNIQUE(wave_id, position)
+  );
+  CREATE TABLE wave_closure_eggs (
+    closure_id TEXT NOT NULL REFERENCES wave_closures(id) ON DELETE CASCADE,
+    category_key TEXT NOT NULL CHECK(category_key IN ('unknown','embryonic_death','shell_death','other')),
+    quantity INTEGER NOT NULL CHECK(typeof(quantity) = 'integer' AND quantity BETWEEN 1 AND 9007199254740991),
+    note TEXT CHECK(category_key <> 'other' OR (note IS NOT NULL AND length(trim(note)) > 0)),
+    PRIMARY KEY (closure_id, category_key)
+  );
+  CREATE INDEX wave_hatch_events_history ON wave_hatch_events(wave_id, occurred_at, minute, id);
+  CREATE INDEX wave_hatch_mortality_history ON wave_hatch_mortalities(wave_id, occurred_at, id);
+  CREATE UNIQUE INDEX wave_hatch_current ON wave_closures(wave_id) WHERE reopened_at IS NULL;
 `];
 
 export async function migrateSchema(db: SqlConnection): Promise<void> {

@@ -15,12 +15,15 @@ export const DISCARD_CATEGORIES = {
 export type AssessmentStage = keyof typeof ASSESSMENT_STAGES;
 export type DiscardStage = keyof typeof DISCARD_STAGES;
 export type DiscardCategory = keyof typeof DISCARD_CATEGORIES;
+export const HATCH_ALLOCATIONS = { before: 'Avant le transfert', inside: 'Parmi les œufs transférés', outside: 'Parmi les œufs non transférés' } as const;
+export type HatchAllocation = keyof typeof HATCH_ALLOCATIONS;
 
 type Recorded = { id: string; occurredAt: string; createdAt: string; updatedAt: string };
 type TimedRecord = Recorded & { legacyTiming?: true };
 export type Assessment = TimedRecord & { stage: AssessmentStage; qualifyingCount: number; note: string | null };
 export type Discard = TimedRecord & {
   stage: DiscardStage; category: DiscardCategory; quantity: number; note: string | null; qualifiedDiscardCount: number | null;
+  hatchAllocation?: HatchAllocation;
 };
 export type Observation = Recorded & { stage: DiscardStage | null; content: string };
 export type TrackingRecords = { assessments: Assessment[]; discards: Discard[]; observations: Observation[] };
@@ -57,9 +60,9 @@ function chronology(data: Tracking, timing?: Timing) {
   const first = data.assessments.find((entry) => entry.stage === 'mirage1');
   const second = data.assessments.find((entry) => entry.stage === 'mirage2');
   const issues: { message: string; entries: TimedRecord[] }[] = [];
-  const uncertain = new Set<TimedRecord>();
+  const uncertain = new Set<Assessment | Discard>();
   const j0 = timing?.j0.padStart(10, '0');
-  function recordIssue(message: string, entries: TimedRecord[], untrusted: TimedRecord[]) {
+  function recordIssue(message: string, entries: TimedRecord[], untrusted: (Assessment | Discard)[]) {
     issues.push({ message, entries });
     untrusted.forEach((entry) => uncertain.add(entry));
   }
@@ -101,6 +104,10 @@ function classify(entry: Discard, stage: AssessmentStage, dates: ReturnType<type
   if (stage === 'mirage1' && dates.second && !dates.uncertain.has(dates.second) && entry.occurredAt > dates.second.occurredAt) return 'after';
   if (stage === 'mirage2' && dates.first && !dates.uncertain.has(dates.first) && entry.occurredAt < dates.first.occurredAt) return 'before';
   return 'unknown';
+}
+
+export function uncertainTrackingDates(data: Tracking, timing: Timing): ReadonlySet<Assessment | Discard> {
+  return chronology(data, timing).uncertain;
 }
 
 function summarize(data: Tracking, dates: ReturnType<typeof chronology>) {
@@ -203,6 +210,7 @@ export function validateTracking(data: Tracking, timing?: Timing): void {
     }
     checkCount(item.quantity, 1, 'La quantité écartée');
     checkNote(item.note);
+    if (item.hatchAllocation !== undefined && !Object.hasOwn(HATCH_ALLOCATIONS, item.hatchAllocation)) throw new Error('Choisissez un groupe valide par rapport au transfert.');
     if (item.category === 'other' && !item.note?.trim()) throw new Error('Précisez le motif de cette exclusion.');
     if (item.qualifiedDiscardCount !== null) {
       checkCount(item.qualifiedDiscardCount, 0, 'Le nombre d’œufs comptés et écartés');

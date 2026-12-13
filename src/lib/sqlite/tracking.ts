@@ -1,7 +1,7 @@
 import { utf8Size } from '../backupSize';
 import {
   applyTrackingChange, emptyTracking, trackingToday, type Assessment, type Discard, type Observation,
-  type Tracking, type TrackingChange, type TrackingRecords, type WaveRecords,
+  type HatchAllocation, type Tracking, type TrackingChange, type TrackingRecords, type WaveRecords,
 } from '../tracking';
 import { inTransaction, type BindValue, type SqlConnection } from './schema';
 
@@ -15,8 +15,8 @@ async function readRecords(db: SqlConnection, waveId?: string): Promise<WaveReco
   type StoredTiming<T> = Omit<T, 'legacyTiming'> & { waveId: string; legacyTiming: 0 | 1 };
   const [assessments, discards, observations] = await Promise.all([
     db.getAllAsync<StoredTiming<Assessment>>(`SELECT ${common}, qualifying_count AS qualifyingCount, note, legacy_timing AS legacyTiming FROM wave_assessments${filter}${order}`, ...params),
-    db.getAllAsync<StoredTiming<Discard>>(`SELECT ${common}, category_key AS category, quantity, note, legacy_timing AS legacyTiming,
-      qualified_discard_count AS qualifiedDiscardCount FROM egg_discard_events${filter}${order}`, ...params),
+    db.getAllAsync<StoredTiming<Discard> & { allocation: HatchAllocation | null }>(`SELECT ${common}, category_key AS category, quantity, note, legacy_timing AS legacyTiming,
+      qualified_discard_count AS qualifiedDiscardCount,hatch_allocation AS allocation FROM egg_discard_events${filter}${order}`, ...params),
     db.getAllAsync<Observation & { waveId: string }>(`SELECT ${common}, content FROM wave_observations${filter}${order}`, ...params),
   ]);
   const groups = new Map<string, WaveRecords>();
@@ -31,7 +31,9 @@ async function readRecords(db: SqlConnection, waveId?: string): Promise<WaveReco
     }
   }
   collect('assessments', assessments.map(({ legacyTiming, ...entry }) => legacyTiming ? { ...entry, legacyTiming: true } : entry));
-  collect('discards', discards.map(({ legacyTiming, ...entry }) => legacyTiming ? { ...entry, legacyTiming: true } : entry));
+  collect('discards', discards.map(({ legacyTiming, allocation, ...entry }) => ({ ...entry,
+    ...(legacyTiming ? { legacyTiming: true as const } : {}), ...(allocation ? { hatchAllocation: allocation } : {}),
+  })));
   collect('observations', observations);
   return [...groups.values()].sort((a, b) => a.waveId < b.waveId ? -1 : a.waveId > b.waveId ? 1 : 0);
 }
@@ -72,19 +74,22 @@ async function writeChanges(db: SqlConnection, waveId: string, before: TrackingR
   }
   await save('wave_assessments', after.assessments, before.assessments, ['qualifying_count', 'note', 'legacy_timing'],
     (item) => [item.qualifyingCount, item.note, item.legacyTiming ? 1 : 0]);
-  await save('egg_discard_events', after.discards, before.discards, ['category_key', 'quantity', 'note', 'legacy_timing', 'qualified_discard_count'],
-    (item) => [item.category, item.quantity, item.note, item.legacyTiming ? 1 : 0, item.qualifiedDiscardCount]);
+  await save('egg_discard_events', after.discards, before.discards, ['category_key', 'quantity', 'note', 'legacy_timing', 'qualified_discard_count', 'hatch_allocation'],
+    (item) => [item.category, item.quantity, item.note, item.legacyTiming ? 1 : 0, item.qualifiedDiscardCount, item.hatchAllocation ?? null]);
   await save('wave_observations', after.observations, before.observations, ['content'], (item) => [item.content]);
 }
 
-export function createTrackingRepository(db: SqlConnection, checkGrowth: () => Promise<void>) {
+export function createTrackingRepository(db: SqlConnection, checkGrowth: () => Promise<void>,
+  validateEdit: (id: string, after: Tracking, timing: { j0: string; today: string }, change: TrackingChange) => Promise<void>) {
   return {
     load: async (waveId: string) => (await load(db, waveId)).tracking,
     readAll: () => readRecords(db),
     async change(waveId: string, change: TrackingChange, id: string, now: string) {
       return inTransaction(db, async () => {
         const { tracking: before, j0 } = await load(db, waveId);
-        const after = applyTrackingChange(before, change, id, now, { j0, today: trackingToday(new Date(now)) });
+        const timing = { j0, today: trackingToday(new Date(now)) };
+        const after = applyTrackingChange(before, change, id, now, timing);
+        await validateEdit(waveId, after, timing, change);
         if (change.kind === 'quantity') {
           await db.runAsync('UPDATE incubation_waves SET initial_egg_count = ? WHERE id = ?', after.initialEggCount, waveId);
         } else {
