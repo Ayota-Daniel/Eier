@@ -46,8 +46,30 @@ La révision d’aperçu inclut désormais l’intégralité du suivi. Le rempla
 
 ## Vérifications
 
-La CI conserve l’installation propre, les tests métier et SQLite, TypeScript, ESLint et la vérification des icônes. Les tests SQLite utilisent de vrais fichiers et couvrent la migration depuis le schéma 1, l’annulation du changement de schéma sur erreur, les accès concurrents, les contraintes métier, les sauvegardes et la réouverture des données.
+Les **37 tests** passent, dont les 31 régressions M0/M0R/M1 conservées et 6 scénarios M2 supplémentaires. Les tests SQLite utilisent de vrais fichiers et couvrent la migration depuis le schéma 1, l’annulation du changement de schéma sur erreur, les accès concurrents, les contraintes métier, les sauvegardes et la réouverture des données. L’installation propre, TypeScript, ESLint et la vérification des icônes sont verts dans la CI du commit de l’APK. [Exécution GitHub Actions](https://github.com/Ayota-Daniel/Eier/actions/runs/49146400615)
+
+## Recette Android
+
+La recette utilise une copie isolée du profil Android 11 x86_64 de M1 avec deux vagues fictives. L’installation de l’APK M2 signé par-dessus M1, Wi-Fi et données mobiles coupés, a fait passer la base du schéma 1 au schéma 2. Les deux vagues historiques conservent leurs dates et fenêtres, les heures et identifiants de rappel ainsi que les huit événements déjà présents. Leur quantité initiale est `NULL`.
+
+Une vague fictive de 100 œufs a été créée avec un J0 antérieur aux deux mirages. L’interface a permis la saisie tardive de 80 puis 75 œufs qualifiés, deux exclusions de 15 et 8 par catégorie et une observation datée. Le bilan affichait **77 œufs restants**, dont 5 puis 2 restaient à classer aux mirages respectifs.
+
+Le fichier exporté hors connexion depuis Android contenait les trois vagues, les deux mirages, les deux exclusions et l’observation. Après avoir corrigé la quantité à 101, la restauration via le sélecteur Android a remis la quantité à 100 et rétabli le suivi complet. Les huit événements d’agenda préexistants sont restés identiques.
+
+La lecture de SQLite après fermeture forcée et redémarrage a retrouvé les mêmes données. Dans le profil fictif, les identifiants de rappel des deux vagues futures ont été vidés, puis `eier-sync-check` a été déclenchée par WorkManager avec l’application en arrière-plan. Android a signalé un succès. Les huit identifiants sont réapparus dans SQLite et le suivi de la troisième vague est resté intact.
+
+<img src="m2-bilan-clair.png" width="270" alt="Bilan M2 en thème clair, 77 œufs restants">
+<img src="m2-historique-sombre.png" width="270" alt="Historique M2 en thème sombre, deux exclusions et une observation">
+
+## APK de test
+
+L’APK `dist/Eier-1.4.3-M2-0cec05b.apk` correspond au commit `0cec05b`. Il porte le paquet `app.eier.incubation`, affiche `1.4.3` et utilise le `versionCode` 12. Son certificat correspond à celui de l’APK M1 testé.
+
+- SHA-256 APK `ecc5a7b3167f2d9274dfc002937b3f03437e2205aef067232a2b128bce55d61c`
+- SHA-256 du certificat `ee021c8961e1116d71b0f20fecdce8dcb382ab8ba3cb28636ea447a4d9c6e55f`
 
 ## Risques résiduels et préparation de M3
 
 Le journal est agrégé par quantité et par événement. La limite de 512 Kio s’applique aussi aux historiques riches en observations. La préparation de M3 pourra s’appuyer sur les identifiants stables, la quantité restante et les dates conservées par vague.
+
+La recette Android a utilisé un calendrier local fictif et un déclenchement forcé de WorkManager. La synchronisation sur un compte Google réel, la sonnerie à l’heure prévue et la demande de permission de notifications sur Android 13 et ultérieur restent à vérifier.
