@@ -49,7 +49,28 @@ Expo SDK **58.1.0** utilise ici **expo-sqlite 58.0.19**, installé via Expo. Le 
 
 ## Vérifications
 
-Les 20 tests métier M0/M0R conservent leurs simulations existantes. Les tests M1 supplémentaires utilisent de vrais fichiers SQLite via `node:sqlite`. Ils couvrent l’installation neuve, la migration des anciennes données, les métadonnées locales, les cas bloquants, le rollback, la reprise, deux runtimes indépendants, la réouverture des fichiers, la restauration M0/M0R et la reprise d’un transfert avec un calendrier simulé. Le workflow GitHub Actions conserve aussi la vérification des types, ESLint et celle des icônes. Les résultats d’exécution et de recette Android sont renseignés lors de la validation de la branche.
+Les **31 tests automatisés** sont passés. Les 20 tests métier M0/M0R conservent leurs simulations existantes. Les 11 tests d’intégration M1 utilisent de vrais fichiers SQLite via `node:sqlite`. Ils couvrent l’installation neuve, la migration des anciennes données, les métadonnées locales, les cas bloquants, le rollback, la reprise, deux runtimes indépendants, la réouverture des fichiers, la restauration M0/M0R et la reprise d’un transfert avec un calendrier simulé. TypeScript, ESLint et les icônes sont verts localement et dans la CI du commit de l’APK. [Exécution GitHub Actions](https://github.com/Ayota-Daniel/Eier/actions/runs/49125637627)
+
+## Recette Android
+
+Sur un émulateur Android 11 x86_64 isolé, l’APK M0R signé `5dbcfd3` a reçu deux vagues fictives par restauration. Les deux vagues ont ensuite été reliées au calendrier local de test via le parcours M0R. Avant la mise à jour, les deux vagues totalisaient huit événements et huit identifiants de rappel.
+
+À la première tentative de mise à jour, un calendrier Android sans couleur renvoyait `color: null`. Le validateur a refusé la valeur et SQLite a conservé le marqueur d’import à zéro. Les données AsyncStorage et les événements Android sont restés identiques. Le correctif et son test ont permis de reprendre la migration sur la même installation sans désinstaller.
+
+La mise à jour signée vers M1 a conservé les deux vagues, leurs dates et fenêtres, les rappels à 6 h 30 et 8 h 15, le thème sombre et le calendrier choisi. La comparaison des fichiers confirme que les lignes AsyncStorage, le point de récupération et les huit événements Android ont été préservés. SQLite indiquait le schéma 1 et l’import réussi. Le Wi-Fi et les données mobiles étaient coupés.
+
+Pour vérifier la tâche de fond, les identifiants de rappel des deux vagues ont été vidés dans la base de l’émulateur, puis WorkManager a lancé `eier-sync-check` avec Eier en arrière-plan. Le journal Android confirme le succès de la tâche et SQLite contient de nouveau les huit identifiants. Le déclenchement a été forcé pour la recette. Le respect du délai de planification et le déclenchement sonore à l’heure prévue n’ont pas été mesurés.
+
+L’export via le sélecteur Android a produit un fichier format 2, modèle 1, avec les deux vagues et leurs horaires. La restauration d’un fichier fictif au format M0 a rétabli les vagues localement avec le thème clair et laissé le calendrier sélectionné en place. Après confirmation explicite, le transfert a retrouvé les huit événements déjà présents et en a créé zéro. L’import du même fichier a ensuite affiché « Sauvegarde identique » et le point de récupération a été relu à l’identique.
+
+Dans un profil Android séparé, Eier a créé une base SQLite vide et validé son import initial sans historique. Avec l’accès à l’agenda refusé, un fichier M0R au format 2 a restauré les deux vagues en mode local avec leurs heures individuelles. La recette a utilisé un calendrier local fictif. La synchronisation sur un compte Google réel reste à vérifier, ainsi que l’autorisation des notifications sur Android 13 et ultérieur.
+
+## APK de test
+
+L’APK local `dist/Eier-1.4.3-M1-de9da4a.apk` correspond au commit `de9da4a`. Son manifeste indique `app.eier.incubation`, `versionName 1.4.3` et `versionCode 11`. La signature correspond à celle de l’APK M0R testé. L’installation Android par-dessus M0R a réussi.
+
+- SHA-256 APK `5f0c3c44a98c0d52439da62acb35291f8097fb6a62b9e2bee0d37b5ffc36cb85`
+- SHA-256 du certificat `ee021c8961e1116d71b0f20fecdce8dcb382ab8ba3cb28636ea447a4d9c6e55f`
 
 ## Risques résiduels et préparation de M2
 
