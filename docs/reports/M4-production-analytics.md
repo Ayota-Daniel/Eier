@@ -89,7 +89,7 @@ Historique de **1 000 vagues** (2,05 Mo, 900 clôturées et 100 en cours, chacun
 
 Avec un historique conséquent, l’appli **plante quand elle passe en arrière-plan** : touche Accueil, ou ouverture du sélecteur de fichiers pour une restauration. L’erreur est `TransactionTooLargeException`, avec un état d’activité de 1,34 Mo pour 400 vagues et 3,34 Mo pour 1 000.
 
-Le défaut est **reproduit à l’identique avec l’APK M3R** (`versionCode` 16) : il vient de l’écran principal, qui affiche toutes les cartes de vagues, et non de M4. Le seuil se situe vers 300 vagues. Les données restent intactes, mais au-delà de ce seuil la restauration et l’export par le sélecteur deviennent impossibles. M4 ne le corrige pas : la correction est à traiter à part.
+Le défaut est **reproduit à l’identique avec l’APK M3R** (`versionCode` 16) : il vient de l’écran principal, qui affiche toutes les cartes de vagues, et non de M4. Le seuil se situe vers 300 vagues. Les données restent intactes, mais au-delà de ce seuil la restauration et l’export par le sélecteur deviennent impossibles. M4 ne le corrigeait pas ; il est corrigé par M4R (`versionCode` 18), voir [M4R-scalability.md](M4R-scalability.md).
 
 ## APK signé
 
