@@ -10,7 +10,8 @@ import {
   type DiscardCategory, type DiscardStage, type HatchAllocation, type Observation, type Tracking, type TrackingChange,
 } from '../lib/tracking';
 import { loadTracking, saveTrackingChange } from '../lib/trackingService';
-import { eggBalance, emptyHatching, fertilityKnowledge, hatchChronologyConflicts, type HatchCycle } from '../lib/hatching';
+import { eggBalance, emptyHatching, hatchChronologyConflicts, hatchIndicators, type HatchCycle } from '../lib/hatching';
+import { mirageRateText } from '../lib/indicatorText';
 import { themedStyles, useTheme } from '../theme';
 import { useDialog } from './AppDialog';
 import { Text, TextInput } from './ui';
@@ -100,7 +101,7 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange, cycle, onS
   const timing = { j0: wave.key, today: dayKey(today).padStart(10, '0') };
   const summary = data && summarizeTracking(data, timing);
   const balance = data && eggBalance(data, cycle ?? emptyHatching(), timing);
-  const fertility = data && fertilityKnowledge(data, timing);
+  const indicators = data && hatchIndicators(data, cycle ?? emptyHatching(), timing);
   const inherited = data && cycle ? hatchChronologyConflicts(cycle, data) : [];
   const plan = planWave(wave.j0, speciesForWave(wave));
   const historyEdit = editor && (editor.kind === 'discard' || editor.kind === 'observation') && editor.entry ? editor : null;
@@ -142,19 +143,15 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange, cycle, onS
             const canEnter = compareDays(today, scheduled.day) >= 0;
             const label = ASSESSMENT_STAGES[stage];
             const countLabel = index === 0 ? 'Fécondés' : 'Bien développés';
-            const rate = row.available !== null && row.available > 0 && row.qualifying !== null ? row.qualifying / row.available : null;
-            // Un taux n’est définitif que si chaque œuf disponible est classé (fécondation connue au Mirage 1).
-            const definitive = index === 0 ? fertility?.undetermined === 0 : row.unclassified === 0;
+            // Le caractère définitif vient de l’indicateur métier, incertitudes chronologiques héritées comprises.
+            const rate = indicators && mirageRateText(indicators.indicators[index === 0 ? 'fertility' : 'development'], stage, indicators.biology.undetermined);
             return <View style={s.block} key={stage}>
               <Text style={s.label}>{label} · {scheduled.stage.span}</Text>
               <Text style={s.hint}>Prévu à partir du {formatDay(scheduled.day)}</Text>
               <Text style={s.text}>Disponibles · {countText(row.available, 'Inconnu')}</Text>
               <Text style={s.text}>{countLabel} · {countText(row.qualifying)}</Text>
-              {rate !== null && <Text style={s.text}>{index === 0 ? 'Taux de fécondation' : 'Proportion bien développée'}{definitive ? '' : index === 0 ? ' observé' : ' observée'} · {rate.toLocaleString('fr-FR', { style: 'percent', maximumFractionDigits: 1 })} des disponibles</Text>}
-              {rate !== null && !definitive && <Text style={s.hint}>{index === 0
-                ? fertility?.undetermined ? `Fécondation indéterminée pour ${countText(fertility.undetermined)} œuf(s) : taux minimal, non définitif.`
-                  : 'Fécondation indéterminée pour une partie des œufs : taux minimal, non définitif.'
-                : 'Des œufs restent à classer : taux minimal, non définitif.'}</Text>}
+              {rate && <Text style={s.text}>{rate.label}</Text>}
+              {rate?.hint && <Text style={s.hint}>{rate.hint}</Text>}
               <Text style={s.text}>Écartés attribués à cette étape · {countText(row.excluded)}</Text>
               <Text style={s.text}>Restant à classer · {countText(row.unclassified, 'Inconnu')}</Text>
               {row.timingUncertain && <Text style={s.hint}>Les dates ou le moment des exclusions ne permettent pas de confirmer la population à ce mirage.</Text>}
