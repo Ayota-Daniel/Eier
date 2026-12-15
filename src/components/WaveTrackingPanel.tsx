@@ -145,7 +145,7 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange, cycle, onS
               <Text style={s.hint}>Prévu à partir du {formatDay(scheduled.day)}</Text>
               <Text style={s.text}>Disponibles · {countText(row.available, 'Inconnu')}</Text>
               <Text style={s.text}>{countLabel} · {countText(row.qualifying)}</Text>
-              {rate !== null && <Text style={s.text}>{index === 0 ? 'Taux de fécondation' : 'Proportion bien développée'}{definitive ? '' : ' observée'} · {rate.toLocaleString('fr-FR', { style: 'percent', maximumFractionDigits: 1 })} des disponibles</Text>}
+              {rate !== null && <Text style={s.text}>{index === 0 ? 'Taux de fécondation' : 'Proportion bien développée'}{definitive ? '' : index === 0 ? ' observé' : ' observée'} · {rate.toLocaleString('fr-FR', { style: 'percent', maximumFractionDigits: 1 })} des disponibles</Text>}
               {rate !== null && !definitive && <Text style={s.hint}>{index === 0
                 ? fertility?.undetermined ? `Fécondation indéterminée pour ${countText(fertility.undetermined)} œuf(s) : taux minimal, non définitif.`
                   : 'Fécondation indéterminée pour une partie des œufs : taux minimal, non définitif.'
