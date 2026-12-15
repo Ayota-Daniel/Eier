@@ -1519,3 +1519,239 @@ test('M3R : ancienne sauvegarde au modèle 4 contradictoire restaurée, modèle 
     assert.throws(() => deserializeBackup(JSON.stringify(broken)), /invalides|Résultat|résultat/);
   });
 });
+
+// ---- M4 : statistiques de production ------------------------------------------------
+const { productionResults, productionDashboard, readProductionData, periodRange } = require('../src/lib/analytics');
+const { mirageRateText } = require('../src/lib/indicatorText');
+const statsToday = '2026-12-13';
+const resultsOf = async (store) => productionResults(await readProductionData(store), statsToday);
+const board = (results, filters = {}) => productionDashboard(results, { from: null, to: null, speciesId: null, ...filters }, statsToday);
+function lotOn(id, key, initialEggCount = 100, speciesId = 'poule') {
+  const [year, month, day] = key.split('-').map(Number);
+  const wave = { ...oldLot, id, key, j0: { year, month, day }, speciesId, initialEggCount };
+  if (initialEggCount === null) delete wave.initialEggCount;
+  return wave;
+}
+async function produce(store, id, alive, hatchDay, end, nonHatched, options = {}) {
+  const data = await store.hatching.change(id, freshHatch(alive, hatchDay), `${id}-h`, then);
+  return store.hatching.change(id, closeLot(data, nonHatched, { actualEnd: end, ...options }), `${id}-c`, then);
+}
+async function dump(f) {
+  const sql = f.connect();
+  const tables = await sql.getAllAsync(`SELECT name FROM sqlite_master WHERE type='table' ORDER BY name`);
+  const out = {};
+  for (const { name } of tables) out[name] = await sql.getAllAsync(`SELECT * FROM "${name}"`);
+  await sql.closeAsync();
+  return JSON.stringify(out);
+}
+
+test('M4 : taux agrégés pondérés 59/110 et non moyenne des pourcentages', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lotOn('a', '2026-11-01', 10), lotOn('b', '2026-11-01', 100)]);
+    await produce(store, 'a', 9, '2026-11-22', '2026-11-23', 1);
+    await produce(store, 'b', 50, '2026-11-22', '2026-11-23', 50);
+    const { closed } = board(await resultsOf(store));
+    const rate = closed.rates.hatchingOnInitial;
+    assert.deepEqual([rate.definitive.numerator, rate.definitive.denominator, rate.definitive.waves, rate.excluded], [59, 110, 2, 0]);
+    assert.equal(rate.definitive.value, 59 / 110);
+    assert.notEqual(Math.round(rate.definitive.value * 1000), 700);
+    assert.equal(rate.population, 'initial');
+    // Sans mirage, la fécondation est inconnue : vagues exclues avec leur raison, aucun zéro inventé.
+    assert.deepEqual([closed.rates.fertility.definitive.waves, closed.rates.fertility.definitive.value, closed.rates.fertility.reasons],
+      [0, null, { missing_assessment: 2 }]);
+    assert.deepEqual(closed.rates.hatchingOnTransferred.reasons, { no_physical_transfer: 2 });
+    assert.deepEqual(closed.counts.hatched, { total: 59, waves: 2, unknown: 0 });
+  });
+});
+
+test('M4 : filtres ce mois, cette année, tout, période personnalisée et espèce', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lotOn('p-old', '2025-12-01'), lotOn('p-nov', '2026-10-20'), lotOn('p-dec', '2026-11-15'),
+      lotOn('c-dec', '2026-11-20', 40, 'caille-japonaise'), lotOn('p-open', '2026-11-25')]);
+    await produce(store, 'p-old', 70, '2025-12-21', '2025-12-22', 30);
+    await produce(store, 'p-nov', 80, '2026-11-09', '2026-11-10', 20);
+    await produce(store, 'p-dec', 60, '2026-12-05', '2026-12-06', 40);
+    await produce(store, 'c-dec', 30, '2026-12-07', '2026-12-08', 10);
+    const results = await resultsOf(store);
+    const ids = (filters) => {
+      const view = board(results, filters);
+      return [view.closed.waves.map((entry) => entry.waveId).sort(), view.open.waves.map((entry) => entry.waveId)];
+    };
+    assert.deepEqual(periodRange('month', statsToday), { from: '2026-12-01', to: '2026-12-31' });
+    assert.deepEqual(periodRange('month', '2027-02-10'), { from: '2027-02-01', to: '2027-02-28' });
+    assert.deepEqual(periodRange('year', statsToday), { from: '2026-01-01', to: '2026-12-31' });
+    assert.deepEqual(periodRange('custom', statsToday, { from: '2026-11-30', to: '2026-11-01' }), { from: '2026-11-01', to: '2026-11-30' });
+    assert.deepEqual(ids(periodRange('month', statsToday)), [['c-dec', 'p-dec'], ['p-open']]);
+    assert.deepEqual(ids(periodRange('year', statsToday)), [['c-dec', 'p-dec', 'p-nov'], ['p-open']]);
+    assert.deepEqual(ids({}), [['c-dec', 'p-dec', 'p-nov', 'p-old'], ['p-open']]);
+    assert.deepEqual(ids({ from: '2026-11-01', to: '2026-11-30' }), [['p-nov'], ['p-open']]);
+    // Une vague commencée après la période n’y était pas en cours.
+    assert.deepEqual(ids({ from: '2025-01-01', to: '2025-12-31' }), [['p-old'], []]);
+    assert.deepEqual(ids({ ...periodRange('year', statsToday), speciesId: 'caille-japonaise' }), [['c-dec'], []]);
+    const view = board(results, periodRange('year', statsToday));
+    assert.deepEqual(view.species, ['caille-japonaise', 'poule']);
+    // Série mensuelle : les mois sans clôture n’ont aucune donnée (pas un zéro mesuré).
+    assert.equal(view.series.unit, 'month');
+    assert.deepEqual(view.series.points.map((point) => [point.key, point.waves, point.hatched.waves]).slice(10),
+      [['2026-11', 1, 1], ['2026-12', 2, 2]]);
+    assert.equal(view.series.points[0].hatching.value, null);
+    assert.equal(view.series.points[11].hatching.numerator, 90);
+    assert.equal(view.series.points[11].hatching.denominator, 140);
+    assert.deepEqual(board(results).series.points.map((point) => [point.key, point.waves]), [['2025', 1], ['2026', 3]]);
+    assert.deepEqual(view.bySpecies.map((row) => [row.speciesId, row.waves, row.hatchingOnInitial.definitive.value]),
+      [['poule', 2, 140 / 200], ['caille-japonaise', 1, 30 / 40]]);
+  });
+});
+
+test('M4 : quantités inconnues distinctes de zéro, zéro confirmé et vague en cours provisoire', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lotOn('unknown', '2026-11-01', null), lotOn('zero', '2026-11-01', 20), lotOn('running', '2026-11-20', 50)]);
+    await produce(store, 'unknown', 30, '2026-11-22', '2026-11-23', null, { allowIncomplete: true });
+    const zero = await store.hatching.load('zero');
+    await store.hatching.change('zero', closeLot(zero, 20, { zero: true, actualEnd: '2026-11-23' }), 'zero-c', then);
+    const { closed, open, quality } = board(await resultsOf(store));
+    assert.deepEqual(closed.counts.initial, { total: 20, waves: 1, unknown: 1 });
+    assert.deepEqual(closed.counts.hatched, { total: 30, waves: 2, unknown: 0 });
+    const rate = closed.rates.hatchingOnInitial;
+    assert.deepEqual([rate.definitive.numerator, rate.definitive.denominator, rate.definitive.value, rate.definitive.waves], [0, 20, 0, 1]);
+    assert.equal(rate.excluded, 1);
+    assert.equal(rate.partial.waves, 0);
+    assert.deepEqual([quality.unknownInitial, quality.productionIncomplete, closed.incomplete], [1, 1, 1]);
+    // Vague en cours sans éclosion : éclosions inconnues, jamais nulles.
+    assert.deepEqual(open.counts.hatched, { total: 0, waves: 0, unknown: 1 });
+    assert.deepEqual(open.rates.hatchingOnInitial.reasons, { not_observed: 1 });
+    assert.equal(open.rates.hatchingOnInitial.definitive.value, null);
+  });
+});
+
+test('M4 : clôtures incomplètes, biologie incomplète et anciennes clôtures sans bilan figé', async (t) => {
+  const f = fixture(t);
+  const old = f.connect();
+  for (const migration of MIGRATIONS.slice(0, 4)) await old.execAsync(migration);
+  await old.execAsync('PRAGMA user_version=4');
+  await old.runAsync('UPDATE app_metadata SET legacy_imported=1');
+  await old.runAsync(`INSERT INTO incubation_waves(id,j0,species_id,days,added_at,destination,events,sync_state,position,initial_egg_count)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`, oldLot.id, oldLot.key, oldLot.speciesId, JSON.stringify(oldLot.days), oldLot.addedAt, oldLot.destination,
+  JSON.stringify(oldLot.events), oldLot.sync, 0, 100);
+  await old.runAsync(`INSERT INTO wave_hatch_events(id,wave_id,occurred_at,minute,hatched_alive_count,hatched_dead_count,after_transfer,note,created_at,updated_at)
+    VALUES ('m3-h',?,'2026-12-07',NULL,60,0,0,NULL,?,?)`, oldLot.id, then, then);
+  await old.runAsync(`INSERT INTO wave_closures(id,wave_id,position,actual_end,closed_at,reopened_at,reopen_note,note,completeness,zero_confirmed,non_hatched_known)
+    VALUES ('m3-close',?,0,'2026-12-10',?,NULL,NULL,NULL,'complete',0,1)`, oldLot.id, then);
+  await old.runAsync(`INSERT INTO wave_closure_eggs(closure_id,category_key,quantity,note) VALUES ('m3-close','unknown',40,NULL)`);
+  await old.closeAsync();
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [...await readHistory(store), lotOn('inc', '2026-11-20'), lotOn('bio', '2026-11-20')]);
+    await produce(store, 'inc', 60, '2026-12-08', '2026-12-10', null, { allowIncomplete: true });
+    await produce(store, 'bio', 70, '2026-12-08', '2026-12-10', 30);
+    const results = await resultsOf(store);
+    const legacy = results.find((entry) => entry.waveId === oldLot.id);
+    assert.deepEqual([legacy.status, legacy.source, legacy.production, legacy.counts.nonHatched, legacy.counts.hatched], ['closed', 'recomputed', 'complete', 40, 60]);
+    assert.equal(results.find((entry) => entry.waveId === 'bio').source, 'snapshot');
+    const { closed, quality, breakdown } = board(results);
+    const rate = closed.rates.hatchingOnInitial;
+    // Le bilan incomplet reste séparé : il ne contamine pas le taux définitif.
+    assert.deepEqual([rate.definitive.numerator, rate.definitive.denominator, rate.partial.numerator, rate.partial.denominator, rate.partial.waves],
+      [130, 200, 60, 100, 1]);
+    assert.deepEqual(rate.reasons, { production_incomplete: 1 });
+    // Bilans complets mais fécondation inconnue : pas de taux sur œufs fécondés.
+    assert.deepEqual([closed.rates.hatchingOnFertile.definitive.waves, closed.rates.hatchingOnFertile.excluded], [0, 3]);
+    assert.deepEqual([quality.noSnapshot, quality.biologyIncomplete, quality.productionIncomplete, quality.complete], [1, 2, 1, 0]);
+    assert.deepEqual([breakdown.waves, breakdown.skipped, breakdown.initial, breakdown.alive, breakdown.nonHatched, breakdown.excluded],
+      [2, 1, 200, 130, 70, 0]);
+  });
+});
+
+test('M4 : contradiction historique sur une population classée, libellé observé, réouverture et clôture corrective', async (t) => {
+  const f = fixture(t);
+  const old = await m3Base(f);
+  await old.runAsync(`INSERT INTO egg_discard_events(id,wave_id,stage_key,category_key,quantity,occurred_at,note,created_at,updated_at,legacy_timing,qualified_discard_count)
+    VALUES ('m3-inf',?,'mirage1','unfertilized_confirmed',20,'2026-12-08',NULL,?,?,0,0)`, oldLot.id, then, then);
+  await f.runtime()(async (store) => {
+    let data = await store.hatching.load(oldLot.id);
+    let result = indicatorsOf(data);
+    // Population entièrement classée (80 fécondés + 20 non fécondés) mais date héritée contradictoire.
+    assert.deepEqual([result.biology.undetermined, result.indicators.fertility.nature, result.indicators.fertility.reason], [0, 'partial', 'historical_timing']);
+    const text = mirageRateText(result.indicators.fertility, 'mirage1', result.biology.undetermined);
+    assert.match(text.label, /^Taux de fécondation observé · 80/);
+    assert.match(text.hint, /date historique/);
+    assert.equal(text.definitive, false);
+    data = await store.hatching.change(oldLot.id, closeLot(data, 67), 'close-1', then);
+    let view = board(await resultsOf(store));
+    assert.deepEqual([view.quality.historical, view.closed.rates.fertility.definitive.waves, view.closed.rates.fertility.partial.value],
+      [1, 0, 0.8]);
+    assert.deepEqual(view.closed.rates.fertility.reasons, { historical_timing: 1 });
+    assert.deepEqual(view.closed.rates.hatchingOnFertile.reasons, { historical_timing: 1 });
+    assert.deepEqual([view.closed.rates.hatchingOnInitial.definitive.numerator, view.closed.rates.hatchingOnInitial.definitive.denominator], [10, 100]);
+    // Rouverte : elle ne contribue plus aux statistiques définitives.
+    await store.hatching.change(oldLot.id, { kind: 'reopen', reason: 'Dates à corriger' }, 'unused', later);
+    view = board(await resultsOf(store));
+    assert.deepEqual([view.closed.waves.length, view.open.waves.length, view.closed.counts.hatched.total], [0, 1, 0]);
+    // Régularisation par la date réelle des éclosions (le relevé du 07/12 datait en fait du 10/12).
+    await store.hatching.change(oldLot.id, freshHatch(10, '2026-12-10', { editId: 'm3-h' }), 'unused', later);
+    data = await store.hatching.load(oldLot.id);
+    result = indicatorsOf(data);
+    assert.equal(mirageRateText(result.indicators.fertility, 'mirage1', result.biology.undetermined).label.startsWith('Taux de fécondation · 80'), true);
+    await store.hatching.change(oldLot.id, closeLot(data, 67), 'close-2', later);
+    view = board(await resultsOf(store));
+    // Une seule contribution : la clôture corrective remplace la précédente.
+    assert.deepEqual([view.closed.waves.length, view.closed.counts.hatched.total, view.quality.corrected, view.quality.historical], [1, 10, 1, 0]);
+    assert.deepEqual([view.closed.rates.fertility.definitive.numerator, view.closed.rates.fertility.definitive.denominator], [80, 100]);
+    assert.deepEqual([view.closed.rates.hatchingOnFertile.definitive.numerator, view.closed.rates.hatchingOnFertile.definitive.denominator], [10, 80]);
+  });
+});
+
+test('M4 : correction de la fin réelle, déplacement de période sans double comptage', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lotOn('move', '2026-11-01')]);
+    await produce(store, 'move', 50, '2026-11-22', '2026-11-28', 50);
+    const november = { from: '2026-11-01', to: '2026-11-30' };
+    const december = periodRange('month', statsToday);
+    const count = (view) => [view.closed.waves.length, view.open.waves.length];
+    let results = await resultsOf(store);
+    assert.deepEqual([count(board(results, november)), count(board(results, december))], [[1, 0], [0, 0]]);
+    await store.hatching.change('move', { kind: 'reopen', reason: 'Fin erronée' }, 'unused', later);
+    let data = await store.hatching.change('move', { kind: 'correctEnd', actualEnd: '2026-12-02', reason: 'Dernier œuf le 2' }, 'unused', later);
+    results = await resultsOf(store);
+    assert.deepEqual([count(board(results, november)), count(board(results, december))], [[0, 1], [0, 1]]);
+    data = await store.hatching.change('move', closeLot(data, 50, { actualEnd: '2026-12-02' }), 'move-2', later);
+    results = await resultsOf(store);
+    assert.deepEqual([results[0].end, results[0].closureId, results[0].closures], ['2026-12-02', 'move-2', 2]);
+    assert.deepEqual([count(board(results, november)), count(board(results, december))], [[0, 0], [1, 0]]);
+    assert.deepEqual(board(results).closed.counts.hatched, { total: 50, waves: 1, unknown: 0 });
+  });
+});
+
+test('M4 : statistiques relues après restauration, sans écriture des données opérationnelles', async (t) => {
+  const f = fixture(t);
+  const open = f.runtime();
+  let expected;
+  let file;
+  await open(async (store) => {
+    await writeHistory(store, [lotOn('r1', '2026-11-01'), lotOn('r2', '2026-11-20', 30)]);
+    await produce(store, 'r1', 72, '2026-11-22', '2026-11-23', 28);
+    await store.hatching.change('r2', freshHatch(5, '2026-12-10'), 'r2-h', then);
+    expected = await resultsOf(store);
+    file = deserializeBackup(serializeBackup(toBackupData(await readSnapshot(store)), '1.4.3', later));
+  });
+  // Lecture seule : aucune requête d’écriture et base identique octet pour octet dans ses tables.
+  const before = await dump(f);
+  f.failRunWith((name, sql) => { if (name === DATABASE_NAME) assert.fail(`Écriture inattendue : ${sql}`); });
+  const data = await open(readProductionData);
+  f.failRunWith(() => {});
+  assert.deepEqual(productionResults(data, statsToday), expected);
+  assert.equal(await dump(f), before);
+  await open(async (store) => {
+    await writeHistory(store, []);
+    assert.deepEqual(board(await resultsOf(store)).closed.waves, []);
+    const current = await readSnapshot(store);
+    await restoreConfirmedData(store, prepareRestore(file, current), current, async () => {});
+    const restored = await resultsOf(store);
+    assert.deepEqual(restored, expected);
+    const view = board(restored);
+    assert.deepEqual([view.closed.waves.length, view.open.waves.length, view.closed.counts.alive.total, view.open.counts.hatched.total], [1, 1, 72, 5]);
+  });
+});
