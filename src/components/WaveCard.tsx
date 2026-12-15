@@ -9,9 +9,12 @@ import { Day, addDays, compareDays, daysBetween, formatDay, formatDayShort, next
 import type { SyncState, Wave } from '../lib/storage';
 import { speciesForWave } from '../lib/species';
 import type { Assessment } from '../lib/tracking';
+import type { HatchCycle } from '../lib/hatching';
+import type { ReminderResult } from '../lib/sync';
 import { Palette, themedStyles, useTheme } from '../theme';
 import { SpeciesIcon } from './SpeciesIcon';
 import { WaveTrackingPanel } from './WaveTrackingPanel';
+import { WaveHatchingPanel } from './WaveHatchingPanel';
 import { Text } from './ui';
 
 type Props = {
@@ -25,6 +28,7 @@ type Props = {
   onToggle: () => void;
   onExport: () => void;
   onDelete: () => void;
+  onReminders: (result: ReminderResult) => void;
 };
 
 const status = (C: Palette): Record<SyncState, { icon: keyof typeof Icon.glyphMap; label: string; fg: string; bg: string }> => ({
@@ -41,11 +45,13 @@ function relative(n: number): string {
   return `dans ${n} j`;
 }
 
-export function WaveCard({ wave, reminderLabel, onEditReminder, today, expanded, onToggle, onExport, onDelete }: Props) {
+export function WaveCard({ wave, reminderLabel, onEditReminder, today, expanded, onToggle, onExport, onDelete, onReminders }: Props) {
   const species = speciesForWave(wave);
   const plan = planWave(wave.j0, species);
   const next = nextStage(wave.j0, species, today);
   const [assessments, setAssessments] = useState<Assessment[] | null>(null);
+  const [hatching, setHatching] = useState<HatchCycle | null>(null);
+  const [trackingRevision, setTrackingRevision] = useState(0);
   const windowEnd = (step: typeof plan[number]) => addDays(wave.j0, species.until?.[step.stage.key] ?? step.stage.offsetDays);
   const activeWindow = plan.find((step) => compareDays(step.day, today) <= 0 && compareDays(windowEnd(step), today) >= 0);
   const { c: C } = useTheme();
@@ -68,7 +74,7 @@ export function WaveCard({ wave, reminderLabel, onEditReminder, today, expanded,
             {species.name}
           </Text>
           <Text style={s.next} numberOfLines={1}>
-            {next
+            {wave.closed ? 'Incubation clôturée' : next
               ? `${next.stage.emoji} ${next.stage.label} · ${formatDayShort(next.day)} (${relative(daysBetween(today, next.day))})`
               : activeWindow ? `${activeWindow.stage.label} · fenêtre prévue en cours` : 'Calendrier théorique terminé'}
           </Text>
@@ -89,8 +95,9 @@ export function WaveCard({ wave, reminderLabel, onEditReminder, today, expanded,
             const past = compareDays(windowEnd(p), today) < 0;
             const isToday = compareDays(p.day, today) === 0;
             const mirage = p.stage.key === 'mirage1' || p.stage.key === 'mirage2';
-            const recorded = assessments?.some((result) => result.stage === p.stage.key) ?? false;
-            const label = recorded ? 'Résultat enregistré'
+            const recorded = mirage ? assessments?.some((result) => result.stage === p.stage.key) ?? false
+              : p.stage.key === 'eclosoir' ? !!hatching?.transfer : !!hatching?.events.length || (!!wave.closed && !!hatching?.closures.at(-1)?.zeroConfirmed);
+            const label = recorded ? p.stage.key === 'eclosoir' ? 'Mise en éclosoir renseignée' : 'Résultat enregistré'
               : past ? mirage && assessments ? 'Date prévue passée · résultat non renseigné' : 'Date prévue passée'
               : compareDays(p.day, today) > 0 ? 'Prévu' : 'Fenêtre prévue en cours';
             return (
@@ -113,7 +120,7 @@ export function WaveCard({ wave, reminderLabel, onEditReminder, today, expanded,
             );
           })}
 
-          {next ? (
+          {wave.closed ? <Text style={s.info}>Incubation clôturée · rappels Eier arrêtés pour cette vague.</Text> : next ? (
             <Pressable
               onPress={onEditReminder}
               style={({ pressed }) => [s.reminderRow, pressed && { opacity: 0.6 }]}
@@ -139,7 +146,9 @@ export function WaveCard({ wave, reminderLabel, onEditReminder, today, expanded,
               : ''}
           </Text>
 
-          <WaveTrackingPanel wave={wave} today={today} onAssessmentsChange={setAssessments} />
+          <WaveTrackingPanel wave={wave} today={today} onAssessmentsChange={setAssessments} cycle={hatching}
+            onSaved={() => setTrackingRevision((revision) => revision + 1)} />
+          <WaveHatchingPanel wave={wave} today={today} trackingRevision={trackingRevision} onCycleChange={setHatching} onReminders={onReminders} />
           <View style={s.actions}>
             <Pressable onPress={onExport} style={({ pressed }) => [s.btn, pressed && { opacity: 0.6 }]}>
               <Icon name="export-variant" size={20} color={C.text} />

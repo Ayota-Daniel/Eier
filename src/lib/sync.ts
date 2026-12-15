@@ -54,7 +54,7 @@ async function checkPendingSyncsIn(store: KeyValueStore): Promise<{ history: Wav
       w.sync = 'synced';
       w.syncedAt = new Date().toISOString();
       changed = true;
-      await notifySynced(w.j0, speciesForWave(w), w.calendarAccount || w.calendarTitle, w.events.length);
+      if (!w.closed) await notifySynced(w.j0, speciesForWave(w), w.calendarAccount || w.calendarTitle, w.events.length);
     }
   }
 
@@ -124,6 +124,7 @@ async function syncCalendarRemindersIn(store: KeyValueStore, calendarGranted: bo
   const history = await readHistory(store);
   let changed = false;
   for (const w of history) {
+    if (w.closed) continue;
     if (snapshotCalendarMinutes(w)) changed = true;
     const wanted = waveReminderMinutes(w);
     if (w.reminderMinutes === undefined) {
@@ -150,7 +151,7 @@ export function setWaveReminder(waveId: string, minutes: number, calendarGranted
   return withStorage(async (store) => {
     const history = await readHistory(store);
     const w = history.find((x) => x.id === waveId);
-    if (!w) return { history, status: 'ok' };
+    if (!w || w.closed) return { history, status: 'ok' };
     snapshotCalendarMinutes(w);
     w.reminderMinutes = minutes;
     await writeHistory(store, history);
@@ -172,6 +173,7 @@ export function keepAliveText(history: Wave[]): string {
   const today = dayFromDate(new Date());
   let best: { at: number; text: string } | null = null;
   for (const w of history) {
+    if (w.closed) continue;
     const species = speciesForWave(w);
     const minutes = waveReminderMinutes(w);
     for (let day = today, i = 0; i < 2; i++) {

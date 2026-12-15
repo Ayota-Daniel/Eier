@@ -32,6 +32,8 @@ export type Wave = {
   speciesId: string;
   /** Quantité à la mise en incubation, absente sur les anciennes vagues. */
   initialEggCount?: number;
+  /** État dérivé d’une clôture réelle active. */
+  closed?: true;
   /** Jours des étapes au moment de la création (le catalogue peut changer ensuite). */
   days?: StageDays;
   until?: Partial<StageDays>;

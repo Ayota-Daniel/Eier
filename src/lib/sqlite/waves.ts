@@ -13,14 +13,15 @@ type WaveRow = {
   calendar_title: string | null; calendar_account: string | null; events: string;
   notification_ids: string | null; reminder_hour: number | null; reminder_minutes: number | null;
   calendar_reminder_minutes: number | null; sync_state: Wave['sync']; synced_at: string | null;
-  restored: 1 | null; exported_at: string | null; initial_egg_count: number | null;
+  restored: 1 | null; exported_at: string | null; initial_egg_count: number | null; closed: 0 | 1;
 };
 
 export async function readWaves(db: SqlConnection): Promise<Wave[]> {
-  const rows = await db.getAllAsync<WaveRow>('SELECT * FROM incubation_waves ORDER BY j0 DESC, added_at DESC, position');
+  const rows = await db.getAllAsync<WaveRow>(`SELECT w.*, EXISTS(SELECT 1 FROM wave_closures c WHERE c.wave_id = w.id AND c.reopened_at IS NULL) AS closed
+    FROM incubation_waves w ORDER BY j0 DESC, added_at DESC, position`);
   return rows.map((row) => ({
     id: row.id, key: row.j0, j0: dayFromKey(row.j0), speciesId: row.species_id,
-    initialEggCount: row.initial_egg_count ?? undefined,
+    initialEggCount: row.initial_egg_count ?? undefined, closed: row.closed ? true : undefined,
     days: JSON.parse(row.days), until: row.until_days === null ? undefined : JSON.parse(row.until_days),
     addedAt: row.added_at, destination: row.destination, calendarId: row.calendar_id ?? undefined,
     calendarTitle: row.calendar_title ?? undefined, calendarAccount: row.calendar_account ?? undefined,

@@ -17,6 +17,7 @@ export async function reconcileReminders(
   const knownIds = new Set(history.flatMap((w) => w.notificationIds ?? []));
   const waves = history.map((w) => ({ ...w, notificationIds: [] as string[] }));
   const expected = new Map(waves.flatMap((w) => {
+    if (w.closed) return [];
     const species = speciesForWave(w);
     return planWave(w.j0, species).flatMap(({ stage, day }) => {
       const date = reminderDate(day, waveReminderMinutes(w));

@@ -101,11 +101,12 @@ test('SQLite neuf et historique hérité vide, schéma et marqueur persistants',
     const open = f.runtime();
     assert.deepEqual(await open(readHistory), []);
     const query = f.connect();
-    assert.equal((await query.getFirstAsync('PRAGMA user_version')).user_version, 3);
+    assert.equal((await query.getFirstAsync('PRAGMA user_version')).user_version, MIGRATIONS.length);
     assert.equal((await query.getFirstAsync('SELECT legacy_imported FROM app_metadata')).legacy_imported, 1);
     const tables = await query.getAllAsync("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name");
     assert.deepEqual(tables.map(({ name }) => name), ['app_metadata', 'app_settings', 'calendar_transfer_intents', 'egg_discard_events',
-      'incubation_waves', 'recovery_checkpoint', 'wave_assessments', 'wave_observations']);
+      'incubation_waves', 'recovery_checkpoint', 'wave_assessments', 'wave_closure_eggs', 'wave_closures', 'wave_hatch_events',
+      'wave_hatch_mortalities', 'wave_hatch_transfers', 'wave_observations']);
     assert.deepEqual(Object.fromEntries(f.entries), entries);
   }
 });
@@ -349,7 +350,7 @@ test('transfert calendrier interrompu puis repris avec nouvelle connexion SQLite
   assert.equal(await open((store) => store.getItem(KEYS.transfer)), '[]');
 });
 
-test('schéma 1 → 3 sur SQLite existant, rollback d’un DDL incomplet et reprise', async (t) => {
+test('schéma 1 → 4 sur SQLite existant, rollback d’un DDL incomplet et reprise', async (t) => {
   const f = fixture(t);
   const old = f.connect();
   await old.execAsync(MIGRATIONS[0]);
@@ -372,7 +373,7 @@ test('schéma 1 → 3 sur SQLite existant, rollback d’un DDL incomplet et repr
     assert.equal(wave.reminderMinutes, linked.reminderMinutes);
     assert.deepEqual(await store.tracking.load(linked.id), emptyTracking());
   });
-  assert.equal((await old.getFirstAsync('PRAGMA user_version')).user_version, 3);
+  assert.equal((await old.getFirstAsync('PRAGMA user_version')).user_version, MIGRATIONS.length);
   assert.equal((await old.getFirstAsync('SELECT initial_egg_count FROM incubation_waves')).initial_egg_count, null);
 });
 
@@ -517,7 +518,7 @@ test('sauvegarde M2 et restauration atomique du suivi, aperçu périmé, point d
   });
   const expected = exported.data.waves.find(({ id }) => id === linked.id);
   assert.equal(exported.backupVersion, 2);
-  assert.equal(exported.dataModelVersion, 3);
+  assert.equal(exported.dataModelVersion, 5);
   assert.equal(exported.data.waves.find(({ id }) => id === quail.id).initialEggCount, null);
   validateTracking(expected);
   assert.equal(summarizeTracking(expected).remaining, 85);
@@ -539,7 +540,7 @@ test('sauvegarde M2 et restauration atomique du suivi, aperçu périmé, point d
     assert.deepEqual(await store.tracking.load(linked.id), emptyTracking());
     const recovery = await readRecoveryPoint(store);
     assert.deepEqual(recovery.before, before);
-    assert.equal(recovery.version, 3);
+    assert.equal(recovery.version, 4);
     assert.equal(toBackupData(recovery.before).waves.find(({ id }) => id === linked.id).observations.length, 2);
 
     const now = await readSnapshot(store);
@@ -653,7 +654,7 @@ test('migration SQLite M2, ancien point de récupération et dates historiques m
     const raw = toBackupData(now);
     const old = {
       format: 'app.eier.backup', backupVersion: 2, dataModelVersion: 2, appVersion: '1.4.3', createdAt: then,
-      data: { ...raw, waves: raw.waves.map((wave) => ({
+      data: { ...raw, waves: raw.waves.map(({ hatching, ...wave }) => ({
         ...wave, assessments: wave.assessments.map(({ legacyTiming, ...entry }) => entry),
         discards: wave.discards.map(({ legacyTiming, qualifiedDiscardCount, ...entry }) => entry),
       })) },
@@ -681,11 +682,12 @@ test('migration SQLite M2, ancien point de récupération et dates historiques m
 
 test('le reclassement temporel d’un retrait M2 n’invalide pas une sauvegarde historique ni un bilan fiable', async (t) => {
   const f = fixture(t);
+  const { hatching: _hatching, ...oldWave } = backup.data.waves[0];
   const raw = {
     ...backup,
     dataModelVersion: 2,
     data: { ...backup.data, waves: [{
-      ...backup.data.waves[0], j0: oldLot.j0, initialEggCount: 100,
+      ...oldWave, j0: oldLot.j0, initialEggCount: 100,
       assessments: [{ id: 'm2-old-a', ...mirage1(95, '2026-11-27').value, createdAt: then, updatedAt: then }],
       discards: [{ id: 'm2-old-d', stage: 'other', quantity: 10, category: 'damaged', occurredAt: '2026-11-22', note: null, createdAt: then, updatedAt: then }],
     }] },
@@ -729,4 +731,791 @@ test('fichier de plus de 512 Kio, limites en UTF-8 et refus atomique d’un ajou
     assert.equal(deserializeBackup(reexport).data.waves[0].observations.length, 1000);
   });
   assert.throws(() => deserializeBackup(content.padEnd(MAX_BACKUP_BYTES + 1, ' ')), /4 Mio/);
+});
+
+const {
+  activeClosure, closureRevision, emptyHatching, hatchIndicators, hatchSummary,
+} = require('../src/lib/hatching');
+const { reconcileReminders } = require('../src/lib/reminderPlan');
+const hatchTiming = { j0: oldLot.key, today: '2026-12-13' };
+const transferTo = (count, occurredAt = '2026-12-06') => ({ kind: 'transfer', value: { mode: 'physical', count, occurredAt, note: null } });
+const freshHatch = (alive, occurredAt, { dead = 0, afterTransfer = false, minute = null, editId } = {}) => ({
+  kind: 'hatch', editId, value: { alive, dead, occurredAt, minute, afterTransfer, note: null },
+});
+const mortality = (count, occurredAt, afterSameDayHatches = false) => ({
+  kind: 'mortality', value: { count, occurredAt, afterSameDayHatches, note: null },
+});
+const closeLot = ({ cycle, tracking }, nonHatched, { zero = false, allowIncomplete = false, actualEnd = '2026-12-10' } = {}) => ({
+  kind: 'close', expected: closureRevision(cycle, tracking), allowIncomplete,
+  value: { actualEnd, zeroConfirmed: zero, note: null, nonHatched: nonHatched === null ? null :
+    nonHatched ? [{ category: 'unknown', count: nonHatched, note: null }] : [] },
+});
+
+test('scénarios A et B : progression sur plusieurs jours, mortalité et conservation des exclusions', async (t) => {
+  for (const additional of [0, 3]) {
+    const f = fixture(t);
+    const open = f.runtime();
+    await open(async (store) => {
+      await writeHistory(store, [oldLot]);
+      await store.tracking.change(oldLot.id, excluded('before_mirage1', 15, 'damaged', null, null, '2026-11-23'), 'before', then);
+      const h = store.hatching;
+      const save = (change, id) => h.change(oldLot.id, change, id, then);
+      await save(transferTo(85), 'unused');
+      if (additional) await store.tracking.change(oldLot.id, excluded('eclosion', additional, 'damaged', null, null, '2026-12-07'), 'inside', then);
+      for (const [alive, date] of [[12, '2026-12-07'], [46, '2026-12-08'], [14, '2026-12-09']]) await save(freshHatch(alive, date), date);
+      const data = await save(mortality(2, '2026-12-09'), 'dead');
+      const stats = hatchSummary(data.tracking, data.cycle, hatchTiming);
+      assert.deepEqual([stats.concerned, stats.totalHatched, stats.alive, stats.deaths, stats.remaining, stats.totalExcluded],
+        [85, 72, 70, 2, 13 - additional, 15 + additional]);
+      assert.equal(stats.before, 15);
+      assert.equal(stats.inside, additional);
+      assert.equal(stats.state, 'hatching');
+      await assert.rejects(save(closeLot(data, 13 - additional + 1), 'wrong'), /équilibrer le bilan/);
+      const closed = await save(closeLot(data, 13 - additional), 'closed');
+      assert.equal(activeClosure(closed.cycle).completeness, 'complete');
+      assert.equal(hatchIndicators(closed.tracking, closed.cycle, hatchTiming).indicators.liveYield.value, 0.7);
+      assert.equal((await readHistory(store))[0].closed, true);
+    });
+  }
+});
+
+test('transfert partiel, retraits hors transfert et signalement d’un retrait non attribué', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [oldLot]);
+    const save = (change, id) => store.hatching.change(oldLot.id, change, id, then);
+    const discard = (change, id) => store.tracking.change(oldLot.id, change, id, then);
+    await discard(excluded('other', 5, 'damaged', null, null, '2026-12-05'), 'early');
+    await assert.rejects(save(transferTo(96), 'unused'), /dépassent/);
+    await save(transferTo(80), 'unused');
+    await save(freshHatch(30, '2026-12-07'), 'hatch');
+    const withoutGroup = excluded('other', 3, 'damaged', null, null, '2026-12-07');
+    await discard(withoutGroup, 'out');
+    let data = await store.hatching.load(oldLot.id);
+    let stats = hatchSummary(data.tracking, data.cycle, hatchTiming);
+    assert.deepEqual([stats.notTransferred, stats.remaining, stats.uncertain], [15, null, 3]);
+    await discard({ ...withoutGroup, id: 'out', value: { ...withoutGroup.value, hatchAllocation: 'outside' } }, 'unused');
+    const outside = excluded('other', 12, 'damaged', null, null, '2026-12-07');
+    await discard({ ...outside, value: { ...outside.value, hatchAllocation: 'outside' } }, 'out2');
+    data = await store.hatching.load(oldLot.id);
+    stats = hatchSummary(data.tracking, data.cycle, hatchTiming);
+    assert.deepEqual([stats.notTransferred, stats.unexplained, stats.remaining, stats.outside, stats.totalExcluded], [15, 0, 50, 15, 20]);
+    assert.equal(activeClosure((await save(closeLot(data, 50), 'closed')).cycle).completeness, 'complete');
+  });
+});
+
+test('scénarios C et D : équipement inchangé, quantité inconnue et zéro confirmé', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    const unknown = { ...oldLot, id: 'unknown-hatch', initialEggCount: undefined };
+    const zero = { ...oldLot, id: 'zero-hatch', initialEggCount: 50 };
+    await writeHistory(store, [unknown, zero]);
+    const h = store.hatching;
+    const start = await h.load(unknown.id);
+    assert.deepEqual(start.cycle, emptyHatching());
+    assert.equal(hatchSummary(start.tracking, start.cycle, hatchTiming).state, 'incubating');
+    await h.change(unknown.id, { kind: 'transfer', value: { mode: 'same_equipment', count: null, occurredAt: '2026-12-06', note: null } }, 'unused', then);
+    await h.change(unknown.id, freshHatch(30, '2026-12-07'), 'hatch', then);
+    const data = await h.change(unknown.id, mortality(2, '2026-12-08'), 'dead', then);
+    const stats = hatchSummary(data.tracking, data.cycle, hatchTiming);
+    assert.deepEqual([stats.concerned, stats.alive, stats.remaining], [null, 28, null]);
+    await assert.rejects(h.change(unknown.id, closeLot(data, null), 'wrong', then), /bilan incomplet/);
+    const incomplete = await h.change(unknown.id, closeLot(data, null, { allowIncomplete: true }), 'incomplete', then);
+    assert.equal(activeClosure(incomplete.cycle).completeness, 'incomplete');
+    assert.equal(hatchIndicators(incomplete.tracking, incomplete.cycle, hatchTiming).indicators.liveYield.value, null);
+    const open = await h.load(zero.id);
+    await assert.rejects(h.change(zero.id, closeLot(open, 50), 'wrong', then), /bilan incomplet/);
+    const total = await h.change(zero.id, closeLot(open, 50, { zero: true, actualEnd: '2026-11-21' }), 'zero', then);
+    assert.equal(activeClosure(total.cycle).completeness, 'complete');
+    assert.deepEqual([hatchSummary(total.tracking, total.cycle, hatchTiming).observed, hatchIndicators(total.tracking, total.cycle, hatchTiming).indicators.liveYield.value], [true, 0]);
+  });
+});
+
+test('journal : dates réelles, ordre du même jour, incréments, non-duplication, correction et suppression', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [oldLot]);
+    const save = (change, id) => store.hatching.change(oldLot.id, change, id, then);
+    await assert.rejects(save(transferTo(15, '2026-11-19'), 'unused'), /date réelle/);
+    await save(transferTo(15), 'unused');
+    await assert.rejects(save(freshHatch(1, '2026-12-14'), 'future'), /date réelle/);
+    await assert.rejects(save(freshHatch(1, '2026-12-05'), 'before'), /suit|suivre/);
+    await assert.rejects(save(freshHatch(10, '2026-12-06'), 'one'), /ordre/);
+    await save(freshHatch(10, '2026-12-06', { dead: 1, minute: 480, afterTransfer: true }), 'one');
+    await assert.rejects(save(freshHatch(10, '2026-12-06', { dead: 1, afterTransfer: true }), 'one'), /déjà été enregistré/);
+    await assert.rejects(save(mortality(1, '2026-12-06'), 'inconnu'), /précisez l’ordre/i);
+    await save(mortality(9, '2026-12-06', true), 'dead');
+    await assert.rejects(save(mortality(2, '2026-12-06', true), 'excess'), /mortalité/i);
+    const late = await save(freshHatch(2, '2026-12-06', { minute: 570, afterTransfer: true }), 'two');
+    assert.deepEqual(late.cycle.events.map((record) => record.minute), [480, 570]);
+    assert.deepEqual([hatchSummary(late.tracking, late.cycle, hatchTiming).deaths,
+      hatchSummary(late.tracking, late.cycle, hatchTiming).alive], [10, 3]);
+    await assert.rejects(save(freshHatch(1, '2026-12-07', { editId: 'one' }), 'unused'), /mortalité/i);
+    await assert.rejects(save({ kind: 'deleteHatch', id: 'one' }, 'unused'), /mortalité/i);
+    await assert.rejects(save(transferTo(12), 'unused'), /dépassent/);
+    await assert.rejects(store.tracking.change(oldLot.id, excluded('other', 89, 'damaged', null, null, '2026-12-05'), 'too-many', then), /dépassent/);
+    await save({ kind: 'deleteMortality', id: 'dead' }, 'unused');
+    const edited = await save(freshHatch(7, '2026-12-06', { editId: 'one', afterTransfer: true }), 'unused');
+    assert.deepEqual(edited.cycle.events.map((record) => record.id), ['one', 'two']);
+    await save({ kind: 'deleteHatch', id: 'one' }, 'unused');
+    assert.equal((await store.hatching.load(oldLot.id)).cycle.events.length, 1);
+  });
+});
+
+test('clôture manuelle, révision contrôlée, réouverture et conservation des bilans antérieurs', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [oldLot]);
+    const save = (change, id, stamp = then) => store.hatching.change(oldLot.id, change, id, stamp);
+    const first = await save(freshHatch(20, '2026-12-07'), 'first');
+    const preview = closeLot(first, 80);
+    const second = await save(freshHatch(10, '2026-12-08'), 'second');
+    await assert.rejects(save(preview, 'stale'), /bilan/);
+    const closed = await save(closeLot(second, 70), 'first-close');
+    await assert.rejects(save(freshHatch(2, '2026-12-09'), 'cannot'), /Rouvrez/);
+    await assert.rejects(store.tracking.change(oldLot.id, { kind: 'quantity', count: 99 }, 'cannot', then), /Rouvrez/);
+    const reopened = await save({ kind: 'reopen', reason: 'Corriger le premier relevé' }, 'unused', later);
+    assert.equal(reopened.cycle.closures[0].closedAt, closed.cycle.closures[0].closedAt);
+    assert.equal(reopened.cycle.closures[0].reopenedAt, later);
+    assert.equal((await readHistory(store))[0].closed, undefined);
+    await assert.rejects(save(mortality(1, '2026-12-11'), 'too-late', later), /fin réelle précédente/);
+    const corrected = await save(freshHatch(19, '2026-12-07', { editId: 'first' }), 'unused', later);
+    const final = await save(closeLot(corrected, 71), 'last-close', later);
+    assert.deepEqual(final.cycle.closures.map(({ id, nonHatched }) => [id, nonHatched[0].count]), [['first-close', 70], ['last-close', 71]]);
+    assert.equal(hatchSummary(final.tracking, final.cycle, hatchTiming).alive, 29);
+    assert.equal(final.cycle.events.length, 2);
+    assert.equal(final.cycle.closures[0].reopenNote, 'Corriger le premier relevé');
+  });
+});
+
+test('rappels d’une vague clôturée : reprise après erreur, réouverture, autre vague et agenda préservés', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    const wave = { ...linked, initialEggCount: 20, restored: true, destination: 'local' };
+    await writeHistory(store, [wave, { ...quail, restored: true }]);
+    await store.setItem(KEYS.destination, destination);
+    const records = new Map();
+    const reference = Number(new Date(then));
+    let fail = false;
+    const port = {
+      allowed: async () => true,
+      list: async () => [...records.values()],
+      cancel: async (id) => { if (fail) throw new Error('test'); records.delete(id); },
+      schedule: async (id, time) => { records.set(id, { identifier: id, content: { data: { reminderAt: time.getTime() } } }); return id; },
+    };
+    const refresh = async () => reconcileReminders(await readHistory(store), port, () => reference, false);
+    await refresh();
+    const original = [...records.keys()].sort();
+    assert.ok(original.some((id) => id.includes(wave.id)) && original.some((id) => id.includes(quail.id)));
+    const data = await store.hatching.load(wave.id);
+    await store.hatching.change(wave.id, closeLot(data, 20, { zero: true, actualEnd: '2026-12-13' }), 'done', then);
+    fail = true;
+    assert.equal((await refresh()).status, 'failed');
+    assert.equal((await readHistory(store)).find((item) => item.id === wave.id).closed, true);
+    fail = false;
+    assert.equal((await refresh()).status, 'ok');
+    assert.deepEqual([...records.keys()].sort(), original.filter((id) => id.includes(quail.id)));
+    assert.deepEqual((await readHistory(store)).find((item) => item.id === wave.id).events, wave.events);
+    const preview = await previewCalendarTransfer(store, {
+      allowed: async () => true,
+      calendars: async () => [{ id: '52', account: 'LOCAL', accountType: 'LOCAL', title: 'Incubations' }],
+    }, { year: 2026, month: 12, day: 13 });
+    assert.equal(preview.waves, 1);
+    await store.hatching.change(wave.id, { kind: 'reopen', reason: 'Rectifier' }, 'unused', later);
+    await refresh();
+    await refresh();
+    assert.deepEqual([...records.keys()].sort(), original);
+  });
+});
+
+test('migration SQLite 3 → 4, rollback transactionnel et préservation de M2R', async (t) => {
+  const f = fixture(t);
+  const old = f.connect();
+  for (const migration of MIGRATIONS.slice(0, 3)) await old.execAsync(migration);
+  await old.execAsync('PRAGMA user_version=3');
+  await old.runAsync('UPDATE app_metadata SET legacy_imported=1');
+  await old.runAsync(`INSERT INTO incubation_waves(id,j0,species_id,days,added_at,destination,events,sync_state,position,initial_egg_count)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`, oldLot.id, oldLot.key, oldLot.speciesId, JSON.stringify(oldLot.days), oldLot.addedAt, oldLot.destination,
+  JSON.stringify(oldLot.events), oldLot.sync, 0, 100);
+  await old.runAsync(`INSERT INTO egg_discard_events(id,wave_id,stage_key,category_key,quantity,occurred_at,note,created_at,updated_at,legacy_timing,qualified_discard_count)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`, 'old-exclusion', oldLot.id, 'mirage1', 'unfertilized', 15, '2026-11-27', null, then, later, 1, null);
+  const checkpoint = { version: 3, state: 'committed', createdAt: then, before: snapshot };
+  await old.runAsync('INSERT INTO recovery_checkpoint VALUES (1,?)', JSON.stringify(checkpoint));
+  await old.execAsync('CREATE TABLE wave_hatch_mortalities(blocker INTEGER)');
+  await assert.rejects(f.runtime()(wrong), /Impossible d’ouvrir/);
+  assert.equal((await old.getFirstAsync('PRAGMA user_version')).user_version, 3);
+  assert.ok(!(await old.getAllAsync('PRAGMA table_info(egg_discard_events)')).some((column) => column.name === 'hatch_allocation'));
+  await old.execAsync('DROP TABLE wave_hatch_mortalities');
+  f.failReadWith(wrong);
+  await f.runtime()(async (store) => {
+    const [wave] = await readHistory(store);
+    assert.deepEqual([wave.id, wave.initialEggCount, wave.closed, wave.events], [oldLot.id, 100, undefined, oldLot.events]);
+    assert.deepEqual((await store.hatching.load(oldLot.id)).cycle, emptyHatching());
+    const [entry] = (await store.tracking.load(oldLot.id)).discards;
+    assert.deepEqual([entry.id, entry.category, entry.qualifiedDiscardCount, entry.legacyTiming, entry.hatchAllocation],
+      ['old-exclusion', 'unfertilized', null, true, undefined]);
+    assert.deepEqual(await readRecoveryPoint(store), checkpoint);
+  });
+  assert.equal((await old.getFirstAsync('PRAGMA user_version')).user_version, MIGRATIONS.length);
+});
+
+test('deux runtimes concurrents ne peuvent pas dépasser les œufs disponibles ni modifier un bilan fermé', async (t) => {
+  const f = fixture(t);
+  const a = f.runtime();
+  const b = f.runtime();
+  await a((store) => writeHistory(store, [oldLot]));
+  const results = await Promise.allSettled([
+    a((store) => store.hatching.change(oldLot.id, freshHatch(60, '2026-12-07'), 'a', then)),
+    b((store) => store.hatching.change(oldLot.id, freshHatch(60, '2026-12-07'), 'b', then)),
+  ]);
+  assert.deepEqual(results.map(({ status }) => status).sort(), ['fulfilled', 'rejected']);
+  const active = await b((store) => store.hatching.load(oldLot.id));
+  assert.equal(active.cycle.events.length, 1);
+  await a((store) => store.hatching.change(oldLot.id, closeLot(active, 40), 'closed', later));
+  await assert.rejects(b((store) => store.tracking.change(oldLot.id, excluded('after_mirage2', 1), 'new', later)), /Rouvrez/);
+  f.closeAll();
+  await f.runtime()(async (store) => {
+    const persisted = await store.hatching.load(oldLot.id);
+    assert.equal(activeClosure(persisted.cycle).id, 'closed');
+    await writeHistory(store, []);
+  });
+  const sql = f.connect();
+  for (const table of ['wave_hatch_events', 'wave_closures', 'wave_closure_eggs']) {
+    assert.equal((await sql.getFirstAsync(`SELECT count(*) AS n FROM ${table}`)).n, 0);
+  }
+});
+
+test('sauvegarde M3, aperçu obsolète, restauration transactionnelle et retour au modèle M2R', async (t) => {
+  const f = fixture(t);
+  const open = f.runtime();
+  await open(async (store) => {
+    await writeHistory(store, [oldLot]);
+    await store.setItem(KEYS.destination, destination);
+    const start = await readSnapshot(store);
+    const startFile = deserializeBackup(serializeBackup(toBackupData(start), '1.4.3', then));
+    const stale = prepareRestore(startFile, start);
+    const h = store.hatching;
+    await h.change(oldLot.id, transferTo(90), 'unused', then);
+    const after = await h.change(oldLot.id, freshHatch(80, '2026-12-07', { dead: 2 }), 'hatch', then);
+    await assert.rejects(restoreConfirmedData(store, stale, await readSnapshot(store), wrong), /nouvel aperçu/);
+    await h.change(oldLot.id, closeLot(after, 8, { allowIncomplete: true }), 'historical', then);
+    await h.change(oldLot.id, { kind: 'reopen', reason: 'Préciser le retrait' }, 'unused', later);
+    const removal = excluded('other', 10, 'damaged', null, null, '2026-12-07');
+    await store.tracking.change(oldLot.id, { ...removal, value: { ...removal.value, hatchAllocation: 'outside' } }, 'outside', later);
+    const updated = await h.load(oldLot.id);
+    await h.change(oldLot.id, closeLot(updated, 8), 'active', later);
+    const snapshotM3 = await readSnapshot(store);
+    const complete = deserializeBackup(serializeBackup(toBackupData(snapshotM3), '1.4.3', later));
+    const preview = prepareRestore(startFile, snapshotM3);
+    f.failRunWith((_name, sql) => { if (sql === 'DELETE FROM wave_closures') throw new Error('test de rollback M3'); });
+    await assert.rejects(restoreConfirmedData(store, preview, snapshotM3, wrong), /rollback M3/);
+    assert.deepEqual(await readSnapshot(store), snapshotM3);
+    assert.equal(await readRecoveryPoint(store), null);
+
+    f.failRunWith(() => {});
+    const { hatching: _hatching, ...previousWave } = startFile.data.waves[0];
+    const previousFile = deserializeBackup(JSON.stringify({ ...startFile, dataModelVersion: 3, data: { ...startFile.data, waves: [previousWave] } }));
+    assert.deepEqual(previousFile.data.waves[0].hatching, emptyHatching());
+    await restoreConfirmedData(store, prepareRestore(previousFile, snapshotM3), snapshotM3, async (waves) => assert.equal(waves[0].closed, undefined));
+    const checkpoint = await readRecoveryPoint(store);
+    assert.deepEqual(checkpoint.before, snapshotM3);
+    assert.equal(checkpoint.version, 4);
+
+    const now = await readSnapshot(store);
+    await restoreConfirmedData(store, prepareRestore(complete, now), now, async (waves) => assert.equal(waves[0].closed, true));
+    const result = await readSnapshot(store);
+    assert.equal(result[KEYS.destination], destination);
+    assert.deepEqual(stable(toBackupData(result)), complete.data);
+    const recovery = await readRecoveryPoint(store);
+    assert.equal((await restoreConfirmedData(store, prepareRestore(complete, result), result, wrong)).changed, false);
+    assert.deepEqual(await readRecoveryPoint(store), recovery);
+  });
+});
+
+test('la réserve de sauvegarde permet de clôturer près de 4 Mio sans tronquer le journal', async (t) => {
+  const { BACKUP_GROWTH_BYTES, MAX_BACKUP_BYTES, utf8Size } = require('../src/lib/backupSize');
+  const records = Array.from({ length: 1000 }, (_, index) => ({
+    id: `reserved-${index}`, occurredAt: then, createdAt: then, updatedAt: then, stage: null, content: 'a'.repeat(3990),
+  }));
+  const base = { ...backup.data.waves[0], initialEggCount: 100, observations: records, hatching: {
+    ...emptyHatching(), events: [{ id: 'existing', ...freshHatch(11, '2026-12-13').value, createdAt: then, updatedAt: then }],
+  } };
+  const path = serializeBackup({ ...backup.data, waves: [base] }, '1.4.3', then);
+  assert.ok(utf8Size(path) > BACKUP_GROWTH_BYTES && utf8Size(path) < MAX_BACKUP_BYTES);
+  const incoming = deserializeBackup(path);
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    const before = await readSnapshot(store);
+    await restoreConfirmedData(store, prepareRestore(incoming, before), before, async () => {});
+    await assert.rejects(store.hatching.change(base.id, freshHatch(1, '2026-12-13'), 'too-large', then), /limite de sauvegarde/);
+    const status = await store.hatching.load(base.id);
+    assert.equal(status.cycle.events.length, 1);
+    const closed = await store.hatching.change(base.id, closeLot(status, 89, { actualEnd: '2026-12-13' }), 'closed', then);
+    assert.equal(activeClosure(closed.cycle).completeness, 'complete');
+    const saved = deserializeBackup(serializeBackup(toBackupData(await readSnapshot(store)), '1.4.3', later));
+    assert.equal(saved.data.waves[0].observations.length, records.length);
+    assert.equal(saved.data.waves[0].hatching.closures[0].nonHatched[0].count, 89);
+  });
+});
+
+// ---- M3R : indicateurs, chronologie, bilans figés et fin réelle -------------------------------
+
+const { eggBalance, fertilityKnowledge, effectiveEnd } = require('../src/lib/hatching');
+const { HATCH_NOTE_LIMIT, CLASSIFICATION_NOTE_LIMIT } = require('../src/lib/hatching');
+const lot = (id, initialEggCount = 100) => ({ ...oldLot, id, initialEggCount });
+const indicatorsOf = (data) => hatchIndicators(data.tracking, data.cycle, hatchTiming);
+
+test('M3R : mirage partiel, éclosion sur fécondés inconnue malgré un bilan de production complet', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lot('partial')]);
+    await store.tracking.change('partial', mirage1(50, '2026-11-27'), 'm1', then);
+    const open = await store.hatching.change('partial', freshHatch(45, '2026-12-07'), 'h', then);
+    let result = indicatorsOf(open);
+    assert.equal(result.production, 'open');
+    assert.deepEqual([result.indicators.hatchingOnInitial.value, result.indicators.hatchingOnInitial.nature], [0.45, 'partial']);
+    const closed = await store.hatching.change('partial', closeLot(open, 55), 'close', then);
+    result = indicatorsOf(closed);
+    assert.equal(result.production, 'complete');
+    assert.deepEqual([result.biology.status, result.biology.fertile, result.biology.undetermined, result.biology.infertile], ['incomplete', 50, 50, 0]);
+    assert.deepEqual(result.indicators.hatchingOnInitial, {
+      numerator: 45, denominator: 100, value: 0.45, nature: 'definitive', reason: null, population: 'initial',
+    });
+    // 45 / 50 = 90 % ne doit jamais apparaître comme un taux définitif.
+    assert.deepEqual(result.indicators.hatchingOnFertile, {
+      numerator: 45, denominator: null, value: null, nature: 'unknown', reason: 'fertility_unknown', population: 'fertile_known',
+    });
+    assert.deepEqual([result.indicators.fertility.value, result.indicators.fertility.nature, result.indicators.fertility.population],
+      [0.5, 'partial', 'mirage1_available']);
+    assert.equal(result.populations.fertile, null);
+  });
+});
+
+test('M3R : exclusions à fécondation indéterminée et aucune infertilité déduite', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lot('clear'), lot('damaged')]);
+    for (const [id, category] of [['clear', 'clear_undetermined'], ['damaged', 'damaged']]) {
+      await store.tracking.change(id, mirage1(50, '2026-11-27'), `${id}-m1`, then);
+      await store.tracking.change(id, excluded('mirage1', 50, category, null, 0, '2026-11-27'), `${id}-out`, then);
+      const data = await store.hatching.change(id, freshHatch(45, '2026-12-07'), `${id}-h`, then);
+      assert.equal(summarizeTracking(data.tracking, hatchTiming).mirage1.unclassified, 0);
+      const closed = await store.hatching.change(id, closeLot(data, 5), `${id}-close`, then);
+      const result = indicatorsOf(closed);
+      assert.deepEqual([result.production, result.biology.status, result.biology.infertile, result.biology.undetermined], ['complete', 'incomplete', 0, 50]);
+      assert.deepEqual([result.indicators.hatchingOnFertile.value, result.indicators.hatchingOnFertile.reason], [null, 'fertility_unknown']);
+      assert.deepEqual([result.indicators.excluded.value, result.indicators.excluded.nature], [0.5, 'definitive']);
+    }
+  });
+});
+
+test('M3R : mirage entièrement classé, données biologiques fiables et taux définitif sur fécondés', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lot('full'), lot('early')]);
+    await store.tracking.change('full', mirage1(90, '2026-11-27'), 'm1', then);
+    await store.tracking.change('full', excluded('mirage1', 10, 'unfertilized_confirmed', null, 0, '2026-11-27'), 'infertile', then);
+    const open = await store.hatching.change('full', freshHatch(72, '2026-12-07'), 'h', then);
+    let result = indicatorsOf(open);
+    assert.deepEqual([result.biology.status, result.biology.known], ['complete', 100]);
+    assert.deepEqual([result.indicators.hatchingOnFertile.value, result.indicators.hatchingOnFertile.nature], [0.8, 'partial']);
+    result = indicatorsOf(await store.hatching.change('full', closeLot(open, 18), 'close', then));
+    assert.deepEqual(result.indicators.fertility, {
+      numerator: 90, denominator: 100, value: 0.9, nature: 'definitive', reason: null, population: 'mirage1_available',
+    });
+    assert.deepEqual(result.indicators.hatchingOnFertile, {
+      numerator: 72, denominator: 90, value: 0.8, nature: 'definitive', reason: null, population: 'fertile_known',
+    });
+    assert.equal(result.indicators.hatchingOnTransferred.reason, 'no_physical_transfer');
+
+    // Un retrait avant le mirage : taux de fécondation exact sur les disponibles, mais pas sur la vague entière.
+    await store.tracking.change('early', excluded('before_mirage1', 4, 'damaged', null, null, '2026-11-23'), 'cracked', then);
+    await store.tracking.change('early', mirage1(86, '2026-11-27'), 'early-m1', then);
+    await store.tracking.change('early', excluded('mirage1', 10, 'unfertilized_confirmed', null, 0, '2026-11-27'), 'early-infertile', then);
+    const early = await store.hatching.change('early', freshHatch(70, '2026-12-07'), 'early-h', then);
+    const knowledge = fertilityKnowledge(early.tracking, hatchTiming);
+    assert.deepEqual([knowledge.status, knowledge.undetermined, knowledge.availableAtMirage1], ['incomplete', 0, 96]);
+    result = indicatorsOf(early);
+    assert.equal(result.indicators.fertility.nature, 'definitive');
+    assert.equal(result.indicators.hatchingOnFertile.value, null);
+  });
+});
+
+test('M3R : chronologie sans transfert, saisie tardive valide et corrections dans les deux sens', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lot('chrono'), lot('same')]);
+    const hatch = (change, id) => store.hatching.change('chrono', change, id, then);
+    const track = (change, id) => store.tracking.change('chrono', change, id, then);
+    await hatch(freshHatch(10, '2026-12-07'), 'first');
+    // Mirage déclaré réellement effectué après les éclosions : refusé, y compris le Mirage 2.
+    await assert.rejects(track(mirage1(80, '2026-12-08'), 'late'), /ne peut pas suivre les premières éclosions/);
+    await assert.rejects(track({ kind: 'assessment', value: { stage: 'mirage2', occurredAt: '2026-12-09', qualifyingCount: 70, note: null } }, 'late2'), /Mirage 2/);
+    // Saisie le 13 décembre d’un mirage réellement fait avant : acceptée. Le même jour reste incertain, donc accepté.
+    await track(mirage1(80, '2026-11-27'), 'm1');
+    await track({ kind: 'assessment', value: { stage: 'mirage2', occurredAt: '2026-12-07', qualifyingCount: 70, note: null } }, 'm2');
+    // Correction d’un mirage vers une date postérieure : refusée.
+    await assert.rejects(track({ kind: 'assessment', value: { stage: 'mirage2', occurredAt: '2026-12-10', qualifyingCount: 70, note: null } }, 'unused'), /ne peut pas suivre/);
+    // Ajout ou correction d’une éclosion antérieure aux mirages : refusé.
+    await assert.rejects(hatch(freshHatch(2, '2026-12-05'), 'before'), /ne peut pas suivre/);
+    await assert.rejects(hatch(freshHatch(10, '2026-12-01', { editId: 'first' }), 'unused'), /ne peut pas suivre/);
+    // Retraits M2R rattachés aux mirages après les éclosions : refusés ; un « autre moment » reste possible.
+    await writeHistory(store, [lot('chrono'), lot('same'), lot('nomirage')]);
+    await store.hatching.change('nomirage', freshHatch(5, '2026-12-07'), 'nomirage-h', then);
+    await assert.rejects(store.tracking.change('nomirage', excluded('before_mirage1', 1, 'damaged', null, null, '2026-12-08'), 'x1', then), /retrait rattaché aux mirages/);
+    await store.tracking.change('nomirage', excluded('before_mirage1', 1, 'damaged', null, null, '2026-12-01'), 'x0', then);
+    await track(excluded('other', 1, 'damaged', null, null, '2026-12-08'), 'x2');
+    const data = await store.hatching.load('chrono');
+    assert.deepEqual(data.tracking.assessments.map((entry) => entry.occurredAt), ['2026-11-27', '2026-12-07']);
+    assert.equal(data.cycle.events[0].occurredAt, '2026-12-07');
+
+    // Même équipement : aucun retrait ne peut concerner des œufs « non transférés ».
+    await store.hatching.change('same', { kind: 'transfer', value: { mode: 'same_equipment', count: null, occurredAt: '2026-12-06', note: null } }, 'unused', then);
+    const outside = excluded('other', 2, 'damaged', null, null, '2026-12-07');
+    await assert.rejects(store.tracking.change('same', { ...outside, value: { ...outside.value, hatchAllocation: 'outside' } }, 'o', then), /non transférés/);
+  });
+});
+
+test('M3R : dates historiques M2 préservées et restauration refusant une contradiction manifeste', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lot('history')]);
+    await store.hatching.change('history', freshHatch(10, '2026-12-07'), 'h', then);
+    const snapshotNow = await readSnapshot(store);
+    const data = toBackupData(snapshotNow);
+    const late = { id: 'm1', stage: 'mirage1', occurredAt: '2026-12-09', qualifyingCount: 80, note: null, createdAt: then, updatedAt: then };
+    // Une date M2 mise en doute (legacyTiming) reste lisible ; une date fiable contradictoire est refusée.
+    const legacy = { ...data, waves: [{ ...data.waves[0], assessments: [{ ...late, legacyTiming: true }] }] };
+    assert.equal(deserializeBackup(serializeBackup(legacy, '1.4.3', then)).data.waves[0].assessments[0].legacyTiming, true);
+    assert.throws(() => serializeBackup({ ...data, waves: [{ ...data.waves[0], assessments: [late] }] }, '1.4.3', then), /ne peut pas suivre/);
+  });
+});
+
+test('M3R : bilan figé conservé après réouverture, nouvelle clôture distincte sans double production', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lot('trace')]);
+    const save = (change, id, stamp = then) => store.hatching.change('trace', change, id, stamp);
+    await store.tracking.change('trace', excluded('before_mirage1', 15, 'damaged', null, null, '2026-11-23'), 'x', then);
+    await save(transferTo(85), 'unused');
+    await save(freshHatch(72, '2026-12-07'), 'h');
+    let data = await save(mortality(2, '2026-12-09'), 'd');
+    data = await save(closeLot(data, 13), 'first');
+    const original = stable(data.cycle.closures[0].snapshot);
+    assert.deepEqual(original, {
+      version: 1, kind: 'production', replaces: null, initial: 100, excluded: 15, transferMode: 'physical', transferred: 85,
+      hatched: 72, alive: 70, dead: 2, nonHatched: 13, completeness: 'complete',
+    });
+    await save({ kind: 'reopen', reason: 'Un relevé était compté deux fois' }, 'unused', later);
+    data = await save(freshHatch(70, '2026-12-07', { editId: 'h' }), 'unused', later);
+    data = await save(closeLot(data, 15), 'second', later);
+    const [first, second] = data.cycle.closures;
+    assert.deepEqual(first.snapshot, original);
+    assert.deepEqual([second.id, second.snapshot.kind, second.snapshot.replaces, second.snapshot.hatched, second.snapshot.nonHatched],
+      ['second', 'correction', 'first', 70, 15]);
+    // Une seule production par vague : les clôtures suivantes la corrigent, le bilan courant reste calculé.
+    assert.equal(data.cycle.closures.filter((entry) => entry.snapshot.kind === 'production').length, 1);
+    assert.equal(activeClosure(data.cycle).id, 'second');
+    assert.equal(hatchSummary(data.tracking, data.cycle, hatchTiming).totalHatched, 70);
+    const sql = f.connect();
+    await assert.rejects(sql.runAsync(`UPDATE wave_closures SET snapshot = '{}' WHERE id = 'first'`), /ne peut pas être réécrit/);
+    await assert.rejects(sql.runAsync(`UPDATE wave_closures SET actual_end = '2026-12-11' WHERE id = 'first'`), /ne peut pas être réécrit/);
+    await assert.rejects(sql.runAsync(`UPDATE wave_closure_eggs SET quantity = 1 WHERE closure_id = 'first'`), /ne peut pas être réécrit/);
+    const tampered = stable(data.cycle);
+    tampered.closures[1].snapshot.hatched = 71;
+    assert.throws(() => require('../src/lib/hatching').validateHatching(tampered, data.tracking, hatchTiming), /incohérente/);
+  });
+});
+
+test('M3R : correction explicite et motivée de la fin réelle sans déplacer de décès', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lot('end')]);
+    const save = (change, id, stamp = then) => store.hatching.change('end', change, id, stamp);
+    const data = await save(freshHatch(60, '2026-12-07'), 'h');
+    await assert.rejects(save({ kind: 'correctEnd', actualEnd: '2026-12-12', reason: 'Erreur' }, 'unused'), /Aucune fin réelle/);
+    await save(closeLot(data, 40), 'first');
+    await assert.rejects(save({ kind: 'correctEnd', actualEnd: '2026-12-12', reason: 'Erreur' }, 'unused'), /Rouvrez/);
+    await save({ kind: 'reopen', reason: 'Date de fin erronée' }, 'unused', later);
+    await assert.rejects(save(mortality(1, '2026-12-11'), 'too-late', later), /corrigez d’abord la fin réelle/);
+    await assert.rejects(save({ kind: 'correctEnd', actualEnd: '2026-12-12', reason: '  ' }, 'unused', later), /pourquoi/);
+    await assert.rejects(save({ kind: 'correctEnd', actualEnd: '2026-12-10', reason: 'Même date' }, 'unused', later), /différente/);
+    await assert.rejects(save({ kind: 'correctEnd', actualEnd: '2026-12-06', reason: 'Trop tôt' }, 'unused', later), /jamais déplacés/);
+    let corrected = await save({ kind: 'correctEnd', actualEnd: '2026-12-12', reason: 'Le dernier œuf a éclos le 12' }, 'unused', later);
+    const [closure] = corrected.cycle.closures;
+    assert.deepEqual([closure.actualEnd, effectiveEnd(closure), closure.endCorrection.reason, closure.snapshot.hatched],
+      ['2026-12-10', '2026-12-12', 'Le dernier œuf a éclos le 12', 60]);
+    corrected = await save(mortality(1, '2026-12-11'), 'dead', later);
+    // Revenir avant un décès enregistré le déplacerait implicitement hors de l’incubation : refusé.
+    await assert.rejects(save({ kind: 'correctEnd', actualEnd: '2026-12-10', reason: 'Retour' }, 'unused', later), /jamais déplacés/);
+    const final = await save(closeLot(corrected, 40, { actualEnd: '2026-12-12' }), 'second', later);
+    assert.deepEqual(final.cycle.closures.map((entry) => [entry.id, entry.actualEnd, entry.endCorrection?.actualEnd ?? null]),
+      [['first', '2026-12-10', '2026-12-12'], ['second', '2026-12-12', null]]);
+    await save({ kind: 'reopen', reason: 'Vérifier' }, 'unused', later);
+    await assert.rejects(save({ kind: 'correctEnd', actualEnd: '2026-12-12', reason: 'Identique' }, 'unused', later), /différente/);
+    // Une nouvelle correction vise la dernière clôture ; celle de la clôture précédente reste figée.
+    const reread = await save({ kind: 'correctEnd', actualEnd: '2026-12-13', reason: 'Après coup' }, 'unused', later);
+    assert.deepEqual(reread.cycle.closures.map((entry) => entry.endCorrection?.actualEnd), ['2026-12-12', '2026-12-13']);
+  });
+});
+
+test('M3R : anciennes clôtures M3 préservées sans bilan inventé (SQLite 4 → 5 et sauvegarde modèle 4)', async (t) => {
+  const f = fixture(t);
+  const old = f.connect();
+  for (const migration of MIGRATIONS.slice(0, 4)) await old.execAsync(migration);
+  await old.execAsync('PRAGMA user_version=4');
+  await old.runAsync('UPDATE app_metadata SET legacy_imported=1');
+  await old.runAsync(`INSERT INTO incubation_waves(id,j0,species_id,days,added_at,destination,events,sync_state,position,initial_egg_count)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`, oldLot.id, oldLot.key, oldLot.speciesId, JSON.stringify(oldLot.days), oldLot.addedAt, oldLot.destination,
+  JSON.stringify(oldLot.events), oldLot.sync, 0, 100);
+  await old.runAsync(`INSERT INTO wave_hatch_events(id,wave_id,occurred_at,minute,hatched_alive_count,hatched_dead_count,after_transfer,note,created_at,updated_at)
+    VALUES ('h',?,?,NULL,60,0,0,NULL,?,?)`, oldLot.id, '2026-12-07', then, then);
+  await old.runAsync(`INSERT INTO wave_closures(id,wave_id,position,actual_end,closed_at,reopened_at,reopen_note,note,completeness,zero_confirmed,non_hatched_known)
+    VALUES ('m3-close',?,0,'2026-12-10',?,?,'Corriger',NULL,'complete',0,1)`, oldLot.id, then, later);
+  await old.runAsync(`INSERT INTO wave_closure_eggs(closure_id,category_key,quantity,note) VALUES ('m3-close','unknown',40,NULL)`);
+  await f.runtime()(async (store) => {
+    assert.equal((await old.getFirstAsync('PRAGMA user_version')).user_version, MIGRATIONS.length);
+    const data = await store.hatching.load(oldLot.id);
+    const [closure] = data.cycle.closures;
+    assert.deepEqual([closure.id, closure.snapshot, closure.endCorrection, closure.nonHatched[0].count], ['m3-close', null, null, 40]);
+    const next = await store.hatching.change(oldLot.id, closeLot(data, 40), 'm3r-close', later);
+    assert.deepEqual([next.cycle.closures[0].snapshot, next.cycle.closures[1].snapshot.kind, next.cycle.closures[1].snapshot.replaces],
+      [null, 'correction', 'm3-close']);
+    // Une sauvegarde M3 (modèle 4) se lit avec des bilans historiques indisponibles.
+    const current = toBackupData(await readSnapshot(store));
+    const wave = current.waves[0];
+    const m3 = {
+      format: 'app.eier.backup', backupVersion: 2, dataModelVersion: 4, appVersion: '1.4.3', createdAt: then, preferences: undefined,
+      data: { ...current, waves: [{ ...wave, hatching: { ...wave.hatching, closures: [wave.hatching.closures[0]].map(({ snapshot: _s, endCorrection: _e, ...entry }) => entry)
+        .map((entry) => ({ ...entry, reopenedAt: null, reopenNote: null })) } }] },
+    };
+    delete m3.preferences;
+    const decoded = deserializeBackup(JSON.stringify(m3));
+    assert.deepEqual([decoded.dataModelVersion, decoded.data.waves[0].hatching.closures[0].snapshot], [5, null]);
+    // Un bilan absent ne peut pas suivre un bilan figé.
+    await store.hatching.change(oldLot.id, { kind: 'reopen', reason: 'Encore' }, 'unused', later);
+    const third = await store.hatching.change(oldLot.id, closeLot(await store.hatching.load(oldLot.id), 40), 'third', later);
+    const broken = stable(third.cycle);
+    broken.closures[2].snapshot = null;
+    assert.throws(() => require('../src/lib/hatching').validateHatching(broken, third.tracking, hatchTiming), /manquant/);
+  });
+});
+
+test('M3R : export, restauration, point de récupération et restauration identique avec bilans figés', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lot('io')]);
+    const save = (change, id, stamp = then) => store.hatching.change('io', change, id, stamp);
+    let data = await save(freshHatch(50, '2026-12-07'), 'h');
+    data = await save(closeLot(data, 50), 'first');
+    await save({ kind: 'reopen', reason: 'Fin erronée' }, 'unused', later);
+    data = await save({ kind: 'correctEnd', actualEnd: '2026-12-11', reason: 'Dernière éclosion le 11' }, 'unused', later);
+    await save(closeLot(data, 50, { actualEnd: '2026-12-11' }), 'second', later);
+    const full = await readSnapshot(store);
+    const file = deserializeBackup(serializeBackup(toBackupData(full), '1.4.3', later));
+    const closures = file.data.waves[0].hatching.closures;
+    assert.deepEqual(closures.map((entry) => [entry.id, entry.snapshot.kind, entry.endCorrection?.actualEnd ?? null]),
+      [['first', 'production', '2026-12-11'], ['second', 'correction', null]]);
+    // Un ancien point de récupération M3 (clôtures sans bilan figé) reste exportable.
+    const m3Point = stable(full);
+    for (const cycle of m3Point.hatching) for (const closure of cycle.closures) { delete closure.snapshot; delete closure.endCorrection; }
+    const legacyExport = deserializeBackup(serializeBackup(toBackupData(m3Point), '1.4.3', later));
+    assert.deepEqual(legacyExport.data.waves[0].hatching.closures.map((entry) => [entry.snapshot, entry.endCorrection]), [[null, null], [null, null]]);
+    // Restauration transactionnelle vers l’état vide puis retour, sans réécrire de bilan.
+    await writeHistory(store, []);
+    const emptied = await readSnapshot(store);
+    await restoreConfirmedData(store, prepareRestore(file, emptied), emptied, async () => {});
+    const restored = await readSnapshot(store);
+    assert.deepEqual(stable(restored.hatching), stable(full.hatching));
+    assert.deepEqual((await readRecoveryPoint(store)).before, emptied);
+    const point = await readRecoveryPoint(store);
+    assert.equal((await restoreConfirmedData(store, prepareRestore(file, restored), restored, wrong)).changed, false);
+    assert.deepEqual(await readRecoveryPoint(store), point);
+  });
+});
+
+test('M3R : la réserve de clôture couvre le bilan figé et une sauvegarde proche de 4 Mio reste valide', async (t) => {
+  const { MAX_BACKUP_BYTES, utf8Size } = require('../src/lib/backupSize');
+  // Bilan maximal d’une clôture : 4 catégories, notes au plafond en caractères UTF-8 de 4 octets, nombres maximaux.
+  const big = Number.MAX_SAFE_INTEGER;
+  const closure = {
+    id: 'x'.repeat(128), actualEnd: '2026-12-13', closedAt: then, reopenedAt: null, reopenNote: null, zeroConfirmed: false,
+    note: '😀'.repeat(HATCH_NOTE_LIMIT / 2), completeness: 'incomplete', endCorrection: null,
+    nonHatched: ['unknown', 'embryonic_death', 'shell_death', 'other'].map((category) => ({ category, count: big, note: '😀'.repeat(CLASSIFICATION_NOTE_LIMIT / 2) })),
+    snapshot: { version: 1, kind: 'correction', replaces: 'y'.repeat(128), initial: big, excluded: big, transferMode: 'same_equipment', transferred: null,
+      hatched: big, alive: big, dead: big, nonHatched: big, completeness: 'incomplete' },
+  };
+  assert.ok(utf8Size(JSON.stringify(closure)) < 8192 - 1024, `bilan maximal ${utf8Size(JSON.stringify(closure))} octets`);
+  // Le scénario de la réserve M3 enregistre désormais un bilan figé sans tronquer le journal.
+  const records = Array.from({ length: 1000 }, (_, index) => ({
+    id: `reserved-${index}`, occurredAt: then, createdAt: then, updatedAt: then, stage: null, content: 'a'.repeat(3990),
+  }));
+  const base = { ...backup.data.waves[0], initialEggCount: 100, observations: records, hatching: {
+    ...emptyHatching(), events: [{ id: 'existing', ...freshHatch(11, '2026-12-13').value, createdAt: then, updatedAt: then }],
+  } };
+  const incoming = deserializeBackup(serializeBackup({ ...backup.data, waves: [base] }, '1.4.3', then));
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    const before = await readSnapshot(store);
+    await restoreConfirmedData(store, prepareRestore(incoming, before), before, async () => {});
+    const status = await store.hatching.load(base.id);
+    const closed = await store.hatching.change(base.id, closeLot(status, 89, { actualEnd: '2026-12-13' }), 'closed', then);
+    assert.equal(activeClosure(closed.cycle).snapshot.hatched, 11);
+    const contents = serializeBackup(toBackupData(await readSnapshot(store)), '1.4.3', later);
+    assert.ok(utf8Size(contents) <= MAX_BACKUP_BYTES);
+    const saved = deserializeBackup(contents);
+    assert.equal(saved.data.waves[0].observations.length, records.length);
+    assert.equal(saved.data.waves[0].hatching.closures[0].snapshot.nonHatched, 89);
+  });
+});
+
+test('M3R : quantités affichées distinctes après éclosions et clôture (100 / 15 / 72 / 13)', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lot('balance')]);
+    await store.tracking.change('balance', excluded('before_mirage1', 15, 'damaged', null, null, '2026-11-23'), 'x', then);
+    const empty = await store.hatching.load('balance');
+    assert.deepEqual([eggBalance(empty.tracking, empty.cycle, hatchTiming).notExcluded, eggBalance(empty.tracking, empty.cycle, hatchTiming).started], [85, false]);
+    await store.hatching.change('balance', transferTo(85), 'unused', then);
+    let data = await store.hatching.change('balance', freshHatch(72, '2026-12-07'), 'h', then);
+    let balance = eggBalance(data.tracking, data.cycle, hatchTiming);
+    assert.deepEqual([balance.initial, balance.excluded, balance.notExcluded, balance.hatched, balance.notHatchedNotExcluded, balance.toClassify, balance.classifiedNonHatched],
+      [100, 15, 85, 72, 13, 13, null]);
+    data = await store.hatching.change('balance', closeLot(data, 13), 'c', then);
+    balance = eggBalance(data.tracking, data.cycle, hatchTiming);
+    assert.deepEqual([balance.closed, balance.classifiedNonHatched, balance.toClassify], [true, 13, 0]);
+    // L’historique M2R reste celui des mirages : quantité initiale − exclusions.
+    assert.equal(summarizeTracking(data.tracking, hatchTiming).remaining, 85);
+  });
+});
+
+test('M3R : rappels et agenda inchangés par une correction de fin réelle puis une nouvelle clôture', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    const wave = { ...linked, initialEggCount: 20, restored: true, destination: 'local' };
+    await writeHistory(store, [wave, { ...quail, restored: true }]);
+    const records = new Map();
+    const port = {
+      allowed: async () => true,
+      list: async () => [...records.values()],
+      cancel: async (id) => { records.delete(id); },
+      schedule: async (id, time) => { records.set(id, { identifier: id, content: { data: { reminderAt: time.getTime() } } }); return id; },
+    };
+    const refresh = async () => reconcileReminders(await readHistory(store), port, () => Number(new Date(then)), false);
+    await refresh();
+    const original = [...records.keys()].sort();
+    const save = (change, id, stamp = then) => store.hatching.change(wave.id, change, id, stamp);
+    await save(closeLot(await store.hatching.load(wave.id), 20, { zero: true, actualEnd: '2026-12-12' }), 'done');
+    await refresh();
+    const others = original.filter((id) => !id.includes(wave.id));
+    assert.deepEqual([...records.keys()].sort(), others);
+    await save({ kind: 'reopen', reason: 'Fin erronée' }, 'unused', later);
+    const corrected = await save({ kind: 'correctEnd', actualEnd: '2026-12-13', reason: 'Fin le 13' }, 'unused', later);
+    await save(closeLot(corrected, 20, { zero: true, actualEnd: '2026-12-13' }), 'again', later);
+    await refresh();
+    assert.deepEqual([...records.keys()].sort(), others);
+    assert.deepEqual((await readHistory(store)).find((item) => item.id === wave.id).events, wave.events);
+  });
+});
+
+// ---- M3R : contradictions chronologiques héritées de M3 ----------------------------------------
+
+const { hatchChronologyConflicts } = require('../src/lib/hatching');
+
+async function m3Base(f) {
+  const old = f.connect();
+  for (const migration of MIGRATIONS.slice(0, 4)) await old.execAsync(migration);
+  await old.execAsync('PRAGMA user_version=4');
+  await old.runAsync('UPDATE app_metadata SET legacy_imported=1');
+  await old.runAsync(`INSERT INTO incubation_waves(id,j0,species_id,days,added_at,destination,events,sync_state,position,initial_egg_count)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`, oldLot.id, oldLot.key, oldLot.speciesId, JSON.stringify(oldLot.days), oldLot.addedAt, oldLot.destination,
+  JSON.stringify(oldLot.events), oldLot.sync, 0, 100);
+  // M3 acceptait un mirage et un retrait « au Mirage 2 » datés après les premières éclosions, sans transfert.
+  await old.runAsync(`INSERT INTO wave_assessments(id,wave_id,stage_key,qualifying_count,occurred_at,note,created_at,updated_at,legacy_timing)
+    VALUES ('m3-m1',?,'mirage1',80,'2026-12-08',NULL,?,?,0)`, oldLot.id, then, then);
+  await old.runAsync(`INSERT INTO egg_discard_events(id,wave_id,stage_key,category_key,quantity,occurred_at,note,created_at,updated_at,legacy_timing,qualified_discard_count)
+    VALUES ('m3-x','${oldLot.id}','mirage2','damaged',3,'2026-12-09',NULL,?,?,0,NULL)`, then, then);
+  await old.runAsync(`INSERT INTO wave_hatch_events(id,wave_id,occurred_at,minute,hatched_alive_count,hatched_dead_count,after_transfer,note,created_at,updated_at)
+    VALUES ('m3-h',?,'2026-12-07',NULL,10,0,0,NULL,?,?)`, oldLot.id, then, then);
+  return old;
+}
+
+test('M3R : base M3 contradictoire migrée, signalée, exportée et réimportée avec son incertitude', async (t) => {
+  const f = fixture(t);
+  const old = await m3Base(f);
+  // Point de récupération M3 contenant la même contradiction, sans marquage historique.
+  const point = { version: 4, state: 'committed', createdAt: then, before: {
+    ...snapshot, [KEYS.history]: history([{ ...oldLot }]),
+    tracking: [{ waveId: oldLot.id, observations: [],
+      assessments: [{ id: 'p-m1', stage: 'mirage1', qualifyingCount: 80, occurredAt: '2026-12-08', note: null, createdAt: then, updatedAt: then }],
+      discards: [] }],
+    hatching: [{ waveId: oldLot.id, transfer: null, mortalities: [], closures: [],
+      events: [{ id: 'p-h', occurredAt: '2026-12-07', minute: null, alive: 10, dead: 0, afterTransfer: false, note: null, createdAt: then, updatedAt: then }] }],
+  } };
+  await old.runAsync('INSERT INTO recovery_checkpoint VALUES (1,?)', JSON.stringify(point));
+  let exported;
+  await f.runtime()(async (store) => {
+    const data = await store.hatching.load(oldLot.id);
+    // Dates, quantités et identifiants d’origine conservés ; contradiction marquée comme historique.
+    assert.deepEqual(data.tracking.assessments.map((e) => [e.id, e.occurredAt, e.qualifyingCount, e.legacyTiming]), [['m3-m1', '2026-12-08', 80, true]]);
+    assert.deepEqual(data.tracking.discards.map((e) => [e.id, e.occurredAt, e.quantity, e.legacyTiming]), [['m3-x', '2026-12-09', 3, true]]);
+    assert.deepEqual(hatchChronologyConflicts(data.cycle, data.tracking).map((e) => e.id), ['m3-m1', 'm3-x']);
+    const result = indicatorsOf(data);
+    assert.deepEqual([result.indicators.fertility.nature, result.indicators.fertility.reason, result.indicators.fertility.value], ['partial', 'historical_timing', 0.8]);
+    assert.deepEqual([result.biology.status, result.indicators.hatchingOnFertile.value, result.indicators.hatchingOnFertile.reason],
+      ['incomplete', null, 'historical_timing']);
+    // Export après migration.
+    exported = serializeBackup(toBackupData(await readSnapshot(store)), '1.4.3', later);
+    // Export de l’ancien point de récupération.
+    const recovery = await readRecoveryPoint(store);
+    const fromPoint = deserializeBackup(serializeBackup(toBackupData(recovery.before, false, true), '1.4.3', later));
+    assert.deepEqual(fromPoint.data.waves[0].assessments.map((e) => [e.id, e.occurredAt, e.legacyTiming]), [['p-m1', '2026-12-08', true]]);
+    // Nouvelle contradiction toujours refusée, même à côté d’une donnée historique.
+    await assert.rejects(store.tracking.change(oldLot.id, { kind: 'assessment', value: { stage: 'mirage2', occurredAt: '2026-12-09', qualifyingCount: 70, note: null } }, 'new', later), /ne peut pas suivre/);
+    // Modifier la quantité sans changer la date conserve le marquage ; la régularisation explicite le retire.
+    let tracking = await store.tracking.change(oldLot.id, mirage1(81, '2026-12-08'), 'unused', later);
+    assert.equal(tracking.assessments[0].legacyTiming, true);
+    await assert.rejects(store.tracking.change(oldLot.id, mirage1(81, '2026-12-09'), 'unused', later), /ne peut pas suivre/);
+    tracking = await store.tracking.change(oldLot.id, mirage1(81, '2026-11-27'), 'unused', later);
+    assert.deepEqual([tracking.assessments[0].occurredAt, tracking.assessments[0].legacyTiming], ['2026-11-27', undefined]);
+    tracking = await store.tracking.change(oldLot.id, { kind: 'discard', id: 'm3-x', value: { stage: 'mirage2', category: 'damaged', quantity: 3, occurredAt: '2026-12-04', note: null, qualifiedDiscardCount: null } }, 'unused', later);
+    const regular = await store.hatching.load(oldLot.id);
+    assert.deepEqual(hatchChronologyConflicts(regular.cycle, regular.tracking), []);
+    assert.equal(indicatorsOf(regular).indicators.fertility.reason, 'fertility_unknown');
+  });
+  // Réimport de l’export : l’incertitude historique est conservée, puis réexportée à l’identique.
+  const file = deserializeBackup(exported);
+  assert.deepEqual(file.data.waves[0].assessments.map((e) => e.legacyTiming), [true]);
+  const g = fixture(t);
+  await g.runtime()(async (store) => {
+    const before = await readSnapshot(store);
+    await restoreConfirmedData(store, prepareRestore(file, before), before, async () => {});
+    const again = deserializeBackup(serializeBackup(toBackupData(await readSnapshot(store)), '1.4.3', later));
+    assert.deepEqual(again.data.waves, file.data.waves);
+  });
+});
+
+test('M3R : ancienne sauvegarde au modèle 4 contradictoire restaurée, modèle 5 non marqué toujours refusé', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lot('m4')]);
+    await store.hatching.change('m4', freshHatch(10, '2026-12-07'), 'm4-h', then);
+    const data = toBackupData(await readSnapshot(store));
+    const wave = { ...data.waves[0], assessments: [{ id: 'm4-m1', stage: 'mirage1', qualifyingCount: 80, occurredAt: '2026-12-08', note: null, createdAt: then, updatedAt: then }] };
+    const m4 = JSON.parse(JSON.stringify({ format: 'app.eier.backup', backupVersion: 2, dataModelVersion: 4, appVersion: '1.4.3', createdAt: then,
+      data: { ...data, waves: [wave] } }));
+    for (const closure of m4.data.waves[0].hatching.closures) { delete closure.snapshot; delete closure.endCorrection; }
+    const decoded = deserializeBackup(JSON.stringify(m4));
+    assert.deepEqual(decoded.data.waves[0].assessments.map((e) => [e.id, e.occurredAt, e.qualifyingCount, e.legacyTiming]), [['m4-m1', '2026-12-08', 80, true]]);
+    const before = await readSnapshot(store);
+    await restoreConfirmedData(store, prepareRestore(decoded, before), before, async () => {});
+    assert.equal((await store.tracking.load('m4')).assessments[0].legacyTiming, true);
+    // Le même contenu au modèle 5 sans marquage reste une contradiction manifeste.
+    assert.throws(() => deserializeBackup(JSON.stringify({ ...m4, dataModelVersion: 5, data: { ...m4.data, waves: [{ ...m4.data.waves[0],
+      hatching: { ...m4.data.waves[0].hatching, closures: [] } }] } })), /ne peut pas suivre/);
+    // Les erreurs structurelles du modèle 4 restent refusées.
+    const broken = JSON.parse(JSON.stringify(m4));
+    broken.data.waves[0].assessments[0].qualifyingCount = -1;
+    assert.throws(() => deserializeBackup(JSON.stringify(broken)), /invalides|Résultat|résultat/);
+  });
 });

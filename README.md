@@ -373,6 +373,16 @@ Utilisez **Ajouter des œufs écartés** pour les œufs effectivement retirés. 
 
 Au mirage, un œuf écarté peut aussi avoir été compté dans le résultat. Si vous connaissez le chevauchement, renseignez le nombre d’œufs concernés dans l’exclusion, ou `0` si aucun. Laissez vide si vous ne savez pas. Distinguez **Non fécondé confirmé** de **Œuf clair / fécondation indéterminée**. Pour une exclusion le même jour qu’un mirage, indiquez si le retrait a eu lieu avant, pendant ou après. [Règles M2R](docs/reports/M2R-consolidation.md)
 
+### Éclosion et clôture
+
+Dans la vague, ouvrez **Éclosion et clôture**. Vous pouvez enregistrer la date et la quantité réellement mises en éclosoir, ou indiquer que vous utilisez le même équipement. Si le transfert est partiel, le bilan affiche les œufs qui n’ont pas été transférés. Précisez le groupe d’une exclusion lorsqu’un retrait pourrait concerner les œufs transférés ou ceux restés à part.
+
+Enregistrez uniquement les **nouvelles éclosions** depuis le dernier relevé. Séparez les poussins trouvés morts au premier constat des décès constatés après un premier relevé vivant. Le journal permet de relire et corriger ces saisies.
+
+Utilisez **Clôturer l’incubation** pour contrôler le bilan, classer les œufs non éclos qui n’ont pas déjà été retirés et confirmer la fin réelle. Si aucun poussin n’a éclos, confirmez explicitement le zéro. Une vague clôturée conserve son historique et cesse de recevoir les rappels locaux Eier. Ses événements d’agenda existants restent en place. Pour corriger le bilan, utilisez **Rouvrir l’incubation** et indiquez le motif. [Règles et recette M3](docs/reports/M3-hatching-tracking.md)
+
+Chaque clôture fige son bilan (quantité initiale, exclusions, transfert, éclos, vivants, morts, non éclos, complétude), consultable dans l’historique de la clôture. Une réouverture ne le modifie pas et la nouvelle clôture enregistre son propre bilan. Si la fin réelle saisie était erronée, rouvrez puis touchez **Corriger la fin réelle précédente** en indiquant le motif. Un mirage ne peut pas être daté après les premières éclosions, même sans transfert renseigné. Dans le suivi, **Œufs non écartés** est un total historique qui comprend les œufs éclos. Le taux d’éclosion sur les œufs fécondés n’est définitif que si la fécondation de chaque œuf est connue au Mirage 1. [Consolidation M3R](docs/reports/M3R-consolidation.md)
+
 ---
 
 ## 8. Dépannage
@@ -654,6 +664,7 @@ fond déclenchée naturellement par Android après 15 min.
 
 ## 13. Historique des versions
 
+- **1.4.3 (M3R)** : indicateurs avec nature (définitive, partielle ou inconnue) et population de référence, chronologie mirages / éclosions contrôlée même sans transfert, quantités du suivi clarifiées, bilan figé à chaque clôture, correction motivée de la fin réelle, contradictions acceptées par M3 conservées comme dates historiques, schéma SQLite 6 et modèle de sauvegarde 5.
 - **1.4.3 (M0R)** : aperçu de restauration protégé, point de récupération conservé lors d’un import identique, transfert facultatif et récupérable vers le calendrier choisi, et dialogues au thème d’Eier.
 - **1.4.3 (M0)** : sauvegarde JSON portable, restauration avec aperçu et point de récupération, et reconstruction des rappels locaux.
 - **1.4.2** : **une heure de rappel par vague** (choisie à l'ajout, modifiable dans le lot ;

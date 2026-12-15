@@ -74,7 +74,7 @@ async function inspect(store: KeyValueStore, port: CalendarTransferPort, today: 
   summary.calendar = calendar;
   summary.label = [calendar.title, calendar.account !== calendar.title && calendar.account].filter(Boolean).join(' · ');
   for (const wave of history) {
-    if (!wave.restored || wave.destination !== 'local') continue;
+    if (wave.closed || !wave.restored || wave.destination !== 'local') continue;
     const all = planWave(wave.j0, speciesForWave(wave));
     const blockedTarget = (wave.calendarId && (wave.calendarId !== calendar.id ||
       (wave.calendarAccount && wave.calendarAccount !== calendar.account))) || all.some(({ stage }) => {

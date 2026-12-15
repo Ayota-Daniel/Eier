@@ -4,22 +4,31 @@ import { decodeReminderMinutes, decodeTheme } from './settings';
 import { dayKey } from './stages';
 import { decodeHistory, waveReminderMinutes, type Wave } from './storage';
 import { emptyTracking, type WaveRecords } from './tracking';
+import { activeClosure, emptyHatching, hasHatching, markInheritedHatchTiming, type WaveHatching } from './hatching';
 
-export function toBackupData(snapshot: Snapshot, legacyTiming = false): BackupData {
+/** `historical` : point de récupération, dont les contradictions M3 sont conservées comme dates historiques. */
+export function toBackupData(snapshot: Snapshot, legacyTiming = false, historical = false): BackupData {
   const tracking = new Map(snapshot.tracking?.map((record) => [record.waveId, record]));
+  // Les points de récupération M3 ne contiennent pas encore les bilans figés des clôtures.
+  const hatching = new Map(snapshot.hatching?.map(({ waveId, ...cycle }) => [waveId, { ...cycle, closures: cycle.closures.map((closure) => ({
+    ...closure, snapshot: closure.snapshot ?? null, endCorrection: closure.endCorrection ?? null,
+  })) }]));
   const waves = decodeHistory(snapshot[KEYS.history]);
   const waveIds = new Set(waves.map((wave) => wave.id));
-  if (tracking.size !== (snapshot.tracking?.length ?? 0) || [...tracking.keys()].some((id) => !waveIds.has(id))) {
+  if (tracking.size !== (snapshot.tracking?.length ?? 0) || hatching.size !== (snapshot.hatching?.length ?? 0) ||
+      [...tracking.keys(), ...hatching.keys()].some((id) => !waveIds.has(id))) {
     throw new BackupError('Le suivi des vagues est incohérent.');
   }
   return {
     waves: waves.map((w) => {
-      const { assessments, discards, observations } = tracking.get(w.id) ?? emptyTracking();
+      const records = tracking.get(w.id) ?? emptyTracking();
+      const { assessments, discards, observations } = historical ? markInheritedHatchTiming(records, hatching.get(w.id)?.events) : records;
       return {
         initialEggCount: w.initialEggCount ?? null,
         assessments: legacyTiming ? assessments.map((entry) => ({ ...entry, legacyTiming: true })) : assessments,
         discards: legacyTiming ? discards.map((entry) => ({ ...entry, legacyTiming: true, qualifiedDiscardCount: null })) : discards,
         observations,
+        hatching: hatching.get(w.id) ?? emptyHatching(),
         id: w.id,
         j0: w.j0,
         speciesId: w.speciesId,
@@ -56,12 +65,15 @@ export function prepareRestore(backup: Backup, before: Snapshot): RestorePreview
 }
 
 export function fromBackupData(data: BackupData, destination: string | null): Snapshot {
-  const waves: Wave[] = data.waves.map(({ id, j0, speciesId, days, until, reminderMinutes, addedAt, exportedAt, initialEggCount }) => ({
+  const waves: Wave[] = data.waves.map(({ id, j0, speciesId, days, until, reminderMinutes, addedAt, exportedAt, initialEggCount, hatching }) => ({
     id, key: dayKey(j0), j0, speciesId, days, until, reminderMinutes, addedAt, exportedAt, initialEggCount: initialEggCount ?? undefined,
+    closed: activeClosure(hatching) ? true : undefined,
     destination: 'local', events: [], sync: 'local', notificationIds: [], restored: true,
   }));
   const tracking: WaveRecords[] = data.waves.map(({ id, assessments, discards, observations }) => ({ waveId: id, assessments, discards, observations }))
     .filter((record) => record.assessments.length || record.discards.length || record.observations.length)
+    .sort((a, b) => a.waveId < b.waveId ? -1 : a.waveId > b.waveId ? 1 : 0);
+  const hatching: WaveHatching[] = data.waves.filter((w) => hasHatching(w.hatching)).map((w) => ({ waveId: w.id, ...w.hatching }))
     .sort((a, b) => a.waveId < b.waveId ? -1 : a.waveId > b.waveId ? 1 : 0);
   return {
     [KEYS.history]: JSON.stringify(waves),
@@ -70,6 +82,7 @@ export function fromBackupData(data: BackupData, destination: string | null): Sn
     [KEYS.reminder]: String(data.preferences.defaultReminderMinutes),
     [KEYS.theme]: data.preferences.appearance === 'system' ? null : data.preferences.appearance,
     ...(tracking.length ? { tracking } : {}),
+    ...(hatching.length ? { hatching } : {}),
   };
 }
 

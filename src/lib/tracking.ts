@@ -15,12 +15,15 @@ export const DISCARD_CATEGORIES = {
 export type AssessmentStage = keyof typeof ASSESSMENT_STAGES;
 export type DiscardStage = keyof typeof DISCARD_STAGES;
 export type DiscardCategory = keyof typeof DISCARD_CATEGORIES;
+export const HATCH_ALLOCATIONS = { before: 'Avant le transfert', inside: 'Parmi les œufs transférés', outside: 'Parmi les œufs non transférés' } as const;
+export type HatchAllocation = keyof typeof HATCH_ALLOCATIONS;
 
 type Recorded = { id: string; occurredAt: string; createdAt: string; updatedAt: string };
 type TimedRecord = Recorded & { legacyTiming?: true };
 export type Assessment = TimedRecord & { stage: AssessmentStage; qualifyingCount: number; note: string | null };
 export type Discard = TimedRecord & {
   stage: DiscardStage; category: DiscardCategory; quantity: number; note: string | null; qualifiedDiscardCount: number | null;
+  hatchAllocation?: HatchAllocation;
 };
 export type Observation = Recorded & { stage: DiscardStage | null; content: string };
 export type TrackingRecords = { assessments: Assessment[]; discards: Discard[]; observations: Observation[] };
@@ -57,9 +60,9 @@ function chronology(data: Tracking, timing?: Timing) {
   const first = data.assessments.find((entry) => entry.stage === 'mirage1');
   const second = data.assessments.find((entry) => entry.stage === 'mirage2');
   const issues: { message: string; entries: TimedRecord[] }[] = [];
-  const uncertain = new Set<TimedRecord>();
+  const uncertain = new Set<Assessment | Discard>();
   const j0 = timing?.j0.padStart(10, '0');
-  function recordIssue(message: string, entries: TimedRecord[], untrusted: TimedRecord[]) {
+  function recordIssue(message: string, entries: TimedRecord[], untrusted: (Assessment | Discard)[]) {
     issues.push({ message, entries });
     untrusted.forEach((entry) => uncertain.add(entry));
   }
@@ -103,6 +106,10 @@ function classify(entry: Discard, stage: AssessmentStage, dates: ReturnType<type
   return 'unknown';
 }
 
+export function uncertainTrackingDates(data: Tracking, timing: Timing): ReadonlySet<Assessment | Discard> {
+  return chronology(data, timing).uncertain;
+}
+
 function summarize(data: Tracking, dates: ReturnType<typeof chronology>) {
   const { initialEggCount, assessments, discards } = data;
   const totalDiscarded = discards.reduce((total, entry) => total + entry.quantity, 0);
@@ -115,6 +122,8 @@ function summarize(data: Tracking, dates: ReturnType<typeof chronology>) {
     let excluded = 0;
     let qualifiedExcluded = 0;
     let unknownOverlap = 0;
+    // Seuls les « non fécondés confirmés » ont une fécondation connue parmi les retraits.
+    let confirmedInfertile = 0;
     for (const entry of discards) {
       const relation = classify(entry, stage, dates);
       if (relation === 'unknown') timingUncertain = true;
@@ -124,7 +133,10 @@ function summarize(data: Tracking, dates: ReturnType<typeof chronology>) {
       }
       if (relation !== 'during') continue;
       excluded += entry.quantity;
-      if (entry.category === 'unfertilized_confirmed') continue;
+      if (entry.category === 'unfertilized_confirmed') {
+        confirmedInfertile += entry.quantity;
+        continue;
+      }
       if (entry.qualifiedDiscardCount === null) unknownOverlap += entry.quantity;
       else qualifiedExcluded += entry.qualifiedDiscardCount;
     }
@@ -140,7 +152,10 @@ function summarize(data: Tracking, dates: ReturnType<typeof chronology>) {
     }
     const available = timingUncertain ? null : maxAvailable;
     const unclassified = available === null || qualifying === null || unknownOverlap ? null : available - qualifying - (excluded - qualifiedExcluded);
-    return { available, qualifying, excluded, unclassified, timingUncertain, qualifiedExcluded, unknownOverlap, maxAvailable, historicalStockConflict };
+    return {
+      available, qualifying, excluded, unclassified, timingUncertain, qualifiedExcluded, unknownOverlap, maxAvailable, historicalStockConflict,
+      confirmedInfertile,
+    };
   }
   return {
     totalDiscarded, remaining: initialEggCount === null ? null : initialEggCount - totalDiscarded,
@@ -203,6 +218,7 @@ export function validateTracking(data: Tracking, timing?: Timing): void {
     }
     checkCount(item.quantity, 1, 'La quantité écartée');
     checkNote(item.note);
+    if (item.hatchAllocation !== undefined && !Object.hasOwn(HATCH_ALLOCATIONS, item.hatchAllocation)) throw new Error('Choisissez un groupe valide par rapport au transfert.');
     if (item.category === 'other' && !item.note?.trim()) throw new Error('Précisez le motif de cette exclusion.');
     if (item.qualifiedDiscardCount !== null) {
       checkCount(item.qualifiedDiscardCount, 0, 'Le nombre d’œufs comptés et écartés');

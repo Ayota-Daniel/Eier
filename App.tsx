@@ -495,8 +495,8 @@ function Main() {
     const choice = await showDialog({
       title: `Supprimer le lot du ${formatDay(w.j0)} ?`, variant: 'destructive',
       message: inCal
-        ? `Le suivi de la vague sera supprimé et ses rappels Eier annulés. Supprimer aussi les événements de l’agenda (${w.events.length}) ?`
-        : 'Le suivi de la vague sera supprimé et ses rappels Eier annulés.' +
+        ? `Le suivi, les éclosions et l’historique des bilans seront supprimés. Les rappels Eier seront annulés. Supprimer aussi les événements de l’agenda (${w.events.length}) ?`
+        : 'Le suivi, les éclosions et l’historique des bilans seront supprimés. Les rappels Eier seront annulés.' +
           (w.exportedAt || w.events.length ? ' Les événements déjà écrits ou importés restent dans votre agenda.' : ''),
       actions: [
         { key: 'cancel', label: 'Annuler', tone: 'secondary' },
@@ -689,6 +689,7 @@ function Main() {
                 onToggle={() => toggle(w.id)}
                 onExport={() => exportWaves([w])}
                 onDelete={() => removeWave(w).catch(showStorageError)}
+                onReminders={applyReminderResult}
               />
             </View>
           ))

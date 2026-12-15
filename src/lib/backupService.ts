@@ -27,7 +27,7 @@ export async function exportBackup(recovery = false): Promise<{ date: string; re
   const contents = await withStorage(async (store) => {
     const point = recovery ? await readRecoveryPoint(store) : null;
     if (recovery && !point) throw new BackupError('Aucun point de récupération disponible.');
-    const backup = toBackupData(point?.before ?? await readSnapshot(store), point?.version === 2);
+    const backup = toBackupData(point?.before ?? await readSnapshot(store), point?.version === 2, !!point);
     return serializeBackup(backup, expo.version, point?.createdAt);
   });
   let directory: Directory;

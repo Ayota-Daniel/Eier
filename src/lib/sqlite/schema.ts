@@ -133,6 +133,76 @@ export const MIGRATIONS = [`
   DROP TABLE egg_discard_events;
   ALTER TABLE egg_discard_events_v3 RENAME TO egg_discard_events;
   CREATE INDEX egg_discard_history ON egg_discard_events(wave_id, occurred_at, id);
+`, `
+  ALTER TABLE egg_discard_events ADD COLUMN hatch_allocation TEXT CHECK(hatch_allocation IN ('before','inside','outside'));
+  CREATE TABLE wave_hatch_transfers (
+    wave_id TEXT NOT NULL PRIMARY KEY REFERENCES incubation_waves(id) ON DELETE CASCADE,
+    mode TEXT NOT NULL CHECK(mode IN ('physical','same_equipment')),
+    transferred_count INTEGER CHECK(transferred_count IS NULL OR (typeof(transferred_count) = 'integer' AND transferred_count BETWEEN 1 AND 9007199254740991)),
+    occurred_at TEXT NOT NULL, note TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    CHECK((mode = 'physical' AND transferred_count IS NOT NULL) OR (mode = 'same_equipment' AND transferred_count IS NULL))
+  );
+  CREATE TABLE wave_hatch_events (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    wave_id TEXT NOT NULL REFERENCES incubation_waves(id) ON DELETE CASCADE,
+    occurred_at TEXT NOT NULL,
+    minute INTEGER CHECK(minute IS NULL OR (typeof(minute) = 'integer' AND minute BETWEEN 0 AND 1439)),
+    hatched_alive_count INTEGER NOT NULL CHECK(typeof(hatched_alive_count) = 'integer' AND hatched_alive_count BETWEEN 0 AND 9007199254740991),
+    hatched_dead_count INTEGER NOT NULL CHECK(typeof(hatched_dead_count) = 'integer' AND hatched_dead_count BETWEEN 0 AND 9007199254740991),
+    after_transfer INTEGER NOT NULL CHECK(after_transfer IN (0,1)),
+    note TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    CHECK(hatched_alive_count > 0 OR hatched_dead_count > 0)
+  );
+  CREATE TABLE wave_hatch_mortalities (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    wave_id TEXT NOT NULL REFERENCES incubation_waves(id) ON DELETE CASCADE,
+    occurred_at TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK(typeof(quantity) = 'integer' AND quantity BETWEEN 1 AND 9007199254740991),
+    after_same_day_hatches INTEGER NOT NULL CHECK(after_same_day_hatches IN (0,1)),
+    note TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  );
+  CREATE TABLE wave_closures (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    wave_id TEXT NOT NULL REFERENCES incubation_waves(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK(position >= 0),
+    actual_end TEXT NOT NULL, closed_at TEXT NOT NULL, reopened_at TEXT, reopen_note TEXT, note TEXT,
+    completeness TEXT NOT NULL CHECK(completeness IN ('complete','incomplete')),
+    zero_confirmed INTEGER NOT NULL CHECK(zero_confirmed IN (0,1)),
+    non_hatched_known INTEGER NOT NULL CHECK(non_hatched_known IN (0,1)),
+    CHECK((reopened_at IS NULL AND reopen_note IS NULL) OR (reopened_at IS NOT NULL AND reopen_note IS NOT NULL AND length(trim(reopen_note)) > 0)),
+    UNIQUE(wave_id, position)
+  );
+  CREATE TABLE wave_closure_eggs (
+    closure_id TEXT NOT NULL REFERENCES wave_closures(id) ON DELETE CASCADE,
+    category_key TEXT NOT NULL CHECK(category_key IN ('unknown','embryonic_death','shell_death','other')),
+    quantity INTEGER NOT NULL CHECK(typeof(quantity) = 'integer' AND quantity BETWEEN 1 AND 9007199254740991),
+    note TEXT CHECK(category_key <> 'other' OR (note IS NOT NULL AND length(trim(note)) > 0)),
+    PRIMARY KEY (closure_id, category_key)
+  );
+  CREATE INDEX wave_hatch_events_history ON wave_hatch_events(wave_id, occurred_at, minute, id);
+  CREATE INDEX wave_hatch_mortality_history ON wave_hatch_mortalities(wave_id, occurred_at, id);
+  CREATE UNIQUE INDEX wave_hatch_current ON wave_closures(wave_id) WHERE reopened_at IS NULL;
+`, `
+  -- M3R : bilan figé à chaque clôture et correction motivée de la fin réelle.
+  -- Les clôtures M3 existantes gardent un bilan NULL : il n’est pas reconstruit.
+  ALTER TABLE wave_closures ADD COLUMN snapshot TEXT CHECK(snapshot IS NULL OR length(snapshot) > 0);
+  ALTER TABLE wave_closures ADD COLUMN end_correction TEXT CHECK(end_correction IS NULL OR length(end_correction) > 0);
+  CREATE TRIGGER wave_closure_frozen BEFORE UPDATE OF snapshot, actual_end, closed_at, completeness, zero_confirmed, non_hatched_known, note ON wave_closures
+  WHEN OLD.snapshot IS NOT NEW.snapshot OR OLD.actual_end IS NOT NEW.actual_end OR OLD.closed_at IS NOT NEW.closed_at
+    OR OLD.completeness IS NOT NEW.completeness OR OLD.zero_confirmed IS NOT NEW.zero_confirmed
+    OR OLD.non_hatched_known IS NOT NEW.non_hatched_known OR OLD.note IS NOT NEW.note
+  BEGIN SELECT RAISE(ABORT, 'Le bilan d’une clôture ne peut pas être réécrit.'); END;
+  CREATE TRIGGER wave_closure_eggs_frozen BEFORE UPDATE ON wave_closure_eggs
+  BEGIN SELECT RAISE(ABORT, 'Le bilan d’une clôture ne peut pas être réécrit.'); END;
+`, `
+  -- M3R : M3 acceptait un mirage, ou un retrait rattaché aux mirages, daté après les premières
+  -- éclosions sans transfert renseigné. Ces dates deviennent historiques (legacy_timing) au lieu
+  -- d’être refusées ; dates, quantités et identifiants restent inchangés.
+  UPDATE wave_assessments SET legacy_timing = 1 WHERE legacy_timing = 0
+    AND occurred_at > (SELECT min(e.occurred_at) FROM wave_hatch_events e WHERE e.wave_id = wave_assessments.wave_id);
+  UPDATE egg_discard_events SET legacy_timing = 1 WHERE legacy_timing = 0
+    AND stage_key IN ('before_mirage1','mirage1','between_mirages','mirage2')
+    AND occurred_at > (SELECT min(e.occurred_at) FROM wave_hatch_events e WHERE e.wave_id = egg_discard_events.wave_id);
 `];
 
 export async function migrateSchema(db: SqlConnection): Promise<void> {
