@@ -7,8 +7,7 @@ import {
   Linking,
   Platform,
   Pressable,
-  ScrollView,
-  type ScrollViewInstance,
+  FlatList,
   View,
 } from 'react-native';
 import { StatusBar, setStatusBarStyle } from 'expo-status-bar';
@@ -89,6 +88,8 @@ import {
 import { DialogProvider, useDialog } from './src/components/AppDialog';
 import { SettingsSheet } from './src/components/SettingsSheet';
 import { StatsSheet } from './src/components/StatsSheet';
+import { scrollRetry, waveIndex } from './src/lib/waveList';
+import { clearDrafts } from './src/lib/drafts';
 import { SpeciesCard, SpeciesSheet } from './src/components/SpeciesPicker';
 import { DEFAULT_SPECIES_ID, Species, getSpecies, shortName, speciesForWave } from './src/lib/species';
 import { WaveCard } from './src/components/WaveCard';
@@ -146,8 +147,8 @@ function Main() {
   const [reminderStatus, setReminderStatus] = useState<ReminderStatus>('ok');
   const [appActive, setAppActive] = useState(true);
   const [added, setAdded] = useState<Wave | null>(null);
-  const scrollRef = useRef<ScrollViewInstance>(null);
-  const cardY = useRef<Record<string, number>>({});
+  const listRef = useRef<FlatList<Wave>>(null);
+  const scrollAttempts = useRef(0);
   const applyReminderResult = useCallback((result: ReminderResult) => {
     setHistory(result.history);
     setReminderStatus(result.status);
@@ -155,6 +156,7 @@ function Main() {
 
   const onRestored = (result: RestoreResult) => {
     if (!result.changed) return;
+    clearDrafts();
     applyReminderResult(result);
     applyPref(result.preferences.appearance);
     setDefaultMin(result.preferences.defaultReminderMinutes);
@@ -469,6 +471,19 @@ function Main() {
   };
 
   // ---- Historique ---------------------------------------------------------------
+  /** Fait défiler jusqu’à une vague, même si sa carte n’est pas encore montée. */
+  const scrollToWave = (id: string) => {
+    const index = waveIndex(history, id);
+    if (index < 0) return;
+    scrollAttempts.current = 0;
+    listRef.current?.scrollToIndex({ index, viewOffset: 12, animated: true });
+  };
+  const onScrollToIndexFailed = (info: { index: number; averageItemLength: number }) => {
+    // Hauteurs variables : on vise une position estimée pour monter la zone, puis on réessaie.
+    const next = scrollRetry(info, scrollAttempts.current++);
+    listRef.current?.scrollToOffset({ offset: next.offset, animated: false });
+    if (next.retry) setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, viewOffset: 12, animated: true }), 120);
+  };
   const toggle = (id: string) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setExpanded((prev) => {
@@ -488,6 +503,7 @@ function Main() {
       const remaining = await writeHistory(store, history.filter((w) => w.id !== waveId));
       return rearmRemindersIn(store, remaining, false);
     });
+    clearDrafts(`${waveId}/`);
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     applyReminderResult(result);
   };
@@ -550,162 +566,165 @@ function Main() {
         </Pressable>
       </View>
 
-      <ScrollView ref={scrollRef} contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
-        {/* Date J0 */}
-        <Text style={s.label}>Mise en incubateur (J0)</Text>
-        <Pressable
-          onPress={() => setShowPicker(true)}
-          style={({ pressed }) => [s.dateBtn, pressed && s.pressed]}
-          accessibilityRole="button"
-          accessibilityLabel={`Date de mise en incubateur : ${formatDayLong(j0)}. Toucher pour changer.`}
-        >
-          <Text style={s.dateBig}>{formatDay(j0)}</Text>
-          <Text style={s.dateSmall}>
-            {isToday ? 'Aujourd’hui · ' : ''}
-            {formatDayLong(j0)}
-          </Text>
-          <Text style={s.dateHint}>Toucher pour changer</Text>
-        </Pressable>
-        {!isToday && (
-          <Pressable onPress={() => setJ0(today)} hitSlop={12} style={s.todayLink}>
-            <Text style={s.todayLinkText}>↺ Revenir à aujourd’hui</Text>
-          </Pressable>
-        )}
-        {showPicker && (
-          <DateTimePicker
-            value={dayToLocalDate(j0)}
-            mode="date"
-            display={Platform.OS === 'ios' ? 'inline' : 'default'}
-            onChange={onDateChange}
-          />
-        )}
-
-        <SpeciesCard species={species} j0={j0} onPress={() => setSpeciesOpen(true)} />
-
-        {/* Heure du rappel de la prochaine vague */}
-        <Pressable
-          onPress={() => setTimeEdit({ waveId: null, minutes: waveMin })}
-          style={({ pressed }) => [s.timeRow, pressed && s.pressed]}
-          accessibilityRole="button"
-          accessibilityLabel={`Heure du rappel : ${formatTime(waveMin)}. Toucher pour changer.`}
-        >
-          <Icon name="bell-ring-outline" size={26} color={C.text} />
-          <View style={{ flex: 1 }}>
-            <Text style={s.timeLabel}>Heure du rappel</Text>
-            <Text style={s.timeHint}>Le jour de chaque étape de cette vague</Text>
-          </View>
-          <View style={s.timePill}>
-            <Text style={s.timeValue}>{formatTime(waveMin)}</Text>
-          </View>
-        </Pressable>
-        {timeEdit && (
-          <DateTimePicker
-            value={new Date(2000, 0, 1, Math.floor(timeEdit.minutes / 60), timeEdit.minutes % 60)}
-            mode="time"
-            is24Hour
-            display="default"
-            onChange={(e, d) => onTimePicked(e, d).catch(showStorageError)}
-          />
-        )}
-
-        <View style={s.eggCountCard}>
-          <Text style={s.timeLabel}>Nombre d’œufs</Text>
-          <TextInput value={eggCount} onChangeText={setEggCount} editable={!busy} inputMode="numeric"
-            accessibilityLabel="Nombre d’œufs" placeholder="Facultatif" placeholderTextColor={C.muted} style={s.eggCountInput} />
-        </View>
-
-        {forceStopAt !== null && (
-          <View style={s.stopCard}>
-            <View style={s.stopHead}>
-              <Icon name="alert-circle-outline" size={24} color={C.warnText} />
-              <Text style={s.stopTitle}>Eier a été fermé par le téléphone</Text>
-            </View>
-            <Text style={s.stopText}>
-              {dest?.kind === 'local'
-                ? 'Votre téléphone a fermé Eier (nettoyeur ou applis récentes balayées) et ses notifications ont été effacées. Elles viennent d’être reprogrammées. Pour ne rien manquer, enregistrez vos vagues dans l’agenda : ses rappels sonnent même quand Eier est fermé.'
-                : 'Votre téléphone a fermé Eier (nettoyeur ou applis récentes balayées) et ses notifications ont été effacées. Elles viennent d’être reprogrammées. Les rappels de votre agenda, eux, sonnent toujours. Si les notifications d’Eier vous manquent, vous pouvez régler le téléphone.'}
-            </Text>
-            <View style={s.stopBtns}>
-              <Pressable
-                onPress={() => {
-                  dismissForceStop();
-                  setMenuOpen(true);
-                }}
-                style={({ pressed }) => [s.stopBtn, s.stopBtnMain, pressed && s.pressed]}
-                accessibilityRole="button"
-              >
-                <Text style={[s.stopBtnText, { color: C.onPrimary }]}>Régler</Text>
-              </Pressable>
-              <Pressable onPress={dismissForceStop} style={({ pressed }) => [s.stopBtn, pressed && s.pressed]} accessibilityRole="button">
-                <Text style={s.stopBtnText}>Plus tard</Text>
-              </Pressable>
-            </View>
-          </View>
-        )}
-
-        {/* Bouton principal */}
-        <Pressable
-          onPress={addWave}
-          disabled={busy || !initialized}
-          style={({ pressed }) => [s.primary, (pressed || busy) && s.primaryPressed]}
-          accessibilityRole="button"
-        >
-          {busy ? (
-            <ActivityIndicator color={C.onPrimary} size="large" />
-          ) : (
-            <Text style={s.primaryText}>Ajouter une vague d’incubation</Text>
-          )}
-        </Pressable>
-        <Pressable onPress={() => setMenuOpen(true)} style={s.destRow} hitSlop={8}>
-          <Icon
-            name={destIsGoogle ? 'google' : dest?.kind === 'calendar' ? 'calendar-outline' : 'cellphone'}
-            size={16}
-            color={C.muted}
-          />
-          <Text style={s.destText} numberOfLines={1}>
-            {dest?.kind === 'calendar' ? `${destIsGoogle ? 'Google Agenda' : 'Agenda'} · ${destLabel}` : destLabel}
-          </Text>
-        </Pressable>
-
-        {!notifOk && (
-          <Pressable
-            onPress={() => enableNotifications().catch(showStorageError)}
-            style={s.notifWarn}
-          >
-            <Icon name="bell-off-outline" size={22} color={C.warnText} />
-            <Text style={s.notifWarnText}>
-              Notifications désactivées : vous ne serez pas prévenu le jour J. Toucher pour activer.
-            </Text>
-          </Pressable>
-        )}
-
-        {/* Vagues */}
-        <Text style={[s.label, { marginTop: 30 }]}>Mes vagues</Text>
-        {history.length === 0 ? (
-          <Text style={s.empty}>Aucune vague pour l’instant.</Text>
-        ) : (
-          history.map((w) => (
-            <View
-              key={w.id}
-              onLayout={(e) => {
-                cardY.current[w.id] = e.nativeEvent.layout.y;
-              }}
+      {/* Liste virtualisée : seules les cartes proches de l’écran sont montées (M4R). */}
+      <FlatList
+        ref={listRef}
+        data={history}
+        keyExtractor={(w) => w.id}
+        contentContainerStyle={s.scroll}
+        keyboardShouldPersistTaps="handled"
+        initialNumToRender={4}
+        maxToRenderPerBatch={4}
+        windowSize={5}
+        onScrollToIndexFailed={onScrollToIndexFailed}
+        extraData={expanded}
+        ListHeaderComponent={<>
+            {/* Date J0 */}
+            <Text style={s.label}>Mise en incubateur (J0)</Text>
+            <Pressable
+              onPress={() => setShowPicker(true)}
+              style={({ pressed }) => [s.dateBtn, pressed && s.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel={`Date de mise en incubateur : ${formatDayLong(j0)}. Toucher pour changer.`}
             >
-              <WaveCard
-                wave={w}
-                reminderLabel={formatTime(waveReminderMinutes(w))}
-                onEditReminder={() => setTimeEdit({ waveId: w.id, minutes: waveReminderMinutes(w) })}
-                today={today}
-                expanded={expanded.has(w.id)}
-                onToggle={() => toggle(w.id)}
-                onExport={() => exportWaves([w])}
-                onDelete={() => removeWave(w).catch(showStorageError)}
-                onReminders={applyReminderResult}
+              <Text style={s.dateBig}>{formatDay(j0)}</Text>
+              <Text style={s.dateSmall}>
+                {isToday ? 'Aujourd’hui · ' : ''}
+                {formatDayLong(j0)}
+              </Text>
+              <Text style={s.dateHint}>Toucher pour changer</Text>
+            </Pressable>
+            {!isToday && (
+              <Pressable onPress={() => setJ0(today)} hitSlop={12} style={s.todayLink}>
+                <Text style={s.todayLinkText}>↺ Revenir à aujourd’hui</Text>
+              </Pressable>
+            )}
+            {showPicker && (
+              <DateTimePicker
+                value={dayToLocalDate(j0)}
+                mode="date"
+                display={Platform.OS === 'ios' ? 'inline' : 'default'}
+                onChange={onDateChange}
               />
+            )}
+
+            <SpeciesCard species={species} j0={j0} onPress={() => setSpeciesOpen(true)} />
+
+            {/* Heure du rappel de la prochaine vague */}
+            <Pressable
+              onPress={() => setTimeEdit({ waveId: null, minutes: waveMin })}
+              style={({ pressed }) => [s.timeRow, pressed && s.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel={`Heure du rappel : ${formatTime(waveMin)}. Toucher pour changer.`}
+            >
+              <Icon name="bell-ring-outline" size={26} color={C.text} />
+              <View style={{ flex: 1 }}>
+                <Text style={s.timeLabel}>Heure du rappel</Text>
+                <Text style={s.timeHint}>Le jour de chaque étape de cette vague</Text>
+              </View>
+              <View style={s.timePill}>
+                <Text style={s.timeValue}>{formatTime(waveMin)}</Text>
+              </View>
+            </Pressable>
+            {timeEdit && (
+              <DateTimePicker
+                value={new Date(2000, 0, 1, Math.floor(timeEdit.minutes / 60), timeEdit.minutes % 60)}
+                mode="time"
+                is24Hour
+                display="default"
+                onChange={(e, d) => onTimePicked(e, d).catch(showStorageError)}
+              />
+            )}
+
+            <View style={s.eggCountCard}>
+              <Text style={s.timeLabel}>Nombre d’œufs</Text>
+              <TextInput value={eggCount} onChangeText={setEggCount} editable={!busy} inputMode="numeric"
+                accessibilityLabel="Nombre d’œufs" placeholder="Facultatif" placeholderTextColor={C.muted} style={s.eggCountInput} />
             </View>
-          ))
+
+            {forceStopAt !== null && (
+              <View style={s.stopCard}>
+                <View style={s.stopHead}>
+                  <Icon name="alert-circle-outline" size={24} color={C.warnText} />
+                  <Text style={s.stopTitle}>Eier a été fermé par le téléphone</Text>
+                </View>
+                <Text style={s.stopText}>
+                  {dest?.kind === 'local'
+                    ? 'Votre téléphone a fermé Eier (nettoyeur ou applis récentes balayées) et ses notifications ont été effacées. Elles viennent d’être reprogrammées. Pour ne rien manquer, enregistrez vos vagues dans l’agenda : ses rappels sonnent même quand Eier est fermé.'
+                    : 'Votre téléphone a fermé Eier (nettoyeur ou applis récentes balayées) et ses notifications ont été effacées. Elles viennent d’être reprogrammées. Les rappels de votre agenda, eux, sonnent toujours. Si les notifications d’Eier vous manquent, vous pouvez régler le téléphone.'}
+                </Text>
+                <View style={s.stopBtns}>
+                  <Pressable
+                    onPress={() => {
+                      dismissForceStop();
+                      setMenuOpen(true);
+                    }}
+                    style={({ pressed }) => [s.stopBtn, s.stopBtnMain, pressed && s.pressed]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={[s.stopBtnText, { color: C.onPrimary }]}>Régler</Text>
+                  </Pressable>
+                  <Pressable onPress={dismissForceStop} style={({ pressed }) => [s.stopBtn, pressed && s.pressed]} accessibilityRole="button">
+                    <Text style={s.stopBtnText}>Plus tard</Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+
+            {/* Bouton principal */}
+            <Pressable
+              onPress={addWave}
+              disabled={busy || !initialized}
+              style={({ pressed }) => [s.primary, (pressed || busy) && s.primaryPressed]}
+              accessibilityRole="button"
+            >
+              {busy ? (
+                <ActivityIndicator color={C.onPrimary} size="large" />
+              ) : (
+                <Text style={s.primaryText}>Ajouter une vague d’incubation</Text>
+              )}
+            </Pressable>
+            <Pressable onPress={() => setMenuOpen(true)} style={s.destRow} hitSlop={8}>
+              <Icon
+                name={destIsGoogle ? 'google' : dest?.kind === 'calendar' ? 'calendar-outline' : 'cellphone'}
+                size={16}
+                color={C.muted}
+              />
+              <Text style={s.destText} numberOfLines={1}>
+                {dest?.kind === 'calendar' ? `${destIsGoogle ? 'Google Agenda' : 'Agenda'} · ${destLabel}` : destLabel}
+              </Text>
+            </Pressable>
+
+            {!notifOk && (
+              <Pressable
+                onPress={() => enableNotifications().catch(showStorageError)}
+                style={s.notifWarn}
+              >
+                <Icon name="bell-off-outline" size={22} color={C.warnText} />
+                <Text style={s.notifWarnText}>
+                  Notifications désactivées : vous ne serez pas prévenu le jour J. Toucher pour activer.
+                </Text>
+              </Pressable>
+            )}
+
+            {/* Vagues */}
+            <Text style={[s.label, { marginTop: 30 }]}>Mes vagues</Text>
+        </>}
+        ListEmptyComponent={<Text style={s.empty}>Aucune vague pour l’instant.</Text>}
+        renderItem={({ item: w }) => (
+          <WaveCard
+            wave={w}
+            reminderLabel={formatTime(waveReminderMinutes(w))}
+            onEditReminder={() => setTimeEdit({ waveId: w.id, minutes: waveReminderMinutes(w) })}
+            today={today}
+            expanded={expanded.has(w.id)}
+            onToggle={() => toggle(w.id)}
+            onExport={() => exportWaves([w])}
+            onDelete={() => removeWave(w).catch(showStorageError)}
+            onReminders={applyReminderResult}
+          />
         )}
-      </ScrollView>
+      />
 
       <SpeciesSheet
         visible={speciesOpen}
@@ -731,10 +750,7 @@ function Main() {
         onShowLot={() => {
           setAdded(null);
           const id = added?.id;
-          setTimeout(() => {
-            const y = id ? cardY.current[id] : undefined;
-            if (y !== undefined) scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
-          }, 350);
+          if (id) setTimeout(() => scrollToWave(id), 350);
         }}
         onExport={() => {
           const w = added;
@@ -749,10 +765,7 @@ function Main() {
         onOpenWave={(id) => {
           setStatsOpen(false);
           setExpanded((current) => new Set(current).add(id));
-          setTimeout(() => {
-            const y = cardY.current[id];
-            if (y !== undefined) scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
-          }, 350);
+          setTimeout(() => scrollToWave(id), 350);
         }}
       />
 

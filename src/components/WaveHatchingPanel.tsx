@@ -11,7 +11,9 @@ import { addDays, dayFromDate, dayToLocalDate, formatDay, formatTime, type Day }
 import type { Wave } from '../lib/storage';
 import { rearmReminders, type ReminderResult } from '../lib/sync';
 import { parseEggCount, trackingToday } from '../lib/tracking';
+import { clearDrafts } from '../lib/drafts';
 import { themedStyles, useTheme } from '../theme';
+import { useDraft } from './useDraft';
 import { useDialog } from './AppDialog';
 import { Text, TextInput } from './ui';
 
@@ -37,8 +39,13 @@ export function WaveHatchingPanel({ wave, today, trackingRevision, onCycleChange
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [editor, setEditor] = useState<Editor | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  // Brouillons conservés si la carte est démontée par la liste virtualisée.
+  const [editor, storeEditor] = useDraft<Editor | null>(`${wave.id}/hatching/editor`, null);
+  const setEditor = (next: Editor | null) => {
+    clearDrafts(`${wave.id}/hatching/form/`);
+    storeEditor(next);
+  };
+  const [historyOpen, setHistoryOpen] = useDraft(`${wave.id}/hatching/history`, false);
   const [busy, setBusy] = useState(false);
   const [reminderIssue, setReminderIssue] = useState(false);
   const saving = useRef(false);
@@ -126,7 +133,7 @@ export function WaveHatchingPanel({ wave, today, trackingRevision, onCycleChange
     }
   }
 
-  const form = editor && data && <HatchingEditor key={'entry' in editor ? editor.entry?.id ?? editor.kind : editor.kind}
+  const form = editor && data && <HatchingEditor draft={`${wave.id}/hatching/form/`} key={'entry' in editor ? editor.entry?.id ?? editor.kind : editor.kind}
     editor={editor} cycle={data.cycle} busy={busy} onCancel={() => setEditor(null)} onSubmit={submit} />;
   return <View style={s.section}>
     <Text accessibilityRole="header" style={s.title}>Éclosion et clôture</Text>
@@ -255,25 +262,25 @@ function Input({ label, value, onChange, numeric, maxLength, busy }: {
   </View>;
 }
 
-function HatchingEditor({ editor, cycle, busy, onCancel, onSubmit }: {
-  editor: Editor; cycle: HatchCycle; busy: boolean; onCancel: () => void; onSubmit: (draft: Draft) => void;
+function HatchingEditor({ draft, editor, cycle, busy, onCancel, onSubmit }: {
+  draft: string; editor: Editor; cycle: HatchCycle; busy: boolean; onCancel: () => void; onSubmit: (draft: Draft) => void;
 }) {
   const s = useStyles();
   const current = 'entry' in editor ? editor.entry : editor.kind === 'transfer' ? cycle.transfer : undefined;
-  const [day, setDay] = useState(editor.kind === 'correctEnd' ? editor.from : current?.occurredAt ?? trackingToday());
+  const [day, setDay] = useDraft(`${draft}day`, editor.kind === 'correctEnd' ? editor.from : current?.occurredAt ?? trackingToday());
   const [picker, setPicker] = useState<'date' | 'time' | null>(null);
-  const [minute, setMinute] = useState<number | null>(editor.kind === 'hatch' ? editor.entry?.minute ?? null : null);
-  const [amount, setAmount] = useState(() => {
+  const [minute, setMinute] = useDraft<number | null>(`${draft}minute`, editor.kind === 'hatch' ? editor.entry?.minute ?? null : null);
+  const [amount, setAmount] = useDraft(`${draft}amount`, () => {
     const n = editor.kind === 'transfer' ? cycle.transfer?.count : editor.kind === 'hatch' ? editor.entry?.alive : editor.kind === 'mortality' ? editor.entry?.count : null;
     return n == null ? '' : String(n);
   });
-  const [dead, setDead] = useState(editor.kind === 'hatch' && editor.entry ? String(editor.entry.dead) : '');
-  const [note, setNote] = useState(current?.note ?? '');
-  const [same, setSame] = useState(cycle.transfer?.mode === 'same_equipment');
-  const [confirmed, setConfirmed] = useState(editor.kind === 'hatch' ? !!editor.entry?.afterTransfer : editor.kind === 'mortality' ? !!editor.entry?.afterSameDayHatches : false);
-  const [classify, setClassify] = useState(false);
-  const [counts, setCounts] = useState<Partial<Record<NonHatchedCategory, string>>>({});
-  const [cause, setCause] = useState('');
+  const [dead, setDead] = useDraft(`${draft}dead`, editor.kind === 'hatch' && editor.entry ? String(editor.entry.dead) : '');
+  const [note, setNote] = useDraft(`${draft}note`, current?.note ?? '');
+  const [same, setSame] = useDraft(`${draft}same`, cycle.transfer?.mode === 'same_equipment');
+  const [confirmed, setConfirmed] = useDraft(`${draft}confirmed`, editor.kind === 'hatch' ? !!editor.entry?.afterTransfer : editor.kind === 'mortality' ? !!editor.entry?.afterSameDayHatches : false);
+  const [classify, setClassify] = useDraft(`${draft}classify`, false);
+  const [counts, setCounts] = useDraft<Partial<Record<NonHatchedCategory, string>>>(`${draft}counts`, {});
+  const [cause, setCause] = useDraft(`${draft}cause`, '');
   const [error, setError] = useState('');
   const noteText = note.trim() || null;
   const title = {

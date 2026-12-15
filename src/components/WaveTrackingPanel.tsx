@@ -12,7 +12,9 @@ import {
 import { loadTracking, saveTrackingChange } from '../lib/trackingService';
 import { eggBalance, emptyHatching, hatchChronologyConflicts, hatchIndicators, type HatchCycle } from '../lib/hatching';
 import { mirageRateText } from '../lib/indicatorText';
+import { clearDrafts } from '../lib/drafts';
 import { themedStyles, useTheme } from '../theme';
+import { useDraft } from './useDraft';
 import { useDialog } from './AppDialog';
 import { Text, TextInput } from './ui';
 
@@ -41,8 +43,13 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange, cycle, onS
   const [data, setData] = useState<Tracking | null>(null);
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
-  const [editor, setEditor] = useState<Editor | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  // Brouillons conservés si la carte est démontée par la liste virtualisée.
+  const [editor, storeEditor] = useDraft<Editor | null>(`${wave.id}/tracking/editor`, null);
+  const setEditor = (next: Editor | null) => {
+    clearDrafts(`${wave.id}/tracking/form/`);
+    storeEditor(next);
+  };
+  const [historyOpen, setHistoryOpen] = useDraft(`${wave.id}/tracking/history`, false);
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
 
@@ -105,7 +112,7 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange, cycle, onS
   const inherited = data && cycle ? hatchChronologyConflicts(cycle, data) : [];
   const plan = planWave(wave.j0, speciesForWave(wave));
   const historyEdit = editor && (editor.kind === 'discard' || editor.kind === 'observation') && editor.entry ? editor : null;
-  const form = editor && (!wave.closed || editor.kind === 'observation') && data && <TrackingEditor initial={data.initialEggCount} editor={editor} busy={busy} physicalTransfer={physicalTransfer}
+  const form = editor && (!wave.closed || editor.kind === 'observation') && data && <TrackingEditor draft={`${wave.id}/tracking/form/`} initial={data.initialEggCount} editor={editor} busy={busy} physicalTransfer={physicalTransfer}
     key={editor.kind === 'assessment' ? editor.stage : editor.kind === 'quantity' ? editor.kind : editor.entry?.id ?? editor.kind}
     onCancel={() => setEditor(null)} onSubmit={(action) => change(action, editor.kind === 'discard' && editor.entry ? 'correction' : undefined)} />;
 
@@ -213,30 +220,30 @@ function Options<T extends string>({ label, options, value, onChoose, optional, 
   </View>;
 }
 
-function TrackingEditor({ editor, initial, busy, physicalTransfer, onCancel, onSubmit }: {
-  editor: Editor; initial: number | null; busy: boolean; physicalTransfer: boolean; onCancel: () => void; onSubmit: (change: TrackingChange) => void;
+function TrackingEditor({ draft, editor, initial, busy, physicalTransfer, onCancel, onSubmit }: {
+  draft: string; editor: Editor; initial: number | null; busy: boolean; physicalTransfer: boolean; onCancel: () => void; onSubmit: (change: TrackingChange) => void;
 }) {
   const { c } = useTheme();
   const s = useStyles();
-  const [count, setCount] = useState(() => {
+  const [count, setCount] = useDraft(`${draft}count`, () => {
     if (editor.kind === 'quantity') return initial === null ? '' : String(initial);
     if (editor.kind === 'assessment') return editor.entry ? String(editor.entry.qualifyingCount) : '';
     if (editor.kind === 'discard') return editor.entry ? String(editor.entry.quantity) : '';
     return '';
   });
-  const [date, setDate] = useState(() => {
+  const [date, setDate] = useDraft(`${draft}date`, () => {
     const occurred = editor.kind === 'quantity' ? undefined : editor.entry?.occurredAt;
     if (!occurred) return new Date();
     return new Date(editor.kind === 'observation' ? occurred : `${occurred}T12:00:00`);
   });
-  const [text, setText] = useState(() => {
+  const [text, setText] = useDraft(`${draft}text`, () => {
     if (editor.kind === 'observation') return editor.entry?.content ?? '';
     return editor.kind !== 'quantity' ? editor.entry?.note ?? '' : '';
   });
-  const [stage, setStage] = useState<DiscardStage | null>(editor.kind === 'discard' || editor.kind === 'observation' ? editor.entry?.stage ?? null : null);
-  const [category, setCategory] = useState<DiscardCategory | null>(editor.kind === 'discard' ? editor.entry?.category ?? null : null);
-  const [allocation, setAllocation] = useState<HatchAllocation | null>(editor.kind === 'discard' ? editor.entry?.hatchAllocation ?? null : null);
-  const [overlap, setOverlap] = useState(() => editor.kind === 'discard' && editor.entry?.qualifiedDiscardCount != null ? String(editor.entry.qualifiedDiscardCount) : '');
+  const [stage, setStage] = useDraft<DiscardStage | null>(`${draft}stage`, editor.kind === 'discard' || editor.kind === 'observation' ? editor.entry?.stage ?? null : null);
+  const [category, setCategory] = useDraft<DiscardCategory | null>(`${draft}category`, editor.kind === 'discard' ? editor.entry?.category ?? null : null);
+  const [allocation, setAllocation] = useDraft<HatchAllocation | null>(`${draft}allocation`, editor.kind === 'discard' ? editor.entry?.hatchAllocation ?? null : null);
+  const [overlap, setOverlap] = useDraft(`${draft}overlap`, () => editor.kind === 'discard' && editor.entry?.qualifiedDiscardCount != null ? String(editor.entry.qualifiedDiscardCount) : '');
   const [picker, setPicker] = useState<'date' | 'time' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const title = editor.kind === 'assessment' ? ASSESSMENT_STAGES[editor.stage] :
