@@ -88,6 +88,7 @@ import {
 } from './modules/eier-sync';
 import { DialogProvider, useDialog } from './src/components/AppDialog';
 import { SettingsSheet } from './src/components/SettingsSheet';
+import { StatsSheet } from './src/components/StatsSheet';
 import { SpeciesCard, SpeciesSheet } from './src/components/SpeciesPicker';
 import { DEFAULT_SPECIES_ID, Species, getSpecies, shortName, speciesForWave } from './src/lib/species';
 import { WaveCard } from './src/components/WaveCard';
@@ -127,6 +128,7 @@ function Main() {
   const [dest, setDest] = useState<Destination | null>(null);
   const [calendars, setCalendars] = useState<CalendarOption[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [statsOpen, setStatsOpen] = useState(false);
   /** Heure proposée pour les nouvelles vagues (Réglages) et heure choisie pour la prochaine vague. */
   const [defaultMin, setDefaultMin] = useState(DEFAULT_REMINDER_MINUTES);
   const [waveMin, setWaveMin] = useState(DEFAULT_REMINDER_MINUTES);
@@ -525,6 +527,15 @@ function Main() {
           <Text style={s.subtitle}>Rappels d’incubation</Text>
         </View>
         <Pressable
+          onPress={() => setStatsOpen(true)}
+          style={({ pressed }) => [s.settingsBtn, pressed && s.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel="Statistiques de production"
+          hitSlop={8}
+        >
+          <Icon name="chart-box-outline" size={28} color={C.text} />
+        </Pressable>
+        <Pressable
           onPress={async () => {
             if (perm === 'granted') await refreshCalendars();
             setNotifOk(await notificationsAllowed());
@@ -729,6 +740,19 @@ function Main() {
           const w = added;
           setAdded(null);
           if (w) exportWaves([w]);
+        }}
+      />
+
+      <StatsSheet
+        visible={statsOpen}
+        onClose={() => setStatsOpen(false)}
+        onOpenWave={(id) => {
+          setStatsOpen(false);
+          setExpanded((current) => new Set(current).add(id));
+          setTimeout(() => {
+            const y = cardY.current[id];
+            if (y !== undefined) scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+          }, 350);
         }}
       />
 
