@@ -1417,3 +1417,105 @@ test('M3R : rappels et agenda inchangés par une correction de fin réelle puis 
     assert.deepEqual((await readHistory(store)).find((item) => item.id === wave.id).events, wave.events);
   });
 });
+
+// ---- M3R : contradictions chronologiques héritées de M3 ----------------------------------------
+
+const { hatchChronologyConflicts } = require('../src/lib/hatching');
+
+async function m3Base(f) {
+  const old = f.connect();
+  for (const migration of MIGRATIONS.slice(0, 4)) await old.execAsync(migration);
+  await old.execAsync('PRAGMA user_version=4');
+  await old.runAsync('UPDATE app_metadata SET legacy_imported=1');
+  await old.runAsync(`INSERT INTO incubation_waves(id,j0,species_id,days,added_at,destination,events,sync_state,position,initial_egg_count)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`, oldLot.id, oldLot.key, oldLot.speciesId, JSON.stringify(oldLot.days), oldLot.addedAt, oldLot.destination,
+  JSON.stringify(oldLot.events), oldLot.sync, 0, 100);
+  // M3 acceptait un mirage et un retrait « au Mirage 2 » datés après les premières éclosions, sans transfert.
+  await old.runAsync(`INSERT INTO wave_assessments(id,wave_id,stage_key,qualifying_count,occurred_at,note,created_at,updated_at,legacy_timing)
+    VALUES ('m3-m1',?,'mirage1',80,'2026-12-08',NULL,?,?,0)`, oldLot.id, then, then);
+  await old.runAsync(`INSERT INTO egg_discard_events(id,wave_id,stage_key,category_key,quantity,occurred_at,note,created_at,updated_at,legacy_timing,qualified_discard_count)
+    VALUES ('m3-x','${oldLot.id}','mirage2','damaged',3,'2026-12-09',NULL,?,?,0,NULL)`, then, then);
+  await old.runAsync(`INSERT INTO wave_hatch_events(id,wave_id,occurred_at,minute,hatched_alive_count,hatched_dead_count,after_transfer,note,created_at,updated_at)
+    VALUES ('m3-h',?,'2026-12-07',NULL,10,0,0,NULL,?,?)`, oldLot.id, then, then);
+  return old;
+}
+
+test('M3R : base M3 contradictoire migrée, signalée, exportée et réimportée avec son incertitude', async (t) => {
+  const f = fixture(t);
+  const old = await m3Base(f);
+  // Point de récupération M3 contenant la même contradiction, sans marquage historique.
+  const point = { version: 4, state: 'committed', createdAt: then, before: {
+    ...snapshot, [KEYS.history]: history([{ ...oldLot }]),
+    tracking: [{ waveId: oldLot.id, observations: [],
+      assessments: [{ id: 'p-m1', stage: 'mirage1', qualifyingCount: 80, occurredAt: '2026-12-08', note: null, createdAt: then, updatedAt: then }],
+      discards: [] }],
+    hatching: [{ waveId: oldLot.id, transfer: null, mortalities: [], closures: [],
+      events: [{ id: 'p-h', occurredAt: '2026-12-07', minute: null, alive: 10, dead: 0, afterTransfer: false, note: null, createdAt: then, updatedAt: then }] }],
+  } };
+  await old.runAsync('INSERT INTO recovery_checkpoint VALUES (1,?)', JSON.stringify(point));
+  let exported;
+  await f.runtime()(async (store) => {
+    const data = await store.hatching.load(oldLot.id);
+    // Dates, quantités et identifiants d’origine conservés ; contradiction marquée comme historique.
+    assert.deepEqual(data.tracking.assessments.map((e) => [e.id, e.occurredAt, e.qualifyingCount, e.legacyTiming]), [['m3-m1', '2026-12-08', 80, true]]);
+    assert.deepEqual(data.tracking.discards.map((e) => [e.id, e.occurredAt, e.quantity, e.legacyTiming]), [['m3-x', '2026-12-09', 3, true]]);
+    assert.deepEqual(hatchChronologyConflicts(data.cycle, data.tracking).map((e) => e.id), ['m3-m1', 'm3-x']);
+    const result = indicatorsOf(data);
+    assert.deepEqual([result.indicators.fertility.nature, result.indicators.fertility.reason, result.indicators.fertility.value], ['partial', 'historical_timing', 0.8]);
+    assert.deepEqual([result.biology.status, result.indicators.hatchingOnFertile.value, result.indicators.hatchingOnFertile.reason],
+      ['incomplete', null, 'historical_timing']);
+    // Export après migration.
+    exported = serializeBackup(toBackupData(await readSnapshot(store)), '1.4.3', later);
+    // Export de l’ancien point de récupération.
+    const recovery = await readRecoveryPoint(store);
+    const fromPoint = deserializeBackup(serializeBackup(toBackupData(recovery.before, false, true), '1.4.3', later));
+    assert.deepEqual(fromPoint.data.waves[0].assessments.map((e) => [e.id, e.occurredAt, e.legacyTiming]), [['p-m1', '2026-12-08', true]]);
+    // Nouvelle contradiction toujours refusée, même à côté d’une donnée historique.
+    await assert.rejects(store.tracking.change(oldLot.id, { kind: 'assessment', value: { stage: 'mirage2', occurredAt: '2026-12-09', qualifyingCount: 70, note: null } }, 'new', later), /ne peut pas suivre/);
+    // Modifier la quantité sans changer la date conserve le marquage ; la régularisation explicite le retire.
+    let tracking = await store.tracking.change(oldLot.id, mirage1(81, '2026-12-08'), 'unused', later);
+    assert.equal(tracking.assessments[0].legacyTiming, true);
+    await assert.rejects(store.tracking.change(oldLot.id, mirage1(81, '2026-12-09'), 'unused', later), /ne peut pas suivre/);
+    tracking = await store.tracking.change(oldLot.id, mirage1(81, '2026-11-27'), 'unused', later);
+    assert.deepEqual([tracking.assessments[0].occurredAt, tracking.assessments[0].legacyTiming], ['2026-11-27', undefined]);
+    tracking = await store.tracking.change(oldLot.id, { kind: 'discard', id: 'm3-x', value: { stage: 'mirage2', category: 'damaged', quantity: 3, occurredAt: '2026-12-04', note: null, qualifiedDiscardCount: null } }, 'unused', later);
+    const regular = await store.hatching.load(oldLot.id);
+    assert.deepEqual(hatchChronologyConflicts(regular.cycle, regular.tracking), []);
+    assert.equal(indicatorsOf(regular).indicators.fertility.reason, 'fertility_unknown');
+  });
+  // Réimport de l’export : l’incertitude historique est conservée, puis réexportée à l’identique.
+  const file = deserializeBackup(exported);
+  assert.deepEqual(file.data.waves[0].assessments.map((e) => e.legacyTiming), [true]);
+  const g = fixture(t);
+  await g.runtime()(async (store) => {
+    const before = await readSnapshot(store);
+    await restoreConfirmedData(store, prepareRestore(file, before), before, async () => {});
+    const again = deserializeBackup(serializeBackup(toBackupData(await readSnapshot(store)), '1.4.3', later));
+    assert.deepEqual(again.data.waves, file.data.waves);
+  });
+});
+
+test('M3R : ancienne sauvegarde au modèle 4 contradictoire restaurée, modèle 5 non marqué toujours refusé', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lot('m4')]);
+    await store.hatching.change('m4', freshHatch(10, '2026-12-07'), 'm4-h', then);
+    const data = toBackupData(await readSnapshot(store));
+    const wave = { ...data.waves[0], assessments: [{ id: 'm4-m1', stage: 'mirage1', qualifyingCount: 80, occurredAt: '2026-12-08', note: null, createdAt: then, updatedAt: then }] };
+    const m4 = JSON.parse(JSON.stringify({ format: 'app.eier.backup', backupVersion: 2, dataModelVersion: 4, appVersion: '1.4.3', createdAt: then,
+      data: { ...data, waves: [wave] } }));
+    for (const closure of m4.data.waves[0].hatching.closures) { delete closure.snapshot; delete closure.endCorrection; }
+    const decoded = deserializeBackup(JSON.stringify(m4));
+    assert.deepEqual(decoded.data.waves[0].assessments.map((e) => [e.id, e.occurredAt, e.qualifyingCount, e.legacyTiming]), [['m4-m1', '2026-12-08', 80, true]]);
+    const before = await readSnapshot(store);
+    await restoreConfirmedData(store, prepareRestore(decoded, before), before, async () => {});
+    assert.equal((await store.tracking.load('m4')).assessments[0].legacyTiming, true);
+    // Le même contenu au modèle 5 sans marquage reste une contradiction manifeste.
+    assert.throws(() => deserializeBackup(JSON.stringify({ ...m4, dataModelVersion: 5, data: { ...m4.data, waves: [{ ...m4.data.waves[0],
+      hatching: { ...m4.data.waves[0].hatching, closures: [] } }] } })), /ne peut pas suivre/);
+    // Les erreurs structurelles du modèle 4 restent refusées.
+    const broken = JSON.parse(JSON.stringify(m4));
+    broken.data.waves[0].assessments[0].qualifyingCount = -1;
+    assert.throws(() => deserializeBackup(JSON.stringify(broken)), /invalides|Résultat|résultat/);
+  });
+});

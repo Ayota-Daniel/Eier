@@ -144,7 +144,8 @@ function ratio(n: number | null, d: number | null) {
 export type IndicatorNature = 'definitive' | 'partial' | 'unknown';
 export type IndicatorReason =
   | 'missing_initial' | 'missing_assessment' | 'population_unknown' | 'fertility_unknown' | 'production_open'
-  | 'production_incomplete' | 'no_physical_transfer' | 'not_observed' | 'empty_population' | 'inconsistent' | 'unclassified';
+  | 'production_incomplete' | 'no_physical_transfer' | 'not_observed' | 'empty_population' | 'inconsistent' | 'unclassified'
+  | 'historical_timing';
 export type IndicatorPopulation = 'initial' | 'mirage1_available' | 'mirage2_available' | 'fertile_known' | 'transferred' | 'hatched';
 /** Contrat d’un indicateur : M4 doit afficher la nature et la population de référence avec la valeur. */
 export type Indicator = {
@@ -197,7 +198,11 @@ export function hatchIndicators(data: Tracking, cycle: HatchCycle, timing: Hatch
   const production = !result.closure ? 'open' as const : result.closure.completeness;
   const productionNature: IndicatorNature = production === 'complete' ? 'definitive' : 'partial';
   const productionReason = production === 'complete' ? null : production === 'open' ? 'production_open' as const : 'production_incomplete' as const;
-  const biology = fertilityKnowledge(data, timing);
+  const inherited = hatchChronologyConflicts(cycle, data).length > 0;
+  const known = fertilityKnowledge(data, timing);
+  // Une date héritée contradictoire rend la population des mirages incertaine.
+  const biology = inherited && known.status === 'complete' ? { ...known, status: 'incomplete' as const, reason: 'historical_timing' as const }
+    : inherited && known.reason === 'fertility_unknown' ? { ...known, reason: 'historical_timing' as const } : known;
   const hatched = result.observed ? result.totalHatched : null;
   const alive = result.observed ? result.alive : null;
   const notObserved = hatched === null ? 'not_observed' as const : null;
@@ -206,8 +211,10 @@ export function hatchIndicators(data: Tracking, cycle: HatchCycle, timing: Hatch
   const mirage = (stage: 'mirage1' | 'mirage2', definitive: boolean) => {
     const row = steps[stage];
     const reason = row.qualifying === null ? 'missing_assessment' as const : row.available === null ? 'population_unknown' as const : null;
+    const sure = definitive && !inherited;
     return indicator(stage === 'mirage1' ? 'mirage1_available' : 'mirage2_available', row.qualifying, row.available,
-      reason ? 'unknown' : definitive ? 'definitive' : 'partial', reason ?? (definitive ? null : stage === 'mirage1' ? 'fertility_unknown' : 'unclassified'));
+      reason ? 'unknown' : sure ? 'definitive' : 'partial',
+      reason ?? (sure ? null : inherited ? 'historical_timing' : stage === 'mirage1' ? 'fertility_unknown' : 'unclassified'));
   };
   const physical = cycle.transfer?.mode === 'physical' ? cycle.transfer.count : null;
   let onFertile: Indicator;
@@ -398,6 +405,45 @@ function checkSnapshot(closure: HatchClosure, index: number, closures: HatchClos
  * l’incertitude est conservée. Les dates historiques M2 mises en doute sont préservées.
  */
 const MIRAGE_DISCARD_STAGES = new Set(['before_mirage1', 'mirage1', 'between_mirages', 'mirage2']);
+
+/** Date de la première éclosion enregistrée (données éventuellement non validées). */
+export function firstHatchDate(events: unknown): string | null {
+  if (!Array.isArray(events)) return null;
+  let first: string | null = null;
+  for (const entry of events) {
+    const date = entry && typeof entry === 'object' ? (entry as { occurredAt?: unknown }).occurredAt : undefined;
+    if (typeof date === 'string' && (first === null || date < first)) first = date;
+  }
+  return first;
+}
+
+/**
+ * Mirage ou retrait rattaché aux mirages daté après la première éclosion.
+ * M3 acceptait ces dates sans transfert renseigné : à la migration, à la lecture
+ * d’une sauvegarde M3 ou à l’export d’un point de récupération, elles sont marquées
+ * `legacyTiming` (mécanisme historique M2R) au lieu d’être refusées. Les dates,
+ * quantités et identifiants ne changent pas.
+ */
+export function inheritedHatchConflict(entry: { occurredAt?: unknown; stage?: unknown }, firstHatch: string | null, discard: boolean) {
+  return firstHatch !== null && typeof entry.occurredAt === 'string' && entry.occurredAt > firstHatch &&
+    (!discard || MIRAGE_DISCARD_STAGES.has(entry.stage as string));
+}
+
+export function markInheritedHatchTiming<T extends { assessments: A[]; discards: D[] }, A extends object, D extends object>(records: T, events: unknown): T {
+  const first = firstHatchDate(events);
+  const mark = <E extends object>(list: E[], discard: boolean) => list.map((entry) =>
+    inheritedHatchConflict(entry as { occurredAt?: unknown; stage?: unknown }, first, discard) ? { ...entry, legacyTiming: true } : entry);
+  return first === null ? records : { ...records, assessments: mark(records.assessments, false), discards: mark(records.discards, true) };
+}
+
+/** Incohérences chronologiques héritées encore présentes, à signaler et à régulariser. */
+export function hatchChronologyConflicts(cycle: HatchCycle, data: Tracking): (Assessment | Discard)[] {
+  const first = firstHatchDate(cycle.events);
+  return [
+    ...data.assessments.filter((entry) => inheritedHatchConflict(entry, first, false)),
+    ...data.discards.filter((entry) => inheritedHatchConflict(entry, first, true)),
+  ];
+}
 function hatchChronology(cycle: HatchCycle, data: Tracking, timing: HatchTiming) {
   const firstHatch = cycle.events.reduce<string | null>((first, entry) => first === null || entry.occurredAt < first ? entry.occurredAt : first, null);
   if (firstHatch === null) return;

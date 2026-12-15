@@ -4,9 +4,10 @@ import { decodeReminderMinutes, decodeTheme } from './settings';
 import { dayKey } from './stages';
 import { decodeHistory, waveReminderMinutes, type Wave } from './storage';
 import { emptyTracking, type WaveRecords } from './tracking';
-import { activeClosure, emptyHatching, hasHatching, type WaveHatching } from './hatching';
+import { activeClosure, emptyHatching, hasHatching, markInheritedHatchTiming, type WaveHatching } from './hatching';
 
-export function toBackupData(snapshot: Snapshot, legacyTiming = false): BackupData {
+/** `historical` : point de récupération, dont les contradictions M3 sont conservées comme dates historiques. */
+export function toBackupData(snapshot: Snapshot, legacyTiming = false, historical = false): BackupData {
   const tracking = new Map(snapshot.tracking?.map((record) => [record.waveId, record]));
   // Les points de récupération M3 ne contiennent pas encore les bilans figés des clôtures.
   const hatching = new Map(snapshot.hatching?.map(({ waveId, ...cycle }) => [waveId, { ...cycle, closures: cycle.closures.map((closure) => ({
@@ -20,7 +21,8 @@ export function toBackupData(snapshot: Snapshot, legacyTiming = false): BackupDa
   }
   return {
     waves: waves.map((w) => {
-      const { assessments, discards, observations } = tracking.get(w.id) ?? emptyTracking();
+      const records = tracking.get(w.id) ?? emptyTracking();
+      const { assessments, discards, observations } = historical ? markInheritedHatchTiming(records, hatching.get(w.id)?.events) : records;
       return {
         initialEggCount: w.initialEggCount ?? null,
         assessments: legacyTiming ? assessments.map((entry) => ({ ...entry, legacyTiming: true })) : assessments,

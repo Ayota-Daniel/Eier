@@ -194,6 +194,15 @@ export const MIGRATIONS = [`
   BEGIN SELECT RAISE(ABORT, 'Le bilan d’une clôture ne peut pas être réécrit.'); END;
   CREATE TRIGGER wave_closure_eggs_frozen BEFORE UPDATE ON wave_closure_eggs
   BEGIN SELECT RAISE(ABORT, 'Le bilan d’une clôture ne peut pas être réécrit.'); END;
+`, `
+  -- M3R : M3 acceptait un mirage, ou un retrait rattaché aux mirages, daté après les premières
+  -- éclosions sans transfert renseigné. Ces dates deviennent historiques (legacy_timing) au lieu
+  -- d’être refusées ; dates, quantités et identifiants restent inchangés.
+  UPDATE wave_assessments SET legacy_timing = 1 WHERE legacy_timing = 0
+    AND occurred_at > (SELECT min(e.occurred_at) FROM wave_hatch_events e WHERE e.wave_id = wave_assessments.wave_id);
+  UPDATE egg_discard_events SET legacy_timing = 1 WHERE legacy_timing = 0
+    AND stage_key IN ('before_mirage1','mirage1','between_mirages','mirage2')
+    AND occurred_at > (SELECT min(e.occurred_at) FROM wave_hatch_events e WHERE e.wave_id = egg_discard_events.wave_id);
 `];
 
 export async function migrateSchema(db: SqlConnection): Promise<void> {

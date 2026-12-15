@@ -2,7 +2,7 @@ import { SPECIES, type StageDays, type StageKey } from './species';
 import { dayKey, type Day } from './stages';
 import { MAX_BACKUP_BYTES, utf8Size } from './backupSize';
 import {
-  emptyHatching, validateHatching, type ClosureSnapshot, type EndCorrection, type HatchCycle, type HatchTransfer, type NonHatchedCategory,
+  emptyHatching, markInheritedHatchTiming, validateHatching, type ClosureSnapshot, type EndCorrection, type HatchCycle, type HatchTransfer, type NonHatchedCategory,
 } from './hatching';
 import { emptyTracking, trackingToday, validateTracking, type Assessment, type Discard, type Observation, type Tracking } from './tracking';
 
@@ -283,8 +283,10 @@ export function migrateBackup(value: unknown): Record<string, unknown> {
       // Les clôtures M3 n’ont pas de bilan figé : il reste indisponible, jamais reconstruit.
       const entry = object(value, [...WAVE_FIELDS, ...TRACKING_FIELDS, 'hatching'], 'vague');
       const hatching = object(entry.hatching, ['transfer', 'events', 'mortalities', 'closures'], 'suivi des éclosions');
-      if (!Array.isArray(hatching.closures)) invalid('clôture');
-      return { ...entry, hatching: { ...hatching, closures: hatching.closures.map((item) => ({
+      if (!Array.isArray(hatching.closures) || !Array.isArray(entry.assessments) || !Array.isArray(entry.discards)) invalid('liste du suivi');
+      // Contradictions chronologiques acceptées par M3 : conservées comme dates historiques.
+      const marked = markInheritedHatchTiming({ assessments: entry.assessments as object[], discards: entry.discards as object[] }, hatching.events);
+      return { ...entry, ...marked, hatching: { ...hatching, closures: hatching.closures.map((item) => ({
         ...object(item, CLOSURE_FIELDS, 'clôture'), snapshot: null, endCorrection: null,
       })) } };
     }

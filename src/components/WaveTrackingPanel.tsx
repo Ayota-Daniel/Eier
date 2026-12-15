@@ -10,7 +10,7 @@ import {
   type DiscardCategory, type DiscardStage, type HatchAllocation, type Observation, type Tracking, type TrackingChange,
 } from '../lib/tracking';
 import { loadTracking, saveTrackingChange } from '../lib/trackingService';
-import { eggBalance, emptyHatching, fertilityKnowledge, type HatchCycle } from '../lib/hatching';
+import { eggBalance, emptyHatching, fertilityKnowledge, hatchChronologyConflicts, type HatchCycle } from '../lib/hatching';
 import { themedStyles, useTheme } from '../theme';
 import { useDialog } from './AppDialog';
 import { Text, TextInput } from './ui';
@@ -101,6 +101,7 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange, cycle, onS
   const summary = data && summarizeTracking(data, timing);
   const balance = data && eggBalance(data, cycle ?? emptyHatching(), timing);
   const fertility = data && fertilityKnowledge(data, timing);
+  const inherited = data && cycle ? hatchChronologyConflicts(cycle, data) : [];
   const plan = planWave(wave.j0, speciesForWave(wave));
   const historyEdit = editor && (editor.kind === 'discard' || editor.kind === 'observation') && editor.entry ? editor : null;
   const form = editor && (!wave.closed || editor.kind === 'observation') && data && <TrackingEditor initial={data.initialEggCount} editor={editor} busy={busy} physicalTransfer={physicalTransfer}
@@ -127,6 +128,10 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange, cycle, onS
           </>}
           {data.initialEggCount === null && <Text style={s.hint}>Renseignez le nombre initial pour calculer le restant et les taux.</Text>}
           {summary.historicalTimingIssue && <Text style={s.hint}>Des dates historiques demandent une vérification.</Text>}
+          {inherited.map((entry) => <Text key={entry.id} style={s.hint}>
+            {'qualifyingCount' in entry ? ASSESSMENT_STAGES[entry.stage] : `Retrait « ${DISCARD_STAGES[entry.stage]} »`} daté du {displayDay(entry.occurredAt)} :
+            date historique postérieure aux premières éclosions. Les taux des mirages restent partiels. Corrigez sa date réelle ou celle des éclosions.
+          </Text>)}
           {!wave.closed && <Action label={data.initialEggCount === null ? 'Renseigner le nombre d’œufs' : 'Modifier le nombre d’œufs'} disabled={busy}
             onPress={() => setEditor({ kind: 'quantity' })} />}
           {editor?.kind === 'quantity' && form}
