@@ -1717,7 +1717,7 @@ test('M4 : correction de la fin réelle, déplacement de période sans double co
     let data = await store.hatching.change('move', { kind: 'correctEnd', actualEnd: '2026-12-02', reason: 'Dernier œuf le 2' }, 'unused', later);
     results = await resultsOf(store);
     assert.deepEqual([count(board(results, november)), count(board(results, december))], [[0, 1], [0, 1]]);
-    data = await store.hatching.change('move', closeLot(data, 50, { actualEnd: '2026-12-02' }), 'move-2', later);
+    await store.hatching.change('move', closeLot(data, 50, { actualEnd: '2026-12-02' }), 'move-2', later);
     results = await resultsOf(store);
     assert.deepEqual([results[0].end, results[0].closureId, results[0].closures], ['2026-12-02', 'move-2', 2]);
     assert.deepEqual([count(board(results, november)), count(board(results, december))], [[0, 0], [1, 0]]);
