@@ -14,6 +14,8 @@ import { Text } from './ui';
 
 const H = 150;
 const AXIS = 22;
+/** Marge gauche réservée aux repères de l’axe vertical. */
+const GUTTER = 38;
 const num = (n: number) => n.toLocaleString('fr-FR');
 
 export function chartColors(c: Palette) {
@@ -40,18 +42,18 @@ function Columns({ points, width, selected, onSelect, render, ticks }: {
   render: (point: SeriesPoint, x: number, slot: number, index: number) => React.ReactNode;
 }) {
   const { c } = useTheme();
-  const slot = width / Math.max(points.length, 1);
+  const slot = (width - GUTTER) / Math.max(points.length, 1);
   return <View>
     <Svg width={width} height={H + AXIS}>
-      {[0, 0.5, 1].map((f) => <Line key={f} x1={0} x2={width} y1={H - f * (H - 8)} y2={H - f * (H - 8)} stroke={c.border} strokeWidth={1} />)}
-      {ticks.map((tick, i) => <SvgText key={`t-${tick}`} x={width} y={H - (i ? 1 : 0.5) * (H - 8) - 4} fontSize={11} fill={c.muted} textAnchor="end">{tick}</SvgText>)}
-      {points.map((point, i) => <Rect key={`sel-${point.key}`} x={i * slot + 1} y={0} width={slot - 2} height={H} rx={6}
+      {[0, 0.5, 1].map((f) => <Line key={f} x1={GUTTER} x2={width} y1={H - f * (H - 8)} y2={H - f * (H - 8)} stroke={c.border} strokeWidth={1} />)}
+      {ticks.map((tick, i) => <SvgText key={`t-${tick}`} x={GUTTER - 6} y={H - (i ? 1 : 0.5) * (H - 8) + 4} fontSize={11} fill={c.muted} textAnchor="end">{tick}</SvgText>)}
+      {points.map((point, i) => <Rect key={`sel-${point.key}`} x={GUTTER + i * slot + 1} y={0} width={slot - 2} height={H} rx={6}
         fill={selected === i ? c.primaryTint : 'transparent'} />)}
-      {points.map((point, i) => render(point, i * slot, slot, i))}
+      {points.map((point, i) => render(point, GUTTER + i * slot, slot, i))}
       {points.map((point, i) => (points.length <= 7 || i % 2 === 0 || i === points.length - 1) &&
-        <SvgText key={`l-${point.key}`} x={i * slot + slot / 2} y={H + 15} fontSize={11} fill={c.muted} textAnchor="middle">{point.label}</SvgText>)}
+        <SvgText key={`l-${point.key}`} x={GUTTER + i * slot + slot / 2} y={H + 15} fontSize={11} fill={c.muted} textAnchor="middle">{point.label}</SvgText>)}
     </Svg>
-    <View style={{ position: 'absolute', left: 0, top: 0, flexDirection: 'row' }}>
+    <View style={{ position: 'absolute', left: GUTTER, top: 0, flexDirection: 'row' }}>
       {points.map((point, i) => <Pressable key={point.key} style={{ width: slot, height: H + AXIS }} onPress={() => onSelect(i)}
         accessibilityRole="button" accessibilityLabel={`${point.label} : afficher les valeurs`} />)}
     </View>
@@ -92,13 +94,12 @@ export function RatesChart({ points, width }: { points: SeriesPoint[]; width: nu
   const k = chartColors(c);
   const [selected, setSelected] = useState<number | null>(null);
   const y = (v: number) => H - v * (H - 8);
-  const slot = width / Math.max(points.length, 1);
   const lines = [['fertility', k.alive], ['hatching', k.hatched]] as const;
   const point = selected === null ? null : points[selected];
   const rateText = (part: SeriesPoint['fertility']) => part.value === null ? 'aucune valeur définitive' : `${percentText(part.value)} (${num(part.numerator)}/${num(part.denominator)})`;
   return <View>
     <Text style={s.caption}>Taux définitifs agrégés (somme des numérateurs / somme des dénominateurs), 0 à 100 %</Text>
-    <Columns points={points} width={width} selected={selected} onSelect={setSelected} ticks={['50 %', '100 %']} render={(p, x, _slot, i) => {
+    <Columns points={points} width={width} selected={selected} onSelect={setSelected} ticks={['50 %', '100 %']} render={(p, x, slot, i) => {
       return lines.map(([key, color]) => {
         const v = p[key].value;
         if (v === null) return null;
