@@ -88,7 +88,7 @@ import {
 import { DialogProvider, useDialog } from './src/components/AppDialog';
 import { SettingsSheet } from './src/components/SettingsSheet';
 import { StatsSheet } from './src/components/StatsSheet';
-import { scrollRetry, waveIndex } from './src/lib/waveList';
+import { createLayoutCache, waveIndex } from './src/lib/waveList';
 import { clearDrafts } from './src/lib/drafts';
 import { SpeciesCard, SpeciesSheet } from './src/components/SpeciesPicker';
 import { DEFAULT_SPECIES_ID, Species, getSpecies, shortName, speciesForWave } from './src/lib/species';
@@ -148,7 +148,8 @@ function Main() {
   const [appActive, setAppActive] = useState(true);
   const [added, setAdded] = useState<Wave | null>(null);
   const listRef = useRef<FlatList<Wave>>(null);
-  const scrollAttempts = useRef(0);
+  // Hauteurs mesurées des cartes : la liste peut viser une vague jamais affichée.
+  const [layouts] = useState(createLayoutCache);
   const applyReminderResult = useCallback((result: ReminderResult) => {
     setHistory(result.history);
     setReminderStatus(result.status);
@@ -471,19 +472,17 @@ function Main() {
   };
 
   // ---- Historique ---------------------------------------------------------------
-  /** Fait défiler jusqu’à une vague, même si sa carte n’est pas encore montée. */
+  /**
+   * Fait défiler jusqu’à une vague, même si sa carte n’est pas encore montée : un premier
+   * passage vise la position estimée, le second, une fois la zone mesurée, la position exacte.
+   */
   const scrollToWave = (id: string) => {
     const index = waveIndex(history, id);
     if (index < 0) return;
-    scrollAttempts.current = 0;
-    listRef.current?.scrollToIndex({ index, viewOffset: 12, animated: true });
+    listRef.current?.scrollToIndex({ index, viewOffset: 12, animated: false });
+    setTimeout(() => listRef.current?.scrollToIndex({ index, viewOffset: 12, animated: true }), 300);
   };
-  const onScrollToIndexFailed = (info: { index: number; averageItemLength: number }) => {
-    // Hauteurs variables : on vise une position estimée pour monter la zone, puis on réessaie.
-    const next = scrollRetry(info, scrollAttempts.current++);
-    listRef.current?.scrollToOffset({ offset: next.offset, animated: false });
-    if (next.retry) setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, viewOffset: 12, animated: true }), 120);
-  };
+
   const toggle = (id: string) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setExpanded((prev) => {
@@ -504,6 +503,7 @@ function Main() {
       return rearmRemindersIn(store, remaining, false);
     });
     clearDrafts(`${waveId}/`);
+    layouts.forget(waveId);
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     applyReminderResult(result);
   };
@@ -576,9 +576,9 @@ function Main() {
         initialNumToRender={4}
         maxToRenderPerBatch={4}
         windowSize={5}
-        onScrollToIndexFailed={onScrollToIndexFailed}
+        getItemLayout={(data, index) => layouts.layout(data as Wave[], index)}
         extraData={expanded}
-        ListHeaderComponent={<>
+        ListHeaderComponent={<View onLayout={(e) => layouts.measureHeader(e.nativeEvent.layout.height)}>
             {/* Date J0 */}
             <Text style={s.label}>Mise en incubateur (J0)</Text>
             <Pressable
@@ -709,9 +709,10 @@ function Main() {
 
             {/* Vagues */}
             <Text style={[s.label, { marginTop: 30 }]}>Mes vagues</Text>
-        </>}
+        </View>}
         ListEmptyComponent={<Text style={s.empty}>Aucune vague pour l’instant.</Text>}
         renderItem={({ item: w }) => (
+          <View onLayout={(e) => layouts.measure(w.id, e.nativeEvent.layout.height)}>
           <WaveCard
             wave={w}
             reminderLabel={formatTime(waveReminderMinutes(w))}
@@ -723,6 +724,7 @@ function Main() {
             onDelete={() => removeWave(w).catch(showStorageError)}
             onReminders={applyReminderResult}
           />
+          </View>
         )}
       />
 

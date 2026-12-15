@@ -11,7 +11,7 @@ require.extensions['.ts'] = (module, filename) => {
   });
   module._compile(outputText, filename);
 };
-const { MAX_SCROLL_ATTEMPTS, scrollRetry, waveIndex } = require('../src/lib/waveList');
+const { createLayoutCache, estimateHeight, itemLayouts, waveIndex, FALLBACK_ITEM_HEIGHT } = require('../src/lib/waveList');
 const { clearDrafts, draftKeys, hasDraft, readDraft, writeDraft } = require('../src/lib/drafts');
 require.extensions['.ts'] = previous;
 
@@ -25,22 +25,36 @@ test('M4R : une vague non montée est retrouvée par son identifiant stable, mê
   assert.equal(waveIndex(waves.filter((wave) => wave.id !== 'w-10'), 'w-999'), 998);
 });
 
-test('M4R : échec de scrollToIndex, position estimée puis nouveaux essais en nombre limité', () => {
-  let attempt = 0;
-  const offsets = [];
-  for (;;) {
-    const next = scrollRetry({ index: 999, averageItemLength: 286.5, highestMeasuredFrameIndex: 6 }, attempt++);
-    offsets.push(next.offset);
-    if (!next.retry) break;
-  }
-  assert.equal(offsets.length, MAX_SCROLL_ATTEMPTS);
-  assert.equal(offsets[0], 286.5 * 999);
-  // Hauteurs encore inconnues : hauteur par défaut, jamais NaN ni négatif.
-  for (const average of [0, Number.NaN, -5, Infinity]) {
-    const { offset } = scrollRetry({ index: 3, averageItemLength: average }, 0);
-    assert.ok(Number.isFinite(offset) && offset > 0);
-  }
-  assert.equal(scrollRetry({ index: 0, averageItemLength: 300 }, 0).offset, 0);
+test('M4R : positions de 1 000 cartes à hauteurs variables, cartes jamais affichées estimées', () => {
+  // Rien de mesuré : hauteur par défaut, jamais NaN ni négative.
+  assert.equal(estimateHeight([]), FALLBACK_ITEM_HEIGHT);
+  assert.equal(estimateHeight([0, Number.NaN, -3]), FALLBACK_ITEM_HEIGHT);
+  // Médiane : quelques cartes dépliées ne faussent pas l’estimation.
+  assert.equal(estimateHeight([150, 150, 152, 900, 1400]), 152);
+  const ids = waves.map((wave) => wave.id);
+  const heights = new Map([['w-0', 150], ['w-1', 900], ['w-2', 150]]);
+  const { lengths, offsets, estimate } = itemLayouts(ids, heights, 1000);
+  assert.equal(estimate, 150);
+  assert.deepEqual(offsets.slice(0, 4), [1000, 1150, 2050, 2200]);
+  assert.equal(lengths[1], 900);
+  // La dernière vague a une position atteignable (en-tête + hauteurs connues + estimations).
+  assert.equal(offsets[999], 1000 + 150 + 900 + 150 + 996 * 150);
+  for (let i = 1; i < offsets.length; i++) assert.ok(offsets[i] > offsets[i - 1]);
+});
+
+test('M4R : cache des hauteurs, mesure, dépliage, suppression et nouvel historique', () => {
+  const cache = createLayoutCache();
+  const list = waves.slice(0, 5);
+  cache.measureHeader(800);
+  for (const wave of list) cache.measure(wave.id, 150);
+  assert.deepEqual(cache.layout(list, 4), { length: 150, offset: 800 + 4 * 150, index: 4 });
+  // Une carte dépliée plus haute décale les suivantes.
+  cache.measure('w-1', 600);
+  assert.equal(cache.layout(list, 4).offset, 800 + 3 * 150 + 600);
+  // Un nouveau tableau (vague supprimée) recalcule les positions ; la hauteur oubliée n’est plus utilisée.
+  cache.forget('w-1');
+  const after = list.filter((wave) => wave.id !== 'w-1');
+  assert.deepEqual(cache.layout(after, 3), { length: 150, offset: 800 + 3 * 150, index: 3 });
 });
 
 test('M4R : brouillon d’une carte démontée retrouvé au remontage, abandonné à la validation ou à la suppression', () => {
