@@ -1,8 +1,8 @@
 # Eier M3R · Consolidation métier avant M4 et M5
 
-M3R poursuit la branche `feat/m3-hatching-tracking` après la revue du commit `38916beee6920f286c614329d4e54fee310117a7`. La version visible reste **1.4.3**. L’APK Android utilise le `versionCode` **15**. M4 et M5 ne sont pas commencés. [PR #4](https://github.com/Ayota-Daniel/Eier/pull/4)
+M3R poursuit la branche `feat/m3-hatching-tracking` après la revue du commit `38916beee6920f286c614329d4e54fee310117a7`. La version visible reste **1.4.3**. L’APK Android final utilise le `versionCode` **16**. M4 et M5 ne sont pas commencés. [PR #4](https://github.com/Ayota-Daniel/Eier/pull/4)
 
-Commits : [`29777cf`](https://github.com/Ayota-Daniel/Eier/commit/29777cfe290cad0288df3bc10abee47f631b2014) (correctifs, tests, documentation) et [`60b9c27`](https://github.com/Ayota-Daniel/Eier/commit/60b9c2720b5ade29c62273be8736d40127cd8a07) (accord d’un libellé relevé pendant la recette).
+Commits : [`29777cf`](https://github.com/Ayota-Daniel/Eier/commit/29777cfe290cad0288df3bc10abee47f631b2014) (correctifs, tests, documentation) [`60b9c27`](https://github.com/Ayota-Daniel/Eier/commit/60b9c2720b5ade29c62273be8736d40127cd8a07) (accord d’un libellé relevé pendant la recette) et [`c287b1b`](https://github.com/Ayota-Daniel/Eier/commit/c287b1b5ad0e6b27d5005583d793ddf0b7e88184) (rétrocompatibilité des contradictions acceptées par M3).
 
 ## Vérification de la revue
 
@@ -48,7 +48,7 @@ Seule la date réelle compte : un mirage réalisé avant les éclosions peut êt
 
 La règle s’applique dans les deux sens. Elle couvre l’ajout ou la correction d’un mirage ou d’un retrait par la validation croisée M2R. Elle couvre aussi l’ajout ou la correction d’une éclosion. Le contrôle est appliqué à la lecture d’une sauvegarde, à la restauration transactionnelle et dans les transactions SQLite. Avec le même équipement, un retrait affecté aux œufs **non transférés** est refusé.
 
-Les dates M2 marquées `legacyTiming` et les dates déjà mises en doute par M2R ne participent pas au contrôle. Elles restent lisibles, comme dans M2R. En revanche, une sauvegarde M3 contenant une contradiction sur des dates fiables est maintenant refusée. Cette situation suppose une saisie que M3 acceptait à tort.
+Les dates M2 marquées `legacyTiming` et les dates déjà mises en doute par M2R ne participent pas au contrôle. Elles restent lisibles, comme dans M2R. Les contradictions acceptées par M3 sont traitées de la même façon : voir « Contradictions héritées de M3 ». Une sauvegarde au modèle 5 qui contient une contradiction sur une date non marquée reste refusée.
 
 ## P2 · Quantités affichées
 
@@ -78,6 +78,21 @@ Une correction est refusée sans motif, avec la date déjà retenue ou avant une
 
 **Conséquences pour M5.** Les décès postérieurs à la fin réelle retenue appartiendront au futur suivi d’élevage. Une correction qui avance la fin réelle n’est acceptée que si aucun décès d’incubation ne la dépasse. Une correction qui la recule rattache à l’incubation la période ajoutée. M5 devra donc vérifier qu’aucune mortalité d’élevage n’est datée dans l’intervalle concerné, ou demander une décision explicite. Il ne devra jamais réaffecter automatiquement un mouvement de stock.
 
+## Contradictions héritées de M3
+
+La revue de `3c3e25e` a relevé un problème. M3 acceptait un mirage, ou un retrait rattaché aux mirages, daté après les premières éclosions sans transfert renseigné. Or `serializeBackup` appelle `validateBackup`. Une base M3 migrée conservait donc ses données dans SQLite, mais **ne pouvait plus être exportée** : « Données de sauvegarde invalides (Le Mirage 1 daté du 08/12/2026 ne peut pas suivre les premières éclosions…) ». Le problème a été reproduit avec une vraie base SQLite au schéma 4. Les anciennes sauvegardes au modèle 4 et les points de récupération M3 étaient touchés de la même façon.
+
+Le correctif réutilise le mécanisme historique de M2R, `legacyTiming`. Ces entrées deviennent des dates historiques au lieu d’être refusées. Leurs dates, quantités et identifiants ne changent pas :
+
+- La **migration SQLite 6** marque `legacy_timing = 1` les mirages et retraits rattachés aux mirages datés après la première éclosion de leur vague.
+- La lecture d’une **sauvegarde au modèle 4** applique le même marquage avant validation. Les erreurs structurelles et numériques restent refusées.
+- L’export d’un **point de récupération** applique aussi ce marquage (`toBackupData(..., historical)`). L’export de l’état courant n’est pas assoupli.
+- Une sauvegarde au **modèle 5** non marquée reste refusée. La validation des sauvegardes n’est pas assouplie globalement.
+
+Le marquage est exporté au modèle 5, ce qui conserve l’incertitude après un export puis un réimport. `hatchChronologyConflicts` liste les entrées concernées. Le suivi affiche pour chacune « date historique postérieure aux premières éclosions ». Tant qu’elle existe, le taux de fécondation et la proportion bien développée sont `partial` avec le motif `historical_timing`. La fécondation de la vague devient incomplète, donc le taux d’éclosion sur fécondés est indisponible.
+
+Pour régulariser, l’utilisateur corrige la date réelle du mirage ou du retrait, ou celle des éclosions. Changer la date ou le moment retire le marquage, comme dans M2R, et la nouvelle date est validée strictement. Modifier seulement la quantité conserve le marquage. Une nouvelle contradiction reste refusée, même à côté d’une donnée historique. Une éclosion ajoutée plus tôt reste acceptée si elle ne crée pas de contradiction avec une date non marquée.
+
 ## Migrations et sauvegardes
 
 - Le schéma SQLite **5** ajoute les colonnes `snapshot` et `end_correction` en JSON à `wave_closures`, ainsi que deux déclencheurs d’immuabilité, dans la transaction de migration habituelle. Les identifiants et les données M3 sont conservés.
@@ -103,7 +118,9 @@ Les **12 tests M3R** utilisent de vrais fichiers SQLite. Ils couvrent les scéna
 - quantités 100 / 15 / 72 / 13 ;
 - rappels et agenda après correction et nouvelle clôture.
 
-Les **64 tests**, TypeScript, ESLint et la vérification des 25 icônes passent en local. [CI de `29777cf`](https://github.com/Ayota-Daniel/Eier/actions/runs/49567668456) · [CI de `60b9c27`](https://github.com/Ayota-Daniel/Eier/actions/runs/49572747161)
+Deux tests ciblés couvrent ensuite les contradictions héritées. Le premier enchaîne la migration réelle d’une base au schéma 4 contradictoire, l’export après migration, l’export d’un point de récupération M3, le réimport avec conservation de l’incertitude, la correction explicite des dates et le refus d’une nouvelle contradiction. Le second couvre la restauration d’une sauvegarde au modèle 4 concernée, le refus du même contenu au modèle 5 non marqué et le refus d’une erreur numérique.
+
+Les **66 tests**, TypeScript, ESLint et la vérification des 25 icônes passent en local. [CI de `29777cf`](https://github.com/Ayota-Daniel/Eier/actions/runs/49567668456) · [CI de `60b9c27`](https://github.com/Ayota-Daniel/Eier/actions/runs/49572747161)
 
 ## Recette Android
 
@@ -119,11 +136,19 @@ En mode avion, une sauvegarde a été écrite dans un nouveau dossier puis véri
 
 Pendant la recette, le libellé « Taux de fécondation observée » a été corrigé en « observé » dans `60b9c27`. L’APK final a été reconstruit depuis ce commit et installé par-dessus le précédent build M3R. Le libellé corrigé a été vérifié.
 
+### Recette du correctif de rétrocompatibilité
+
+L’émulateur a été réinitialisé, avec des données fictives uniquement. L’APK M3 signé (`versionCode` 14) a restauré une sauvegarde au modèle 4, générée avec le code M3. Elle contenait un Mirage 1 de 80 fécondés daté du 08/12/2026 et une éclosion du 07/12/2026, sans transfert. La mise à jour signée vers `c287b1b` (`versionCode` 16) a fait passer la base du schéma 4 au schéma 6 sans désinstallation.
+
+Le suivi affichait « Mirage 1 daté du 08/12/2026 : date historique postérieure aux premières éclosions » et « Taux de fécondation observé · 80 % des disponibles ». L’export depuis les Réglages a réussi. Le fichier relu est au modèle 5 et conserve `recette-conflit-t0`, sa date, ses 80 fécondés, `legacyTiming: true` et l’éclosion `recette-conflit-h1`.
+
+<img src="m3r-date-historique-clair.png" width="290" alt="Mirage 1 daté après les éclosions signalé comme date historique">
+
 ## APK signé
 
-- Fichier local `dist/Eier-1.4.3-M3R-60b9c27.apk`, construit depuis le commit `60b9c27`.
-- Identifiant Android `app.eier.incubation`, version visible `1.4.3`, `versionCode` 15.
-- SHA-256 de l’APK `117023b6401a588ac2b26325fa450ec515d9fbec0a18acfb50f5eda26bdf06a6`.
+- Fichier local `dist/Eier-1.4.3-M3R-c287b1b.apk`, construit depuis le commit `c287b1b`. Le build précédent `60b9c27` (`versionCode` 15) est remplacé.
+- Identifiant Android `app.eier.incubation`, version visible `1.4.3`, `versionCode` 16.
+- SHA-256 de l’APK `8bb55f845ecdc29d6554878871fb4abde89a811559de0051f9920d0c82d4ef72`.
 - SHA-256 du certificat `ee021c8961e1116d71b0f20fecdce8dcb382ab8ba3cb28636ea447a4d9c6e55f`, identique à celui de l’APK M3. Aucun nouveau certificat n’a été créé.
 
 ## Limites et reprise

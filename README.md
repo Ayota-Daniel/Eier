@@ -664,7 +664,7 @@ fond déclenchée naturellement par Android après 15 min.
 
 ## 13. Historique des versions
 
-- **1.4.3 (M3R)** : indicateurs avec nature (définitive, partielle ou inconnue) et population de référence, chronologie mirages / éclosions contrôlée même sans transfert, quantités du suivi clarifiées, bilan figé à chaque clôture, correction motivée de la fin réelle, schéma SQLite 5 et modèle de sauvegarde 5.
+- **1.4.3 (M3R)** : indicateurs avec nature (définitive, partielle ou inconnue) et population de référence, chronologie mirages / éclosions contrôlée même sans transfert, quantités du suivi clarifiées, bilan figé à chaque clôture, correction motivée de la fin réelle, contradictions acceptées par M3 conservées comme dates historiques, schéma SQLite 6 et modèle de sauvegarde 5.
 - **1.4.3 (M0R)** : aperçu de restauration protégé, point de récupération conservé lors d’un import identique, transfert facultatif et récupérable vers le calendrier choisi, et dialogues au thème d’Eier.
 - **1.4.3 (M0)** : sauvegarde JSON portable, restauration avec aperçu et point de récupération, et reconstruction des rappels locaux.
 - **1.4.2** : **une heure de rappel par vague** (choisie à l'ajout, modifiable dans le lot ;
