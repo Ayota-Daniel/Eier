@@ -36,6 +36,8 @@ const RATE_LABELS: Record<RateKey, string> = {
   survivalAtClosure: 'Survie à la clôture', liveYield: 'Rendement en poussins vivants',
 };
 const KEY_RATES: RateKey[] = ['hatchingOnInitial', 'liveYield', 'fertility'];
+/** La liste des vagues est paginée : elle reste bornée même sur un long historique. */
+const PAGE = 30;
 
 function countText(total: CountTotal) {
   if (total.waves === 0) return total.unknown ? 'Inconnu' : '—';
@@ -56,6 +58,14 @@ export function StatsSheet(p: { visible: boolean; onClose: () => void; onOpenWav
   const [details, setDetails] = useState(false);
   const [list, setList] = useState(false);
   const [width, setWidth] = useState(0);
+  const [shown, setShown] = useState(PAGE);
+  // À la fermeture, les résultats sont oubliés : la réouverture n’affiche jamais d’anciens chiffres.
+  const close = () => {
+    setLoaded(null);
+    setError(null);
+    setShown(PAGE);
+    p.onClose();
+  };
 
   useEffect(() => {
     if (!p.visible) return;
@@ -89,13 +99,13 @@ export function StatsSheet(p: { visible: boolean; onClose: () => void; onOpenWav
   const scope = view ? view.filters.from === null ? 'Tout l’historique' : `Du ${day(view.filters.from)} au ${day(view.filters.to!)}` : '';
 
   return (
-    <Modal visible={p.visible} animationType="slide" transparent onRequestClose={p.onClose}>
+    <Modal visible={p.visible} animationType="slide" transparent onRequestClose={close}>
       <View style={[s.backdrop, { paddingTop: insets.top + 24 }]}>
         <View style={s.sheet}>
           <View style={s.grabber} />
           <View style={s.head}>
             <Text style={s.title} accessibilityRole="header">Statistiques</Text>
-            <Pressable onPress={p.onClose} hitSlop={8} style={s.close} accessibilityRole="button" accessibilityLabel="Fermer">
+            <Pressable onPress={close} hitSlop={8} style={s.close} accessibilityRole="button" accessibilityLabel="Fermer">
               <Icon name="close" size={24} color={c.text} />
             </Pressable>
           </View>
@@ -184,8 +194,15 @@ export function StatsSheet(p: { visible: boolean; onClose: () => void; onOpenWav
                 <Icon name={list ? 'chevron-up' : 'chevron-down'} size={22} color={c.link} />
               </Pressable>
               {list && <View style={s.card}>
-                {[...closed.waves, ...open.waves].map((wave, i, all) => <WaveRow key={wave.waveId} wave={wave} last={i === all.length - 1}
-                  onPress={() => p.onOpenWave(wave.waveId)} />)}
+                {[...closed.waves, ...open.waves].slice(0, shown).map((wave, i, all) => <WaveRow key={wave.waveId} wave={wave} last={i === all.length - 1}
+                  onPress={() => {
+                    const id = wave.waveId;
+                    close();
+                    p.onOpenWave(id);
+                  }} />)}
+                {closed.waves.length + open.waves.length > shown && <Pressable onPress={() => setShown(shown + PAGE)} style={s.more} accessibilityRole="button">
+                  <Text style={s.moreText}>Afficher {Math.min(PAGE, closed.waves.length + open.waves.length - shown)} vague(s) de plus · {shown} sur {closed.waves.length + open.waves.length}</Text>
+                </Pressable>}
               </View>}
               {loaded && <Text style={s.footer}>Calculé hors connexion sur {num(loaded.results.length)} vague(s) en {num(loaded.elapsedMs)} ms.</Text>}
             </>)}
@@ -249,13 +266,14 @@ function WaveRow({ wave, onPress, last }: { wave: ProductionResult; onPress: () 
   const { hatched, initial } = wave.counts;
   const state = wave.status === 'open' ? wave.closures ? 'rouverte' : 'en cours'
     : wave.production === 'complete' ? 'bilan complet' : 'bilan incomplet';
+  const biology = wave.biology === 'complete' ? 'fécondation connue' : wave.biology === 'incomplete' ? 'fécondation incomplète' : 'fécondation inconnue';
   return <Pressable onPress={onPress} style={[s.waveRow, !last && s.sep]} accessibilityRole="button"
     accessibilityLabel={`Ouvrir la vague ${shortName(sp)} du ${day(wave.j0)}`}>
     <View style={{ flex: 1 }}>
       <Text style={s.waveTitle}>{sp.emoji} {shortName(sp)} · J0 {day(wave.j0)}</Text>
       <Text style={s.muted}>
         {wave.end ? `Fin ${day(wave.end)} · ` : ''}{hatched === null ? 'éclosions inconnues' : `${num(hatched)} éclos`}
-        {initial === null ? ' · quantité initiale inconnue' : ` / ${num(initial)} œufs`} · {state}
+        {initial === null ? ' · quantité initiale inconnue' : ` / ${num(initial)} œufs`} · {state} · {biology}
         {wave.historicalTiming ? ' · date historique à corriger' : ''}{wave.source === 'recomputed' && wave.status === 'closed' ? ' · sans bilan figé' : ''}
       </Text>
     </View>
