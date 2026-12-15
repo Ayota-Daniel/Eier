@@ -1,4 +1,4 @@
-import { isTrackingDate, summarizeTracking, uncertainTrackingDates, type Assessment, type Discard, type Tracking } from './tracking';
+import { ASSESSMENT_STAGES, isTrackingDate, summarizeTracking, uncertainTrackingDates, type Assessment, type Discard, type Tracking } from './tracking';
 
 export const NON_HATCHED_CATEGORIES = {
   unknown: 'Non éclos, cause inconnue',
@@ -18,8 +18,32 @@ export type HatchEvent = Dated & {
 };
 export type HatchMortality = Dated & { id: string; count: number; afterSameDayHatches: boolean };
 export type ClosureInput = { actualEnd: string; zeroConfirmed: boolean; nonHatched: NonHatched[] | null; note: string | null };
+/**
+ * Bilan figé au moment d’une clôture (M3R). Il sert uniquement à la traçabilité :
+ * le bilan courant reste calculé à partir des événements sources. `null` signale
+ * une clôture M3 dont le bilan historique exact n’a pas été enregistré.
+ */
+export type ClosureSnapshot = {
+  version: 1;
+  /** La première clôture d’une vague est sa production ; les suivantes la corrigent. */
+  kind: 'production' | 'correction';
+  replaces: string | null;
+  initial: number | null;
+  excluded: number;
+  transferMode: HatchTransfer['mode'] | null;
+  transferred: number | null;
+  /** `null` lorsque aucune éclosion n’a été observée ni confirmée nulle. */
+  hatched: number | null;
+  alive: number | null;
+  dead: number | null;
+  nonHatched: number | null;
+  completeness: 'complete' | 'incomplete';
+};
+/** Correction explicite et motivée de la fin réelle d’une clôture rouverte. */
+export type EndCorrection = { actualEnd: string; reason: string; correctedAt: string };
 export type HatchClosure = ClosureInput & {
   id: string; closedAt: string; reopenedAt: string | null; reopenNote: string | null; completeness: 'complete' | 'incomplete';
+  snapshot: ClosureSnapshot | null; endCorrection: EndCorrection | null;
 };
 export type HatchCycle = { transfer: HatchTransfer | null; events: HatchEvent[]; mortalities: HatchMortality[]; closures: HatchClosure[] };
 export type WaveHatching = HatchCycle & { waveId: string };
@@ -35,7 +59,11 @@ export type HatchChange =
   | { kind: 'mortality'; editId?: string; value: Omit<HatchMortality, 'id' | 'createdAt' | 'updatedAt'> }
   | { kind: 'deleteHatch' | 'deleteMortality'; id: string }
   | { kind: 'close'; value: ClosureInput; expected: string; allowIncomplete: boolean }
-  | { kind: 'reopen'; reason: string };
+  | { kind: 'reopen'; reason: string }
+  | { kind: 'correctEnd'; actualEnd: string; reason: string };
+
+/** Fin réelle à retenir pour une clôture : la date corrigée si elle existe. */
+export const effectiveEnd = (closure: HatchClosure) => closure.endCorrection?.actualEnd ?? closure.actualEnd;
 
 type Allocation = 'before' | 'inside' | 'outside' | 'unknown';
 
@@ -113,24 +141,125 @@ function ratio(n: number | null, d: number | null) {
   return n === null || d === null || d <= 0 ? null : n / d;
 }
 
+export type IndicatorNature = 'definitive' | 'partial' | 'unknown';
+export type IndicatorReason =
+  | 'missing_initial' | 'missing_assessment' | 'population_unknown' | 'fertility_unknown' | 'production_open'
+  | 'production_incomplete' | 'no_physical_transfer' | 'not_observed' | 'empty_population' | 'inconsistent' | 'unclassified';
+export type IndicatorPopulation = 'initial' | 'mirage1_available' | 'mirage2_available' | 'fertile_known' | 'transferred' | 'hatched';
+/** Contrat d’un indicateur : M4 doit afficher la nature et la population de référence avec la valeur. */
+export type Indicator = {
+  numerator: number | null; denominator: number | null; value: number | null;
+  nature: IndicatorNature; reason: IndicatorReason | null; population: IndicatorPopulation;
+};
+
+function indicator(population: IndicatorPopulation, numerator: number | null, denominator: number | null,
+  nature: IndicatorNature, reason: IndicatorReason | null): Indicator {
+  const value = nature === 'unknown' ? null : ratio(numerator, denominator);
+  if (value === null) {
+    return { numerator, denominator, value: null, nature: 'unknown',
+      reason: reason ?? (denominator === 0 ? 'empty_population' : 'population_unknown'), population };
+  }
+  return { numerator, denominator, value, nature, reason, population };
+}
+
+/**
+ * Ce que le Mirage 1 permet de savoir sur la fécondation de la vague entière.
+ * La fécondation n’est connue que pour les œufs comptés fécondés et les retraits
+ * « non fécondé confirmé ». Un retrait d’une autre catégorie, un œuf non classé ou
+ * un œuf écarté avant le mirage laissent la population fécondée inconnue.
+ */
+export function fertilityKnowledge(data: Tracking, timing: HatchTiming) {
+  const { mirage1 } = summarizeTracking(data, timing);
+  const initial = data.initialEggCount;
+  const fertile = mirage1.qualifying;
+  const infertile = mirage1.confirmedInfertile;
+  const reason: IndicatorReason | null = initial === null ? 'missing_initial' : fertile === null ? 'missing_assessment'
+    : mirage1.available === null ? 'population_unknown' : null;
+  const undetermined = reason || mirage1.unknownOverlap ? null : mirage1.available! - fertile! - infertile;
+  const complete = undetermined === 0 && mirage1.available === initial;
+  return {
+    status: complete ? 'complete' as const : reason ? 'unknown' as const : 'incomplete' as const,
+    reason: complete ? null : reason ?? 'fertility_unknown' as const,
+    initial, availableAtMirage1: mirage1.available, fertile, infertile, undetermined,
+    /** Œufs dont la fécondation est connue (fécondés + non fécondés confirmés). */
+    known: fertile === null ? null : fertile + infertile,
+  };
+}
+
+/**
+ * Indicateurs de production d’une vague. La complétude du bilan de production
+ * (clôture) et celle des observations biologiques (fécondation) sont distinctes.
+ * Une valeur « partielle » est un taux observé sur une population encore ouverte.
+ */
 export function hatchIndicators(data: Tracking, cycle: HatchCycle, timing: HatchTiming) {
   const steps = summarizeTracking(data, timing);
   const result = hatchSummary(data, cycle, timing);
-  const complete = result.closure?.completeness === 'complete';
-  // Le résultat du premier mirage représente toute la vague uniquement
-  // si sa population connue est identique à la quantité initiale.
-  const comparableFertile = complete && steps.mirage1.available === result.initial &&
-    steps.mirage1.qualifying !== null && result.totalHatched <= steps.mirage1.qualifying;
+  const production = !result.closure ? 'open' as const : result.closure.completeness;
+  const productionNature: IndicatorNature = production === 'complete' ? 'definitive' : 'partial';
+  const productionReason = production === 'complete' ? null : production === 'open' ? 'production_open' as const : 'production_incomplete' as const;
+  const biology = fertilityKnowledge(data, timing);
+  const hatched = result.observed ? result.totalHatched : null;
+  const alive = result.observed ? result.alive : null;
+  const notObserved = hatched === null ? 'not_observed' as const : null;
+  const outcome = (population: IndicatorPopulation, numerator: number | null, denominator: number | null) =>
+    indicator(population, numerator, denominator, notObserved ? 'unknown' : productionNature, notObserved ?? productionReason);
+  const mirage = (stage: 'mirage1' | 'mirage2', definitive: boolean) => {
+    const row = steps[stage];
+    const reason = row.qualifying === null ? 'missing_assessment' as const : row.available === null ? 'population_unknown' as const : null;
+    return indicator(stage === 'mirage1' ? 'mirage1_available' : 'mirage2_available', row.qualifying, row.available,
+      reason ? 'unknown' : definitive ? 'definitive' : 'partial', reason ?? (definitive ? null : stage === 'mirage1' ? 'fertility_unknown' : 'unclassified'));
+  };
+  const physical = cycle.transfer?.mode === 'physical' ? cycle.transfer.count : null;
+  let onFertile: Indicator;
+  if (biology.status !== 'complete') {
+    onFertile = indicator('fertile_known', hatched, null, 'unknown', biology.reason);
+  } else if (hatched !== null && hatched > biology.fertile!) {
+    onFertile = indicator('fertile_known', hatched, biology.fertile, 'unknown', 'inconsistent');
+  } else {
+    onFertile = outcome('fertile_known', hatched, biology.fertile);
+  }
   return {
-    fertility: ratio(steps.mirage1.qualifying, steps.mirage1.available),
-    development: ratio(steps.mirage2.qualifying, steps.mirage2.available),
-    excluded: ratio(result.totalExcluded, result.initial),
-    hatchingOnInitial: complete ? ratio(result.totalHatched, result.initial) : null,
-    hatchingOnTransferred: complete && cycle.transfer?.mode === 'physical' ? ratio(result.totalHatched, cycle.transfer.count) : null,
-    hatchingOnFertile: comparableFertile ? ratio(result.totalHatched, steps.mirage1.qualifying) : null,
-    survivalAtClosure: complete ? ratio(result.alive, result.totalHatched) : null,
-    liveYield: complete ? ratio(result.alive, result.initial) : null,
-    completeness: result.closure?.completeness ?? null,
+    production,
+    biology,
+    populations: {
+      initial: result.initial, availableAtMirage1: steps.mirage1.available, fertilityKnown: biology.known,
+      fertile: biology.status === 'complete' ? biology.fertile : null, transferred: physical, hatched, alive,
+    },
+    indicators: {
+      // Définitif sur les œufs disponibles au Mirage 1 ; la vague entière exige aussi biology.status === 'complete'.
+      fertility: mirage('mirage1', biology.undetermined === 0),
+      development: mirage('mirage2', steps.mirage2.unclassified === 0),
+      excluded: indicator('initial', result.totalExcluded, result.initial, productionNature, productionReason),
+      hatchingOnInitial: outcome('initial', hatched, result.initial),
+      hatchingOnTransferred: physical === null ? indicator('transferred', hatched, null, 'unknown', 'no_physical_transfer')
+        : outcome('transferred', hatched, physical),
+      hatchingOnFertile: onFertile,
+      survivalAtClosure: outcome('hatched', alive, hatched),
+      liveYield: outcome('initial', alive, result.initial),
+    },
+  };
+}
+
+/**
+ * Quantités de la vague entière pour l’affichage. `notExcluded` est un total
+ * historique (initiale − exclusions) : il comprend les œufs déjà éclos.
+ */
+export function eggBalance(data: Tracking, cycle: HatchCycle, timing: HatchTiming) {
+  const result = hatchSummary(data, cycle, timing);
+  const initial = result.initial;
+  const notExcluded = initial === null ? null : initial - result.totalExcluded;
+  const started = result.observed || !!result.closure;
+  const pending = result.globalRemaining;
+  const classified = result.closure?.nonHatched ? sum(result.closure.nonHatched.map((row) => row.count)) : null;
+  return {
+    initial, excluded: result.totalExcluded, notExcluded, started, hatched: result.observed ? result.totalHatched : null,
+    /** Œufs ni éclos ni écartés (vague entière). */
+    notHatchedNotExcluded: started ? pending : null,
+    closed: !!result.closure,
+    /** Œufs non éclos classés lors de la clôture active. */
+    classifiedNonHatched: classified,
+    /** Œufs restant à classer : tous les non éclos tant que la vague est ouverte, l’écart inexpliqué après clôture. */
+    toClassify: !started || pending === null ? null : result.closure ? classified === null ? null : pending - classified : pending,
   };
 }
 
@@ -229,6 +358,60 @@ export function closureCompleteness(input: ClosureInput, data: Tracking, cycle: 
     (cycle.transfer?.mode !== 'physical' || result.unexplained === 0) ? 'complete' : 'incomplete';
 }
 
+const SNAPSHOT_FIELDS = ['version', 'kind', 'replaces', 'initial', 'excluded', 'transferMode', 'transferred', 'hatched', 'alive', 'dead', 'nonHatched', 'completeness'] as const;
+
+/** Bilan à figer lors d’une clôture, calculé sur le suivi précédant cette clôture. */
+export function closureSnapshot(input: ClosureInput, data: Tracking, cycle: HatchCycle, timing: HatchTiming,
+  completeness: 'complete' | 'incomplete'): ClosureSnapshot {
+  const result = hatchSummary(data, cycle, timing);
+  const observed = input.zeroConfirmed || cycle.events.length > 0;
+  const previous = cycle.closures.at(-1);
+  return {
+    version: 1, kind: previous ? 'correction' : 'production', replaces: previous?.id ?? null,
+    initial: result.initial, excluded: result.totalExcluded, transferMode: cycle.transfer?.mode ?? null, transferred: cycle.transfer?.count ?? null,
+    hatched: observed ? result.totalHatched : null, alive: observed ? result.alive : null, dead: observed ? result.deaths : null,
+    nonHatched: classification(input.nonHatched), completeness,
+  };
+}
+
+function checkSnapshot(closure: HatchClosure, index: number, closures: HatchClosure[]) {
+  const value = closure.snapshot;
+  if (value === null) {
+    if (closures.slice(0, index).some((entry) => entry.snapshot !== null)) throw new Error('Le bilan enregistré d’une clôture est manquant.');
+    return;
+  }
+  const optional = (n: number | null) => n === null || (Number.isSafeInteger(n) && n >= 0);
+  if (Object.keys(value).length !== SNAPSHOT_FIELDS.length || SNAPSHOT_FIELDS.some((key) => !Object.hasOwn(value, key)) ||
+      value.version !== 1 || value.kind !== (index ? 'correction' : 'production') || value.replaces !== (closures[index - 1]?.id ?? null) ||
+      value.completeness !== closure.completeness || !optional(value.excluded) || !optional(value.initial) ||
+      ![null, 'physical', 'same_equipment'].includes(value.transferMode) || (value.transferMode === 'physical') !== (value.transferred !== null) ||
+      ![value.transferred, value.hatched, value.alive, value.dead, value.nonHatched].every(optional) ||
+      (value.hatched === null) !== (value.alive === null) || (value.hatched === null) !== (value.dead === null)) {
+    throw new Error('Le bilan enregistré d’une clôture est invalide.');
+  }
+}
+
+/**
+ * Un mirage ou un retrait rattaché aux mirages ne peut pas avoir été réalisé
+ * après les premières éclosions, même sans transfert renseigné. Une saisie tardive
+ * reste possible : seule la date réelle compte. Le même jour, sans ordre déclaré,
+ * l’incertitude est conservée. Les dates historiques M2 mises en doute sont préservées.
+ */
+const MIRAGE_DISCARD_STAGES = new Set(['before_mirage1', 'mirage1', 'between_mirages', 'mirage2']);
+function hatchChronology(cycle: HatchCycle, data: Tracking, timing: HatchTiming) {
+  const firstHatch = cycle.events.reduce<string | null>((first, entry) => first === null || entry.occurredAt < first ? entry.occurredAt : first, null);
+  if (firstHatch === null) return;
+  const uncertain = uncertainTrackingDates(data, timing);
+  const trusted = (entry: Assessment | Discard) => !entry.legacyTiming && !uncertain.has(entry) && entry.occurredAt > firstHatch;
+  const mirage = data.assessments.find(trusted);
+  if (mirage) {
+    throw new Error(`Le ${ASSESSMENT_STAGES[mirage.stage]} daté du ${mirage.occurredAt.split('-').reverse().join('/')} ne peut pas suivre les premières éclosions. Corrigez la date réelle du mirage ou des éclosions.`);
+  }
+  if (data.discards.some((entry) => MIRAGE_DISCARD_STAGES.has(entry.stage) && trusted(entry))) {
+    throw new Error('Un retrait rattaché aux mirages ne peut pas suivre les premières éclosions. Corrigez sa date ou son moment.');
+  }
+}
+
 export function validateHatching(cycle: HatchCycle, data: Tracking, timing: HatchTiming) {
   const { transfer, events, mortalities, closures } = cycle;
   if (transfer) {
@@ -238,6 +421,9 @@ export function validateHatching(cycle: HatchCycle, data: Tracking, timing: Hatc
     const uncertain = uncertainTrackingDates(data, timing);
     if (data.assessments.some((entry) => !uncertain.has(entry) && entry.occurredAt > transfer.occurredAt)) {
       throw new Error('La mise en éclosoir ne peut pas précéder un mirage déjà réalisé.');
+    }
+    if (transfer.mode === 'same_equipment' && data.discards.some((entry) => entry.hatchAllocation === 'outside')) {
+      throw new Error('Sans transfert physique, aucun retrait ne peut concerner des œufs non transférés. Corrigez le groupe de ce retrait.');
     }
     if (transfer.mode === 'physical') for (const entry of data.discards) {
       if (!entry.hatchAllocation) continue;
@@ -265,6 +451,7 @@ export function validateHatching(cycle: HatchCycle, data: Tracking, timing: Hatc
     dated(event, timing);
     count(event.count, 1);
   }
+  hatchChronology(cycle, data, timing);
   const result = hatchSummary(data, cycle, timing);
   mortalityOrder(cycle);
   const outsideLimit = result.maxAtTransfer === null || transfer?.count == null ? null : result.maxAtTransfer - transfer.count;
@@ -274,18 +461,32 @@ export function validateHatching(cycle: HatchCycle, data: Tracking, timing: Hatc
   }
 
   let previous: HatchClosure | undefined;
-  for (const closure of closures) {
+  for (const [index, closure] of closures.entries()) {
     actualDate(closure.actualEnd, timing);
     stamp(closure.closedAt);
     note(closure.note);
     classification(closure.nonHatched);
-    if (previous && (!previous.reopenedAt || previous.reopenedAt > closure.closedAt)) throw new Error('L’historique des réouvertures est incohérent.');
+    if (previous && (!previous.reopenedAt || previous.reopenedAt > closure.closedAt ||
+        (previous.endCorrection && previous.endCorrection.correctedAt > closure.closedAt))) throw new Error('L’historique des réouvertures est incohérent.');
+    checkSnapshot(closure, index, closures);
+    if (closure.endCorrection) {
+      const correction = closure.endCorrection;
+      actualDate(correction.actualEnd, timing);
+      stamp(correction.correctedAt);
+      note(correction.reason);
+      if (!closure.reopenedAt || correction.correctedAt < closure.reopenedAt || !correction.reason.trim()) {
+        throw new Error('La correction de la fin réelle doit suivre la réouverture et être motivée.');
+      }
+    }
     if (closure.reopenedAt !== null) {
       stamp(closure.reopenedAt);
       note(closure.reopenNote);
       if (closure.reopenedAt < closure.closedAt || !closure.reopenNote?.trim()) throw new Error('La réouverture doit être datée et motivée.');
     } else {
-      if (closure.reopenNote !== null || closure.completeness !== closureCompleteness(closure, data, cycle, timing)) {
+      const before = { ...cycle, closures: closures.slice(0, index) };
+      if (closure.reopenNote !== null || closure.completeness !== closureCompleteness(closure, data, before, timing) ||
+          (closure.snapshot && JSON.stringify(SNAPSHOT_FIELDS.map((key) => closure.snapshot![key])) !==
+            JSON.stringify(SNAPSHOT_FIELDS.map((key) => closureSnapshot(closure, data, before, timing, closure.completeness)[key])))) {
         throw new Error('La complétude du bilan clôturé est incohérente.');
       }
     }
@@ -302,8 +503,9 @@ export function applyHatchChange(cycle: HatchCycle, data: Tracking, change: Hatc
   const closure = activeClosure(cycle);
   if (closure && change.kind !== 'reopen') throw new Error('Rouvrez l’incubation avant de modifier le bilan clôturé.');
   const previous = cycle.closures.at(-1);
-  if (change.kind === 'mortality' && previous?.reopenedAt && change.value.occurredAt > previous.actualEnd) {
-    throw new Error('Les décès postérieurs à la fin réelle précédente ne font pas partie de cette incubation.');
+  // Les décès après la fin réelle relèvent de l’élevage (futur module M5), pas de l’incubation.
+  if (change.kind === 'mortality' && previous?.reopenedAt && change.value.occurredAt > effectiveEnd(previous)) {
+    throw new Error('Les décès postérieurs à la fin réelle précédente ne font pas partie de cette incubation. Si cette date était erronée, corrigez d’abord la fin réelle.');
   }
   function replace<T extends Dated & { id: string }>(entries: T[], target: string | undefined, fields: Omit<T, 'id' | 'createdAt' | 'updatedAt'>) {
     const prior = entries.find((entry) => entry.id === (target ?? id));
@@ -333,7 +535,23 @@ export function applyHatchChange(cycle: HatchCycle, data: Tracking, change: Hatc
       if (change.expected !== closureRevision(cycle, data)) throw new Error('Le suivi a changé. Vérifiez le nouveau bilan avant de confirmer.');
       const completeness = closureCompleteness(change.value, data, cycle, timing);
       if (completeness === 'incomplete' && !change.allowIncomplete) throw new Error('Confirmez explicitement la clôture du bilan incomplet.');
-      next = { ...cycle, closures: [...cycle.closures, { ...change.value, id, closedAt: now, reopenedAt: null, reopenNote: null, completeness }] };
+      const snapshot = closureSnapshot(change.value, data, cycle, timing, completeness);
+      next = { ...cycle, closures: [...cycle.closures, {
+        ...change.value, id, closedAt: now, reopenedAt: null, reopenNote: null, completeness, snapshot, endCorrection: null,
+      }] };
+      break;
+    }
+    case 'correctEnd': {
+      if (!previous?.reopenedAt) throw new Error('Aucune fin réelle précédente à corriger.');
+      if (!change.reason.trim()) throw new Error('Indiquez pourquoi la fin réelle précédente était erronée.');
+      actualDate(change.actualEnd, timing);
+      if (change.actualEnd === effectiveEnd(previous)) throw new Error('Choisissez une date différente de la fin réelle retenue.');
+      // Aucun constat n’est déplacé implicitement d’une période à l’autre.
+      if ([...cycle.events, ...cycle.mortalities].some((entry) => entry.occurredAt > change.actualEnd)) {
+        throw new Error('Des éclosions ou des décès sont enregistrés après cette date. Corrigez-les d’abord : ils ne sont jamais déplacés automatiquement.');
+      }
+      const endCorrection = { actualEnd: change.actualEnd, reason: change.reason, correctedAt: now };
+      next = { ...cycle, closures: cycle.closures.map((entry) => entry.id === previous.id ? { ...entry, endCorrection } : entry) };
       break;
     }
   }

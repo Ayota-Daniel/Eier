@@ -122,6 +122,8 @@ function summarize(data: Tracking, dates: ReturnType<typeof chronology>) {
     let excluded = 0;
     let qualifiedExcluded = 0;
     let unknownOverlap = 0;
+    // Seuls les « non fécondés confirmés » ont une fécondation connue parmi les retraits.
+    let confirmedInfertile = 0;
     for (const entry of discards) {
       const relation = classify(entry, stage, dates);
       if (relation === 'unknown') timingUncertain = true;
@@ -131,7 +133,10 @@ function summarize(data: Tracking, dates: ReturnType<typeof chronology>) {
       }
       if (relation !== 'during') continue;
       excluded += entry.quantity;
-      if (entry.category === 'unfertilized_confirmed') continue;
+      if (entry.category === 'unfertilized_confirmed') {
+        confirmedInfertile += entry.quantity;
+        continue;
+      }
       if (entry.qualifiedDiscardCount === null) unknownOverlap += entry.quantity;
       else qualifiedExcluded += entry.qualifiedDiscardCount;
     }
@@ -147,7 +152,10 @@ function summarize(data: Tracking, dates: ReturnType<typeof chronology>) {
     }
     const available = timingUncertain ? null : maxAvailable;
     const unclassified = available === null || qualifying === null || unknownOverlap ? null : available - qualifying - (excluded - qualifiedExcluded);
-    return { available, qualifying, excluded, unclassified, timingUncertain, qualifiedExcluded, unknownOverlap, maxAvailable, historicalStockConflict };
+    return {
+      available, qualifying, excluded, unclassified, timingUncertain, qualifiedExcluded, unknownOverlap, maxAvailable, historicalStockConflict,
+      confirmedInfertile,
+    };
   }
   return {
     totalDiscarded, remaining: initialEggCount === null ? null : initialEggCount - totalDiscarded,

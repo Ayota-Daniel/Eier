@@ -146,7 +146,7 @@ export function WaveCard({ wave, reminderLabel, onEditReminder, today, expanded,
               : ''}
           </Text>
 
-          <WaveTrackingPanel wave={wave} today={today} onAssessmentsChange={setAssessments} physicalTransfer={!!hatching?.transfer && hatching.transfer.mode === 'physical'}
+          <WaveTrackingPanel wave={wave} today={today} onAssessmentsChange={setAssessments} cycle={hatching}
             onSaved={() => setTrackingRevision((revision) => revision + 1)} />
           <WaveHatchingPanel wave={wave} today={today} trackingRevision={trackingRevision} onCycleChange={setHatching} onReminders={onReminders} />
           <View style={s.actions}>

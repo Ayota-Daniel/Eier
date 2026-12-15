@@ -182,6 +182,18 @@ export const MIGRATIONS = [`
   CREATE INDEX wave_hatch_events_history ON wave_hatch_events(wave_id, occurred_at, minute, id);
   CREATE INDEX wave_hatch_mortality_history ON wave_hatch_mortalities(wave_id, occurred_at, id);
   CREATE UNIQUE INDEX wave_hatch_current ON wave_closures(wave_id) WHERE reopened_at IS NULL;
+`, `
+  -- M3R : bilan figé à chaque clôture et correction motivée de la fin réelle.
+  -- Les clôtures M3 existantes gardent un bilan NULL : il n’est pas reconstruit.
+  ALTER TABLE wave_closures ADD COLUMN snapshot TEXT CHECK(snapshot IS NULL OR length(snapshot) > 0);
+  ALTER TABLE wave_closures ADD COLUMN end_correction TEXT CHECK(end_correction IS NULL OR length(end_correction) > 0);
+  CREATE TRIGGER wave_closure_frozen BEFORE UPDATE OF snapshot, actual_end, closed_at, completeness, zero_confirmed, non_hatched_known, note ON wave_closures
+  WHEN OLD.snapshot IS NOT NEW.snapshot OR OLD.actual_end IS NOT NEW.actual_end OR OLD.closed_at IS NOT NEW.closed_at
+    OR OLD.completeness IS NOT NEW.completeness OR OLD.zero_confirmed IS NOT NEW.zero_confirmed
+    OR OLD.non_hatched_known IS NOT NEW.non_hatched_known OR OLD.note IS NOT NEW.note
+  BEGIN SELECT RAISE(ABORT, 'Le bilan d’une clôture ne peut pas être réécrit.'); END;
+  CREATE TRIGGER wave_closure_eggs_frozen BEFORE UPDATE ON wave_closure_eggs
+  BEGIN SELECT RAISE(ABORT, 'Le bilan d’une clôture ne peut pas être réécrit.'); END;
 `];
 
 export async function migrateSchema(db: SqlConnection): Promise<void> {

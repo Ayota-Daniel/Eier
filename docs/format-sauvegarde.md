@@ -8,7 +8,7 @@ Eier exporte un fichier `Eier-sauvegarde-<date>.json`, encodé en UTF-8 et de ty
 |---|---|
 | `format` | Identifiant fixe `app.eier.backup` |
 | `backupVersion` | Version du format de fichier. La version actuelle est `2`. Eier lit les versions `1` et `2`. |
-| `dataModelVersion` | Version du modèle métier transporté. La version actuelle est `4`. Eier lit les modèles `1` à `4`. |
+| `dataModelVersion` | Version du modèle métier transporté. La version actuelle est `5`. Eier lit les modèles `1` à `5`. |
 | `appVersion` | Version d’Eier qui a produit le fichier, par exemple `1.4.3` |
 | `createdAt` | Horodatage UTC ISO 8601 de la capture des données |
 | `data` | Objet avec `waves` et `preferences` |
@@ -54,9 +54,11 @@ Dans le modèle 4, une exclusion peut contenir `hatchAllocation` avec `before`, 
 | `transfer` | `null` ou un constat daté en mode `physical` avec `count` positif ou `same_equipment` avec `count: null`. |
 | `events` | Relevés par identifiant avec `alive` et `dead` comme incréments. `minute` est une heure locale en minutes après minuit ou `null`. `afterTransfer` indique l’ordre confirmé le même jour. |
 | `mortalities` | Décès après un constat vivant, avec `count` positif. `afterSameDayHatches` indique l’ordre confirmé le même jour. |
-| `closures` | Clôtures successives par identifiant avec la fin réelle, les horodatages de clôture et de réouverture, le motif de réouverture, la note et la complétude. `zeroConfirmed` est une déclaration explicite. `nonHatched` vaut `null` si la classification manque, ou contient les catégories, quantités et notes. Une liste vide représente une classification à zéro. |
+| `closures` | Clôtures successives par identifiant avec la fin réelle, les horodatages de clôture et de réouverture, le motif de réouverture, la note et la complétude. `zeroConfirmed` est une déclaration explicite. `nonHatched` vaut `null` si la classification manque, ou contient les catégories, quantités et notes. Une liste vide représente une classification à zéro. Depuis le modèle 5, `snapshot` contient le bilan figé lors de la clôture et `endCorrection` la correction motivée de sa fin réelle. Les deux valent `null` lorsqu’ils sont absents. |
 
 Les transferts, éclosions et mortalités utilisent un jour civil `occurredAt`, des horodatages UTC `createdAt` et `updatedAt`, et une `note` facultative. Une clôture est active lorsque `reopenedAt` vaut `null`. Les sauvegardes des modèles 1 à 3 initialisent le suivi d’éclosion sans transfert, événements ni clôture. [Modèle M3](reports/M3-hatching-tracking.md)
+
+Dans le modèle 5, `snapshot` comporte `version` (1), `kind` (`production` pour la première clôture d’une vague, `correction` ensuite), `replaces` (identifiant de la clôture précédente ou `null`), `initial`, `excluded`, `transferMode`, `transferred`, `hatched`, `alive`, `dead`, `nonHatched` et `completeness`. Les quantités de résultat valent `null` si aucune éclosion n’a été observée ni confirmée nulle. Ce bilan sert à la traçabilité : le bilan courant reste calculé à partir des événements. Pour la clôture active, il doit correspondre au calcul. `endCorrection` comporte `actualEnd`, `reason` et `correctedAt`. Elle n’existe que sur une clôture rouverte. Une sauvegarde du modèle 4 se lit avec `snapshot` et `endCorrection` à `null` : le bilan historique n’est pas reconstruit. [Rapport M3R](reports/M3R-consolidation.md)
 
 ## Préférences portables
 
@@ -72,7 +74,7 @@ Les comptes, calendriers, événements, notifications, permissions et options de
 
 La version pilote `1` acceptait une vague sans `reminderMinutes`. Son import applique alors `defaultReminderMinutes` de ce même fichier. Les heures individuelles présentes, les jours et les fenêtres restent inchangés. Le format `2` exige une heure explicite pour chaque vague. La version `1` est un contrat de test de migration. La version publique 1.4.2 ne produisait aucun fichier de sauvegarde Eier.
 
-Pour un modèle 1, Eier ajoute une quantité initiale `null` et trois listes vides. Pour un modèle 2, les dates historiques de mirage et d’exclusion sont signalées, les chevauchements restent `null` et la catégorie historique `unfertilized` est conservée. Les vagues, identifiants, dates et réglages portables conservent leurs valeurs. Les exports M3 utilisent le format 2 et le modèle 4.
+Pour un modèle 1, Eier ajoute une quantité initiale `null` et trois listes vides. Pour un modèle 2, les dates historiques de mirage et d’exclusion sont signalées, les chevauchements restent `null` et la catégorie historique `unfertilized` est conservée. Les vagues, identifiants, dates et réglages portables conservent leurs valeurs. Les exports M3 utilisent le format 2 et le modèle 4. Les exports M3R utilisent le format 2 et le modèle 5.
 
 La taille maximale est de **4 Mio (4 194 304 octets)**. L’application vérifie la taille annoncée et lit par blocs, jusqu’à un octet au-delà de la limite pour détecter les fichiers excessifs. Les réglages avertissent à partir de **3 Mio**. Les ajouts sont contrôlés avec une marge générale de 64 Kio et une réserve de 8 Kio par suivi d’éclosion ouvert. La clôture peut utiliser cette réserve et la marge générale, en gardant 1 Kio disponible. Les dates, espèces, fenêtres, heures, identifiants et champs obligatoires sont vérifiés avant l’aperçu. Les versions inconnues, champs étrangers, structures incorrectes et identifiants dupliqués sont rejetés. Le fichier est une sauvegarde de données en clair sans signature ni chiffrement. Un fichier syntaxiquement et sémantiquement valable peut contenir des données qui ont été modifiées hors d’Eier.
 

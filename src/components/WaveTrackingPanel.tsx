@@ -10,6 +10,7 @@ import {
   type DiscardCategory, type DiscardStage, type HatchAllocation, type Observation, type Tracking, type TrackingChange,
 } from '../lib/tracking';
 import { loadTracking, saveTrackingChange } from '../lib/trackingService';
+import { eggBalance, emptyHatching, fertilityKnowledge, type HatchCycle } from '../lib/hatching';
 import { themedStyles, useTheme } from '../theme';
 import { useDialog } from './AppDialog';
 import { Text, TextInput } from './ui';
@@ -28,10 +29,11 @@ const displayTime = (iso: string) => {
   return `${formatDay(dayFromDate(d))} à ${formatTime(d.getHours() * 60 + d.getMinutes())}`;
 };
 
-export function WaveTrackingPanel({ wave, today, onAssessmentsChange, physicalTransfer, onSaved }: {
+export function WaveTrackingPanel({ wave, today, onAssessmentsChange, cycle, onSaved }: {
   wave: Wave; today: Day; onAssessmentsChange: (assessments: Assessment[] | null) => void;
-  physicalTransfer: boolean; onSaved: () => void;
+  cycle: HatchCycle | null; onSaved: () => void;
 }) {
+  const physicalTransfer = cycle?.transfer?.mode === 'physical';
   const s = useStyles();
   const { c } = useTheme();
   const showDialog = useDialog();
@@ -95,7 +97,10 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange, physicalTr
     }
   }
 
-  const summary = data && summarizeTracking(data, { j0: wave.key, today: dayKey(today).padStart(10, '0') });
+  const timing = { j0: wave.key, today: dayKey(today).padStart(10, '0') };
+  const summary = data && summarizeTracking(data, timing);
+  const balance = data && eggBalance(data, cycle ?? emptyHatching(), timing);
+  const fertility = data && fertilityKnowledge(data, timing);
   const plan = planWave(wave.j0, speciesForWave(wave));
   const historyEdit = editor && (editor.kind === 'discard' || editor.kind === 'observation') && editor.entry ? editor : null;
   const form = editor && (!wave.closed || editor.kind === 'observation') && data && <TrackingEditor initial={data.initialEggCount} editor={editor} busy={busy} physicalTransfer={physicalTransfer}
@@ -108,9 +113,18 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange, physicalTr
       {error && <Action label="Réessayer le chargement du suivi" onPress={() => { setError(false); setReload(reload + 1); }} />}
       {!data && !error && <ActivityIndicator color={c.link} accessibilityLabel="Chargement du suivi" />}
       {data && summary && <>
-          <Text style={s.label}>Nombre d’œufs initial · {countText(data.initialEggCount)}</Text>
-          <Text style={s.text}>Total écartés · {countText(summary.totalDiscarded)}</Text>
-          <Text style={s.text}>Quantité restante · {countText(summary.remaining, 'Inconnue')}</Text>
+          <Text style={s.label}>Quantité initiale · {countText(data.initialEggCount)}</Text>
+          <Text style={s.text}>Total écarté · {countText(summary.totalDiscarded)}</Text>
+          <Text style={s.text}>Œufs non écartés · {countText(summary.remaining, 'Inconnu')}</Text>
+          {balance?.started && <>
+            <Text style={s.hint}>Total historique : il comprend les œufs déjà éclos, ce n’est pas le nombre d’œufs encore en incubation.</Text>
+            <Text style={s.text}>Total éclos · {countText(balance.hatched)}</Text>
+            <Text style={s.text}>Œufs ni éclos ni écartés · {countText(balance.notHatchedNotExcluded, 'Inconnu')}</Text>
+            {balance.closed ? <>
+              <Text style={s.text}>Œufs non éclos classés · {countText(balance.classifiedNonHatched)}</Text>
+              <Text style={s.text}>Œufs restant à classer · {countText(balance.toClassify, 'Inconnu')}</Text>
+            </> : <Text style={s.hint}>Ils seront classés à la clôture de l’incubation.</Text>}
+          </>}
           {data.initialEggCount === null && <Text style={s.hint}>Renseignez le nombre initial pour calculer le restant et les taux.</Text>}
           {summary.historicalTimingIssue && <Text style={s.hint}>Des dates historiques demandent une vérification.</Text>}
           {!wave.closed && <Action label={data.initialEggCount === null ? 'Renseigner le nombre d’œufs' : 'Modifier le nombre d’œufs'} disabled={busy}
@@ -124,12 +138,18 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange, physicalTr
             const label = ASSESSMENT_STAGES[stage];
             const countLabel = index === 0 ? 'Fécondés' : 'Bien développés';
             const rate = row.available !== null && row.available > 0 && row.qualifying !== null ? row.qualifying / row.available : null;
+            // Un taux n’est définitif que si chaque œuf disponible est classé (fécondation connue au Mirage 1).
+            const definitive = index === 0 ? fertility?.undetermined === 0 : row.unclassified === 0;
             return <View style={s.block} key={stage}>
               <Text style={s.label}>{label} · {scheduled.stage.span}</Text>
               <Text style={s.hint}>Prévu à partir du {formatDay(scheduled.day)}</Text>
               <Text style={s.text}>Disponibles · {countText(row.available, 'Inconnu')}</Text>
               <Text style={s.text}>{countLabel} · {countText(row.qualifying)}</Text>
-              {rate !== null && <Text style={s.text}>{index === 0 ? 'Taux de fécondation' : 'Proportion bien développée'} · {rate.toLocaleString('fr-FR', { style: 'percent', maximumFractionDigits: 1 })}</Text>}
+              {rate !== null && <Text style={s.text}>{index === 0 ? 'Taux de fécondation' : 'Proportion bien développée'}{definitive ? '' : ' observée'} · {rate.toLocaleString('fr-FR', { style: 'percent', maximumFractionDigits: 1 })} des disponibles</Text>}
+              {rate !== null && !definitive && <Text style={s.hint}>{index === 0
+                ? fertility?.undetermined ? `Fécondation indéterminée pour ${countText(fertility.undetermined)} œuf(s) : taux minimal, non définitif.`
+                  : 'Fécondation indéterminée pour une partie des œufs : taux minimal, non définitif.'
+                : 'Des œufs restent à classer : taux minimal, non définitif.'}</Text>}
               <Text style={s.text}>Écartés attribués à cette étape · {countText(row.excluded)}</Text>
               <Text style={s.text}>Restant à classer · {countText(row.unclassified, 'Inconnu')}</Text>
               {row.timingUncertain && <Text style={s.hint}>Les dates ou le moment des exclusions ne permettent pas de confirmer la population à ce mirage.</Text>}

@@ -8,7 +8,10 @@ import { activeClosure, emptyHatching, hasHatching, type WaveHatching } from './
 
 export function toBackupData(snapshot: Snapshot, legacyTiming = false): BackupData {
   const tracking = new Map(snapshot.tracking?.map((record) => [record.waveId, record]));
-  const hatching = new Map(snapshot.hatching?.map(({ waveId, ...cycle }) => [waveId, cycle]));
+  // Les points de récupération M3 ne contiennent pas encore les bilans figés des clôtures.
+  const hatching = new Map(snapshot.hatching?.map(({ waveId, ...cycle }) => [waveId, { ...cycle, closures: cycle.closures.map((closure) => ({
+    ...closure, snapshot: closure.snapshot ?? null, endCorrection: closure.endCorrection ?? null,
+  })) }]));
   const waves = decodeHistory(snapshot[KEYS.history]);
   const waveIds = new Set(waves.map((wave) => wave.id));
   if (tracking.size !== (snapshot.tracking?.length ?? 0) || hatching.size !== (snapshot.hatching?.length ?? 0) ||

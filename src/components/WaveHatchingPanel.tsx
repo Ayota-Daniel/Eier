@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Platform, Pressable, StyleSheet, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import {
-  CLASSIFICATION_NOTE_LIMIT, HATCH_NOTE_LIMIT, NON_HATCHED_CATEGORIES, closureCompleteness, closureRevision, hatchSummary,
-  type ClosureInput, type HatchChange, type HatchCycle, type HatchEvent, type HatchMortality, type NonHatchedCategory,
+  CLASSIFICATION_NOTE_LIMIT, HATCH_NOTE_LIMIT, NON_HATCHED_CATEGORIES, closureCompleteness, closureRevision, effectiveEnd, hatchSummary,
+  type ClosureInput, type ClosureSnapshot, type HatchChange, type HatchCycle, type HatchEvent, type HatchMortality, type NonHatchedCategory,
 } from '../lib/hatching';
 import { loadHatching, saveHatching } from '../lib/hatchingService';
 import { speciesForWave } from '../lib/species';
@@ -16,7 +16,8 @@ import { useDialog } from './AppDialog';
 import { Text, TextInput } from './ui';
 
 type Loaded = Awaited<ReturnType<typeof loadHatching>>;
-type Editor = { kind: 'transfer' | 'close' | 'reopen' } | { kind: 'hatch'; entry?: HatchEvent } | { kind: 'mortality'; entry?: HatchMortality };
+type Editor = { kind: 'transfer' | 'close' | 'reopen' } | { kind: 'hatch'; entry?: HatchEvent } | { kind: 'mortality'; entry?: HatchMortality }
+  | { kind: 'correctEnd'; from: string };
 type Draft = HatchChange | { kind: 'prepareClosure'; value: ClosureInput };
 const categories = Object.keys(NON_HATCHED_CATEGORIES) as NonHatchedCategory[];
 const dateLabel = (iso: string) => iso.split('-').reverse().join('/');
@@ -59,6 +60,7 @@ export function WaveHatchingPanel({ wave, today, trackingRevision, onCycleChange
   const timing = { j0: wave.key, today: trackingToday(dayToLocalDate(today)) };
   const started = timing.today >= timing.j0.padStart(10, '0');
   const stats = data && hatchSummary(data.tracking, data.cycle, timing);
+  const lastClosure = data?.cycle.closures.at(-1);
 
   async function submit(action: Draft) {
     if (!data || saving.current) return;
@@ -94,13 +96,16 @@ export function WaveHatchingPanel({ wave, today, trackingRevision, onCycleChange
         change = { kind: 'close', value: action.value, expected: closureRevision(data.cycle, data.tracking), allowIncomplete: completeness === 'incomplete' };
       } else {
         const removing = action.kind === 'deleteHatch' || action.kind === 'deleteMortality' || (action.kind === 'transfer' && action.value === null);
-        if (removing || action.kind === 'reopen') {
+        if (removing || action.kind === 'reopen' || action.kind === 'correctEnd') {
+          const correcting = action.kind === 'correctEnd';
           const choice = await dialog({
-            title: removing ? 'Supprimer cet enregistrement ?' : 'Rouvrir l’incubation ?',
+            title: removing ? 'Supprimer cet enregistrement ?' : correcting ? 'Corriger la fin réelle ?' : 'Rouvrir l’incubation ?',
             message: removing ? 'Le bilan et les événements qui dépendent de cette entrée seront vérifiés.'
-              : 'La clôture précédente et le motif seront conservés. Les rappels Eier encore utiles seront réévalués.',
+              : correcting ? `Nouvelle fin réelle · ${dateLabel(action.actualEnd)}\nLe bilan enregistré lors de la clôture reste consultable. Aucun décès n’est déplacé automatiquement entre l’incubation et l’élevage.`
+                : 'La clôture précédente, son bilan et le motif seront conservés. Les rappels Eier encore utiles seront réévalués.',
             variant: removing ? 'destructive' : 'confirmation',
-            actions: [{ key: 'cancel', label: 'Annuler', tone: 'secondary' }, { key: 'accept', label: removing ? 'Supprimer' : 'Rouvrir', tone: removing ? 'destructive' : undefined }],
+            actions: [{ key: 'cancel', label: 'Annuler', tone: 'secondary' },
+              { key: 'accept', label: removing ? 'Supprimer' : correcting ? 'Corriger' : 'Rouvrir', tone: removing ? 'destructive' : undefined }],
           });
           if (choice !== 'accept') return;
         }
@@ -176,11 +181,17 @@ export function WaveHatchingPanel({ wave, today, trackingRevision, onCycleChange
           {stats.closure.note && <Text style={s.hint}>{stats.closure.note}</Text>}
           {stats.closure.nonHatched?.map((row) => <Text style={s.hint} key={row.category}>{NON_HATCHED_CATEGORIES[row.category]} · {row.count}{row.note ? ` · ${row.note}` : ''}</Text>)}
           <Button label="Rouvrir l’incubation" disabled={busy} onPress={() => setEditor({ kind: 'reopen' })} />
-        </> : started && <Button label="Clôturer l’incubation" disabled={busy} onPress={() => setEditor({ kind: 'close' })} />}
-        {(editor?.kind === 'close' || editor?.kind === 'reopen') && form}
+        </> : started && <>
+          <Button label="Clôturer l’incubation" disabled={busy} onPress={() => setEditor({ kind: 'close' })} />
+          {lastClosure?.reopenedAt && <Button label="Corriger la fin réelle précédente" disabled={busy}
+            onPress={() => setEditor({ kind: 'correctEnd', from: effectiveEnd(lastClosure) })} />}
+        </>}
+        {(editor?.kind === 'close' || editor?.kind === 'reopen' || editor?.kind === 'correctEnd') && form}
         {data.cycle.closures.map((entry) => <View style={s.history} key={entry.id}>
-          <Text style={s.hint}>Clôture enregistrée le {formatDay(dayFromDate(new Date(entry.closedAt)))} à {localTime(entry.closedAt)}</Text>
+          <Text style={s.hint}>Clôture enregistrée le {formatDay(dayFromDate(new Date(entry.closedAt)))} à {localTime(entry.closedAt)} · fin réelle {dateLabel(entry.actualEnd)}</Text>
+          <Text style={s.hint}>{snapshotText(entry.snapshot)}</Text>
           {entry.reopenedAt && <Text style={s.hint}>Réouverture le {formatDay(dayFromDate(new Date(entry.reopenedAt)))} à {localTime(entry.reopenedAt)} · {entry.reopenNote}</Text>}
+          {entry.endCorrection && <Text style={s.hint}>Fin réelle corrigée au {dateLabel(entry.endCorrection.actualEnd)} · {entry.endCorrection.reason}</Text>}
         </View>)}
         {reminderIssue && <>
           <Text style={s.hint}>Le bilan est enregistré. Eier n’a pas pu réconcilier tous les rappels locaux.</Text>
@@ -197,6 +208,18 @@ export function WaveHatchingPanel({ wave, today, trackingRevision, onCycleChange
       </View>
     </>}
   </View>;
+}
+
+/** Bilan figé à la clôture. Les clôtures antérieures à M3R n’en ont pas : rien n’est reconstruit. */
+function snapshotText(value: ClosureSnapshot | null) {
+  if (!value) return 'Bilan enregistré à cette clôture non disponible (clôture antérieure à cette version).';
+  return [
+    `${value.kind === 'production' ? 'Bilan enregistré' : 'Bilan corrigé'} · initial ${quantity(value.initial)}`, `écartés ${quantity(value.excluded)}`,
+    value.transferMode === 'same_equipment' ? 'sans transfert physique' : `transférés ${value.transferMode ? quantity(value.transferred) : 'Non renseigné'}`,
+    `éclos ${observedCount(value.hatched ?? 0, value.hatched !== null)}`, `vivants ${observedCount(value.alive ?? 0, value.alive !== null)}`,
+    `morts ${observedCount(value.dead ?? 0, value.dead !== null)}`, `non éclos ${quantity(value.nonHatched)}`,
+    value.completeness === 'complete' ? 'complet' : 'incomplet',
+  ].join(' · ');
 }
 
 function localTime(iso: string) {
@@ -237,7 +260,7 @@ function HatchingEditor({ editor, cycle, busy, onCancel, onSubmit }: {
 }) {
   const s = useStyles();
   const current = 'entry' in editor ? editor.entry : editor.kind === 'transfer' ? cycle.transfer : undefined;
-  const [day, setDay] = useState(current?.occurredAt ?? trackingToday());
+  const [day, setDay] = useState(editor.kind === 'correctEnd' ? editor.from : current?.occurredAt ?? trackingToday());
   const [picker, setPicker] = useState<'date' | 'time' | null>(null);
   const [minute, setMinute] = useState<number | null>(editor.kind === 'hatch' ? editor.entry?.minute ?? null : null);
   const [amount, setAmount] = useState(() => {
@@ -253,7 +276,10 @@ function HatchingEditor({ editor, cycle, busy, onCancel, onSubmit }: {
   const [cause, setCause] = useState('');
   const [error, setError] = useState('');
   const noteText = note.trim() || null;
-  const title = { transfer: 'Mise en éclosoir réelle', hatch: 'Nombre de nouvelles éclosions', mortality: 'Décès après constat vivant', close: 'Bilan de clôture', reopen: 'Motif de la réouverture' }[editor.kind];
+  const title = {
+    transfer: 'Mise en éclosoir réelle', hatch: 'Nombre de nouvelles éclosions', mortality: 'Décès après constat vivant', close: 'Bilan de clôture',
+    reopen: 'Motif de la réouverture', correctEnd: 'Corriger la fin réelle précédente',
+  }[editor.kind];
   const numeric = (value: string, minimum: 0 | 1) => minimum === 0 && !value.trim() ? 0 : parseEggCount(value, minimum);
 
   function submit() {
@@ -281,6 +307,10 @@ function HatchingEditor({ editor, cycle, busy, onCancel, onSubmit }: {
           if (!noteText) throw new Error('Indiquez les résultats à corriger.');
           onSubmit({ kind: 'reopen', reason: noteText });
           break;
+        case 'correctEnd':
+          if (!noteText) throw new Error('Indiquez pourquoi la date précédente était erronée.');
+          onSubmit({ kind: 'correctEnd', actualEnd: day, reason: noteText });
+          break;
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Saisie invalide.');
@@ -288,7 +318,7 @@ function HatchingEditor({ editor, cycle, busy, onCancel, onSubmit }: {
   }
 
   const date = new Date(`${day}T12:00:00`);
-  const dateInput = <Button label={`${editor.kind === 'close' ? 'Date réelle de fin' : 'Date réelle'} · ${dateLabel(day)}`} disabled={busy}
+  const dateInput = <Button label={`${editor.kind === 'close' || editor.kind === 'correctEnd' ? 'Date réelle de fin' : 'Date réelle'} · ${dateLabel(day)}`} disabled={busy}
     onPress={() => { Keyboard.dismiss(); setPicker('date'); }} />;
   return <View style={s.form}>
     <Text accessibilityRole="header" style={s.label}>{title}</Text>
@@ -321,6 +351,9 @@ function HatchingEditor({ editor, cycle, busy, onCancel, onSubmit }: {
       <Input label="Nombre de décès après constat vivant" value={amount} onChange={setAmount} numeric busy={busy} />
       <Check label="Ces décès sont postérieurs aux constats vivants du même jour" value={confirmed} change={setConfirmed} />
     </>}
+    {editor.kind === 'correctEnd' && <Text style={s.hint}>
+      À utiliser seulement si la date saisie lors de la clôture était erronée. Les décès après la fin réelle relèvent de l’élevage, pas de l’incubation.
+    </Text>}
     {editor.kind === 'close' && <>
       {!cycle.events.length && <Check label="Confirmer qu’aucun œuf n’a éclos" value={confirmed} change={setConfirmed} />}
       <Check label="Classer les œufs non éclos restants" value={classify} change={setClassify} />
@@ -331,11 +364,11 @@ function HatchingEditor({ editor, cycle, busy, onCancel, onSubmit }: {
         {!!Number(counts.other) && <Input label="Précisez la cause « Autre »" value={cause} onChange={setCause} maxLength={CLASSIFICATION_NOTE_LIMIT} busy={busy} />}
       </>}
     </>}
-    <Input label={editor.kind === 'reopen' ? 'Résultats à corriger' : 'Observation (facultative)'} value={note} onChange={setNote} maxLength={HATCH_NOTE_LIMIT} busy={busy} />
+    <Input label={editor.kind === 'reopen' ? 'Résultats à corriger' : editor.kind === 'correctEnd' ? 'Pourquoi la date précédente était erronée' : 'Observation (facultative)'} value={note} onChange={setNote} maxLength={HATCH_NOTE_LIMIT} busy={busy} />
     {!!error && <Text accessibilityRole="alert" style={s.danger}>{error}</Text>}
     <View style={s.buttons}>
       <Button label="Annuler" disabled={busy} onPress={onCancel} />
-      <Button label={editor.kind === 'close' ? 'Vérifier le bilan' : editor.kind === 'reopen' ? 'Valider le motif' : 'Enregistrer'} primary disabled={busy} onPress={submit} />
+      <Button label={editor.kind === 'close' ? 'Vérifier le bilan' : editor.kind === 'reopen' || editor.kind === 'correctEnd' ? 'Valider le motif' : 'Enregistrer'} primary disabled={busy} onPress={submit} />
     </View>
   </View>;
 }
