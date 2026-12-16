@@ -5,7 +5,7 @@ name: Vérification
 
 on:
   push:
-    branches: [master, main]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
