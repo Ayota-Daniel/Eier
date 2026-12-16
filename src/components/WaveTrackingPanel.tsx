@@ -10,8 +10,11 @@ import {
   type DiscardCategory, type DiscardStage, type HatchAllocation, type Observation, type Tracking, type TrackingChange,
 } from '../lib/tracking';
 import { loadTracking, saveTrackingChange } from '../lib/trackingService';
-import { eggBalance, emptyHatching, fertilityKnowledge, hatchChronologyConflicts, type HatchCycle } from '../lib/hatching';
+import { eggBalance, emptyHatching, hatchChronologyConflicts, hatchIndicators, type HatchCycle } from '../lib/hatching';
+import { mirageRateText } from '../lib/indicatorText';
+import { clearDrafts } from '../lib/drafts';
 import { themedStyles, useTheme } from '../theme';
+import { useDraft } from './useDraft';
 import { useDialog } from './AppDialog';
 import { Text, TextInput } from './ui';
 
@@ -40,8 +43,13 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange, cycle, onS
   const [data, setData] = useState<Tracking | null>(null);
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
-  const [editor, setEditor] = useState<Editor | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  // Brouillons conservés si la carte est démontée par la liste virtualisée.
+  const [editor, storeEditor] = useDraft<Editor | null>(`${wave.id}/tracking/editor`, null);
+  const setEditor = (next: Editor | null) => {
+    clearDrafts(`${wave.id}/tracking/form/`);
+    storeEditor(next);
+  };
+  const [historyOpen, setHistoryOpen] = useDraft(`${wave.id}/tracking/history`, false);
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
 
@@ -100,11 +108,11 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange, cycle, onS
   const timing = { j0: wave.key, today: dayKey(today).padStart(10, '0') };
   const summary = data && summarizeTracking(data, timing);
   const balance = data && eggBalance(data, cycle ?? emptyHatching(), timing);
-  const fertility = data && fertilityKnowledge(data, timing);
+  const indicators = data && hatchIndicators(data, cycle ?? emptyHatching(), timing);
   const inherited = data && cycle ? hatchChronologyConflicts(cycle, data) : [];
   const plan = planWave(wave.j0, speciesForWave(wave));
   const historyEdit = editor && (editor.kind === 'discard' || editor.kind === 'observation') && editor.entry ? editor : null;
-  const form = editor && (!wave.closed || editor.kind === 'observation') && data && <TrackingEditor initial={data.initialEggCount} editor={editor} busy={busy} physicalTransfer={physicalTransfer}
+  const form = editor && (!wave.closed || editor.kind === 'observation') && data && <TrackingEditor draft={`${wave.id}/tracking/form/`} initial={data.initialEggCount} editor={editor} busy={busy} physicalTransfer={physicalTransfer}
     key={editor.kind === 'assessment' ? editor.stage : editor.kind === 'quantity' ? editor.kind : editor.entry?.id ?? editor.kind}
     onCancel={() => setEditor(null)} onSubmit={(action) => change(action, editor.kind === 'discard' && editor.entry ? 'correction' : undefined)} />;
 
@@ -142,19 +150,15 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange, cycle, onS
             const canEnter = compareDays(today, scheduled.day) >= 0;
             const label = ASSESSMENT_STAGES[stage];
             const countLabel = index === 0 ? 'Fécondés' : 'Bien développés';
-            const rate = row.available !== null && row.available > 0 && row.qualifying !== null ? row.qualifying / row.available : null;
-            // Un taux n’est définitif que si chaque œuf disponible est classé (fécondation connue au Mirage 1).
-            const definitive = index === 0 ? fertility?.undetermined === 0 : row.unclassified === 0;
+            // Le caractère définitif vient de l’indicateur métier, incertitudes chronologiques héritées comprises.
+            const rate = indicators && mirageRateText(indicators.indicators[index === 0 ? 'fertility' : 'development'], stage, indicators.biology.undetermined);
             return <View style={s.block} key={stage}>
               <Text style={s.label}>{label} · {scheduled.stage.span}</Text>
               <Text style={s.hint}>Prévu à partir du {formatDay(scheduled.day)}</Text>
               <Text style={s.text}>Disponibles · {countText(row.available, 'Inconnu')}</Text>
               <Text style={s.text}>{countLabel} · {countText(row.qualifying)}</Text>
-              {rate !== null && <Text style={s.text}>{index === 0 ? 'Taux de fécondation' : 'Proportion bien développée'}{definitive ? '' : index === 0 ? ' observé' : ' observée'} · {rate.toLocaleString('fr-FR', { style: 'percent', maximumFractionDigits: 1 })} des disponibles</Text>}
-              {rate !== null && !definitive && <Text style={s.hint}>{index === 0
-                ? fertility?.undetermined ? `Fécondation indéterminée pour ${countText(fertility.undetermined)} œuf(s) : taux minimal, non définitif.`
-                  : 'Fécondation indéterminée pour une partie des œufs : taux minimal, non définitif.'
-                : 'Des œufs restent à classer : taux minimal, non définitif.'}</Text>}
+              {rate && <Text style={s.text}>{rate.label}</Text>}
+              {rate?.hint && <Text style={s.hint}>{rate.hint}</Text>}
               <Text style={s.text}>Écartés attribués à cette étape · {countText(row.excluded)}</Text>
               <Text style={s.text}>Restant à classer · {countText(row.unclassified, 'Inconnu')}</Text>
               {row.timingUncertain && <Text style={s.hint}>Les dates ou le moment des exclusions ne permettent pas de confirmer la population à ce mirage.</Text>}
@@ -216,30 +220,30 @@ function Options<T extends string>({ label, options, value, onChoose, optional, 
   </View>;
 }
 
-function TrackingEditor({ editor, initial, busy, physicalTransfer, onCancel, onSubmit }: {
-  editor: Editor; initial: number | null; busy: boolean; physicalTransfer: boolean; onCancel: () => void; onSubmit: (change: TrackingChange) => void;
+function TrackingEditor({ draft, editor, initial, busy, physicalTransfer, onCancel, onSubmit }: {
+  draft: string; editor: Editor; initial: number | null; busy: boolean; physicalTransfer: boolean; onCancel: () => void; onSubmit: (change: TrackingChange) => void;
 }) {
   const { c } = useTheme();
   const s = useStyles();
-  const [count, setCount] = useState(() => {
+  const [count, setCount] = useDraft(`${draft}count`, () => {
     if (editor.kind === 'quantity') return initial === null ? '' : String(initial);
     if (editor.kind === 'assessment') return editor.entry ? String(editor.entry.qualifyingCount) : '';
     if (editor.kind === 'discard') return editor.entry ? String(editor.entry.quantity) : '';
     return '';
   });
-  const [date, setDate] = useState(() => {
+  const [date, setDate] = useDraft(`${draft}date`, () => {
     const occurred = editor.kind === 'quantity' ? undefined : editor.entry?.occurredAt;
     if (!occurred) return new Date();
     return new Date(editor.kind === 'observation' ? occurred : `${occurred}T12:00:00`);
   });
-  const [text, setText] = useState(() => {
+  const [text, setText] = useDraft(`${draft}text`, () => {
     if (editor.kind === 'observation') return editor.entry?.content ?? '';
     return editor.kind !== 'quantity' ? editor.entry?.note ?? '' : '';
   });
-  const [stage, setStage] = useState<DiscardStage | null>(editor.kind === 'discard' || editor.kind === 'observation' ? editor.entry?.stage ?? null : null);
-  const [category, setCategory] = useState<DiscardCategory | null>(editor.kind === 'discard' ? editor.entry?.category ?? null : null);
-  const [allocation, setAllocation] = useState<HatchAllocation | null>(editor.kind === 'discard' ? editor.entry?.hatchAllocation ?? null : null);
-  const [overlap, setOverlap] = useState(() => editor.kind === 'discard' && editor.entry?.qualifiedDiscardCount != null ? String(editor.entry.qualifiedDiscardCount) : '');
+  const [stage, setStage] = useDraft<DiscardStage | null>(`${draft}stage`, editor.kind === 'discard' || editor.kind === 'observation' ? editor.entry?.stage ?? null : null);
+  const [category, setCategory] = useDraft<DiscardCategory | null>(`${draft}category`, editor.kind === 'discard' ? editor.entry?.category ?? null : null);
+  const [allocation, setAllocation] = useDraft<HatchAllocation | null>(`${draft}allocation`, editor.kind === 'discard' ? editor.entry?.hatchAllocation ?? null : null);
+  const [overlap, setOverlap] = useDraft(`${draft}overlap`, () => editor.kind === 'discard' && editor.entry?.qualifiedDiscardCount != null ? String(editor.entry.qualifiedDiscardCount) : '');
   const [picker, setPicker] = useState<'date' | 'time' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const title = editor.kind === 'assessment' ? ASSESSMENT_STAGES[editor.stage] :

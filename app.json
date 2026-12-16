@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "app.eier.incubation",
-      "versionCode": 16,
+      "versionCode": 18,
       "adaptiveIcon": {
         "backgroundColor": "#F3D9B8",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -59,6 +59,7 @@
         }
       ],
       "./plugins/withReleaseSigning",
+      "./plugins/withStateDiagnostics",
       "expo-background-task",
       [
         "expo-font",

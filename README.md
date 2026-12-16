@@ -385,6 +385,10 @@ Chaque clôture fige son bilan (quantité initiale, exclusions, transfert, éclo
 
 ---
 
+### Statistiques
+
+Le bouton **Statistiques** (icône graphique, en haut) ouvre le tableau de bord de production : vagues clôturées et en cours, œufs, éclosions, poussins vivants à la clôture, puis les taux avec leur population de référence. Filtrez par mois, année, tout l’historique, période personnalisée et espèce. Une vague compte dans la production terminée à sa **date de fin réelle**. Une vague rouverte revient « en cours » jusqu’à sa nouvelle clôture. Les taux globaux additionnent numérateurs et dénominateurs : 9/10 et 50/100 donnent 59/110, soit 53,6 %. Les résultats partiels restent à part et une donnée inconnue n’est jamais comptée comme zéro. Touchez une vague de la liste pour l’ouvrir. [Rapport M4](docs/reports/M4-production-analytics.md)
+
 ## 8. Dépannage
 
 | Problème | Solution |
@@ -664,6 +668,8 @@ fond déclenchée naturellement par Android après 15 min.
 
 ## 13. Historique des versions
 
+- **1.4.3 (M4R)** : écran principal en liste virtualisée (plus de plantage `TransactionTooLargeException` en arrière-plan au-delà d’environ 300 vagues), navigation vers une vague non affichée, saisies en cours conservées, liste paginée des statistiques. [Rapport M4R](docs/reports/M4R-scalability.md)
+- **1.4.3 (M4)** : tableau de bord Statistiques (production terminée par date de fin réelle, vagues en cours provisoires, taux agrégés pondérés avec populations et exclusions, cinq graphiques, filtres de période et d’espèce), sans migration : schéma SQLite 6 et modèle de sauvegarde 5.
 - **1.4.3 (M3R)** : indicateurs avec nature (définitive, partielle ou inconnue) et population de référence, chronologie mirages / éclosions contrôlée même sans transfert, quantités du suivi clarifiées, bilan figé à chaque clôture, correction motivée de la fin réelle, contradictions acceptées par M3 conservées comme dates historiques, schéma SQLite 6 et modèle de sauvegarde 5.
 - **1.4.3 (M0R)** : aperçu de restauration protégé, point de récupération conservé lors d’un import identique, transfert facultatif et récupérable vers le calendrier choisi, et dialogues au thème d’Eier.
 - **1.4.3 (M0)** : sauvegarde JSON portable, restauration avec aperçu et point de récupération, et reconstruction des rappels locaux.
