@@ -45,6 +45,8 @@ Eier n’est plus organisé autour d’un formulaire suivi d’une longue liste 
 
 Coût mesuré : l’APK passe de 86,7 Mo (M4R) à **111,5 Mo**, soit +24,8 Mo de bibliothèques natives pour quatre architectures.
 
+`react-dom` est aligné sur la version de React fixée par le SDK (`19.3.0`, via `npx expo install`). Sans cela, `npm ci` échouait en CI sur un conflit de dépendances paires : Expo Router le déclare pour le web, où npm avait installé la 19.3.1, qui exige React 19.3.1. Il n’entre pas dans le bundle Android, qui ne contient qu’un message d’erreur le citant. L’APK construit au commit `2f28d3d` reste donc représentatif.
+
 **État Android.** `react-native-screens` ne sérialise pas la hiérarchie de ses écrans : `Screen.dispatchSaveInstanceState` ne fait rien. L’état sauvegardé en arrière-plan passe ainsi de 19 à 23 Ko (M4R) à environ **5,2 Ko**, même avec 4 196 vues montées. Le correctif M4R n’est ni masqué ni contourné : les listes restent virtualisées.
 
 ## 3. Moteur des actions quotidiennes
