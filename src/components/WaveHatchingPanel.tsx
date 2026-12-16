@@ -29,9 +29,16 @@ const labels = {
   incubating: 'Incubation en cours', hatching: 'Éclosion en cours', to_close: 'À clôturer', closed: 'Clôturée',
 } as const;
 
-export function WaveHatchingPanel({ wave, today, trackingRevision, onCycleChange, onReminders }: {
+export type HatchingFocus = 'transfer' | 'hatch' | 'close';
+
+export function WaveHatchingPanel({ wave, today, trackingRevision, onCycleChange, onReminders, onSaved, focus, onFocusLayout }: {
   wave: Wave; today: Day; trackingRevision: number;
   onCycleChange: (cycle: HatchCycle | null) => void; onReminders: (result: ReminderResult) => void;
+  /** Après chaque enregistrement réussi (actions du jour à recalculer). */
+  onSaved?: () => void;
+  /** Ouvre directement un formulaire (tâche du jour), une seule fois et sans écraser un brouillon. */
+  focus?: HatchingFocus | null;
+  onFocusLayout?: (y: number) => void;
 }) {
   const s = useStyles();
   const { c } = useTheme();
@@ -49,12 +56,22 @@ export function WaveHatchingPanel({ wave, today, trackingRevision, onCycleChange
   const [busy, setBusy] = useState(false);
   const [reminderIssue, setReminderIssue] = useState(false);
   const saving = useRef(false);
+  const pendingFocus = useRef(focus ?? null);
+  const initialEditor = useRef(editor);
 
   useEffect(() => {
     let active = true;
-    loadHatching(wave.id).then((value) => { if (active) setData(value); }).catch(() => { if (active) setError(true); });
+    loadHatching(wave.id).then((value) => {
+      if (!active) return;
+      setData(value);
+      // Tâche ouverte depuis l’accueil : le formulaire concerné s’ouvre, sauf saisie déjà en cours.
+      const kind = pendingFocus.current;
+      pendingFocus.current = null;
+      const started = trackingToday() >= wave.key.padStart(10, '0');
+      if (kind && started && !initialEditor.current && !value.cycle.closures.some((entry) => entry.reopenedAt === null)) storeEditor({ kind });
+    }).catch(() => { if (active) setError(true); });
     return () => { active = false; };
-  }, [wave.id, trackingRevision, retry]);
+  }, [wave.id, wave.key, trackingRevision, retry, storeEditor]);
 
   useEffect(() => {
     onCycleChange(data?.cycle ?? null);
@@ -121,6 +138,7 @@ export function WaveHatchingPanel({ wave, today, trackingRevision, onCycleChange
       const result = await saveHatching(wave.id, change);
       setData(result.updated);
       setEditor(null);
+      onSaved?.();
       if (result.reminders) {
         onReminders(result.reminders);
         setReminderIssue(result.reminders.status === 'failed');
@@ -141,7 +159,7 @@ export function WaveHatchingPanel({ wave, today, trackingRevision, onCycleChange
     {!error && !data && <ActivityIndicator color={c.link} accessibilityLabel="Chargement des éclosions" />}
     {data && stats && <>
       <Text style={s.label}>{labels[stats.state]}</Text>
-      <View style={s.block}>
+      <View style={s.block} onLayout={focus === 'transfer' && onFocusLayout ? (e) => onFocusLayout(e.nativeEvent.layout.y) : undefined}>
         <Text accessibilityRole="header" style={s.label}>Mise en éclosoir</Text>
         <Text style={s.hint}>Date prévue · {formatDay(plannedTransfer)}</Text>
         <Text style={s.text}>Date réelle · {data.cycle.transfer ? dateLabel(data.cycle.transfer.occurredAt) : 'Non renseignée'}</Text>
@@ -156,7 +174,7 @@ export function WaveHatchingPanel({ wave, today, trackingRevision, onCycleChange
         {started && !stats.closure && <Button label={data.cycle.transfer ? 'Corriger la mise en éclosoir' : 'Enregistrer la mise en éclosoir'} disabled={busy} onPress={() => setEditor({ kind: 'transfer' })} />}
         {editor?.kind === 'transfer' && form}
       </View>
-      <View style={s.block}>
+      <View style={s.block} onLayout={focus === 'hatch' && onFocusLayout ? (e) => onFocusLayout(e.nativeEvent.layout.y) : undefined}>
         <Text accessibilityRole="header" style={s.label}>Éclosions</Text>
         <Text style={s.text}>Œufs concernés · {quantity(stats.concerned)}</Text>
         {stats.concerned !== null && stats.concerned > 0 && stats.observed && <>
@@ -180,7 +198,7 @@ export function WaveHatchingPanel({ wave, today, trackingRevision, onCycleChange
           onPress={() => { if (historyOpen && editor && 'entry' in editor) setEditor(null); setHistoryOpen(!historyOpen); }} />}
         {historyOpen && <Journal data={data.cycle} closed={!!stats.closure} busy={busy} editor={editor} form={form} onEdit={setEditor} onDelete={submit} />}
       </View>
-      <View style={s.block}>
+      <View style={s.block} onLayout={focus === 'close' && onFocusLayout ? (e) => onFocusLayout(e.nativeEvent.layout.y) : undefined}>
         <Text accessibilityRole="header" style={s.label}>Clôture</Text>
         {stats.closure ? <>
           <Text style={s.text}>Fin réelle · {dateLabel(stats.closure.actualEnd)}</Text>
@@ -218,7 +236,7 @@ export function WaveHatchingPanel({ wave, today, trackingRevision, onCycleChange
 }
 
 /** Bilan figé à la clôture. Les clôtures antérieures à M3R n’en ont pas : rien n’est reconstruit. */
-function snapshotText(value: ClosureSnapshot | null) {
+export function snapshotText(value: ClosureSnapshot | null) {
   if (!value) return 'Bilan enregistré à cette clôture non disponible (clôture antérieure à cette version).';
   return [
     `${value.kind === 'production' ? 'Bilan enregistré' : 'Bilan corrigé'} · initial ${quantity(value.initial)}`, `écartés ${quantity(value.excluded)}`,

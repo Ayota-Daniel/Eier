@@ -1,13 +1,15 @@
 /**
- * Tableau de bord de production (M4). Lecture seule : les chiffres viennent de la
- * couche analytique, rechargée à chaque ouverture (après saisie, clôture,
- * réouverture ou restauration). Les détails sont dépliables pour rester lisible.
+ * Tableau de bord de production (M4), onglet Statistiques depuis M4UX. Lecture seule :
+ * les chiffres viennent de la couche analytique, rechargée à l’affichage de l’onglet
+ * lorsque les données ont changé (saisie, clôture, réouverture, restauration). Un résultat
+ * calculé sur d’anciennes données n’est jamais affiché. Formules et filtres inchangés.
  */
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, View } from 'react-native';
+import { useCallback, useMemo, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
+import { useFocusEffect } from 'expo-router';
 import {
   periodRange, productionDashboard, type CountKey, type CountTotal, type PeriodKind, type ProductionResult, type RateAggregate, type RateKey,
 } from '../lib/analytics';
@@ -15,10 +17,13 @@ import { loadProductionResults } from '../lib/analyticsService';
 import { POPULATION_TEXT, REASON_TEXT, percentText } from '../lib/indicatorText';
 import { getSpecies, shortName } from '../lib/species';
 import { themedStyles, useTheme } from '../theme';
+import { useApp } from './AppProvider';
+import { openWave } from './navigation';
+import { ScreenHeader } from './ScreenHeader';
 import { BreakdownChart, ProductionChart, QualityChart, RatesChart, SpeciesChart } from './StatsCharts';
 import { Text } from './ui';
 
-type Loaded = Awaited<ReturnType<typeof loadProductionResults>>;
+type Loaded = Awaited<ReturnType<typeof loadProductionResults>> & { revision: number };
 type Chart = 'production' | 'species' | 'breakdown' | 'rates' | 'quality';
 
 const num = (n: number) => n.toLocaleString('fr-FR');
@@ -44,11 +49,11 @@ function countText(total: CountTotal) {
   return num(total.total);
 }
 
-export function StatsSheet(p: { visible: boolean; onClose: () => void; onOpenWave: (id: string) => void }) {
+export function StatsScreen() {
   const { c } = useTheme();
   const s = useStyles();
-  const insets = useSafeAreaInsets();
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const app = useApp();
+  const [result, setResult] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [period, setPeriod] = useState<PeriodKind>('year');
   const [custom, setCustom] = useState<{ from: string; to: string } | null>(null);
@@ -59,25 +64,24 @@ export function StatsSheet(p: { visible: boolean; onClose: () => void; onOpenWav
   const [list, setList] = useState(false);
   const [width, setWidth] = useState(0);
   const [shown, setShown] = useState(PAGE);
-  // À la fermeture, les résultats sont oubliés : la réouverture n’affiche jamais d’anciens chiffres.
-  const close = () => {
-    setLoaded(null);
-    setError(null);
-    setShown(PAGE);
-    p.onClose();
-  };
+  const revision = app.revision;
+  const historyRef = app.history;
+  // Seul un résultat calculé sur les données actuelles est affiché : jamais d’anciens chiffres.
+  const [loadedFor, setLoadedFor] = useState<{ revision: number; history: unknown } | null>(null);
+  const loaded = result && loadedFor && loadedFor.revision === revision && loadedFor.history === historyRef ? result : null;
 
-  useEffect(() => {
-    if (!p.visible) return;
+  useFocusEffect(useCallback(() => {
+    if (loaded || !app.initialized) return;
     let live = true;
     loadProductionResults().then((value) => {
       if (!live) return;
-      setLoaded(value);
+      setResult({ ...value, revision });
+      setLoadedFor({ revision, history: historyRef });
       setError(null);
     })
       .catch((failure: unknown) => { if (live) setError(failure instanceof Error ? failure.message : 'Lecture des données impossible.'); });
     return () => { live = false; };
-  }, [p.visible]);
+  }, [loaded, app.initialized, revision, historyRef]));
 
   const today = loaded?.today ?? iso(new Date());
   const range = period === 'custom' ? custom ?? periodRange('month', today) as { from: string; to: string } : null;
@@ -99,17 +103,10 @@ export function StatsSheet(p: { visible: boolean; onClose: () => void; onOpenWav
   const scope = view ? view.filters.from === null ? 'Tout l’historique' : `Du ${day(view.filters.from)} au ${day(view.filters.to!)}` : '';
 
   return (
-    <Modal visible={p.visible} animationType="slide" transparent onRequestClose={close}>
-      <View style={[s.backdrop, { paddingTop: insets.top + 24 }]}>
-        <View style={s.sheet}>
-          <View style={s.grabber} />
-          <View style={s.head}>
-            <Text style={s.title} accessibilityRole="header">Statistiques</Text>
-            <Pressable onPress={close} hitSlop={8} style={s.close} accessibilityRole="button" accessibilityLabel="Fermer">
-              <Icon name="close" size={24} color={c.text} />
-            </Pressable>
-          </View>
-          <ScrollView contentContainerStyle={[s.body, { paddingBottom: insets.bottom + 24 }]}>
+    <SafeAreaView style={s.safe} edges={['top', 'left', 'right']}>
+      <ScreenHeader title="Statistiques" subtitle="Production terminée et vagues en cours"
+        actions={[{ icon: 'cog-outline', label: 'Réglages', onPress: app.openSettings }]} />
+          <ScrollView contentContainerStyle={[s.body, { paddingBottom: 32 }]}>
             <View style={s.chips}>
               {PERIODS.map(([key, label]) => <Chip key={key} label={label} on={period === key} onPress={() => {
                 setPeriod(key);
@@ -195,11 +192,7 @@ export function StatsSheet(p: { visible: boolean; onClose: () => void; onOpenWav
               </Pressable>
               {list && <View style={s.card}>
                 {[...closed.waves, ...open.waves].slice(0, shown).map((wave, i, all) => <WaveRow key={wave.waveId} wave={wave} last={i === all.length - 1}
-                  onPress={() => {
-                    const id = wave.waveId;
-                    close();
-                    p.onOpenWave(id);
-                  }} />)}
+                  onPress={() => openWave(wave.waveId, { section: 'summary' })} />)}
                 {closed.waves.length + open.waves.length > shown && <Pressable onPress={() => setShown(shown + PAGE)} style={s.more} accessibilityRole="button">
                   <Text style={s.moreText}>Afficher {Math.min(PAGE, closed.waves.length + open.waves.length - shown)} vague(s) de plus · {shown} sur {closed.waves.length + open.waves.length}</Text>
                 </Pressable>}
@@ -207,9 +200,7 @@ export function StatsSheet(p: { visible: boolean; onClose: () => void; onOpenWav
               {loaded && <Text style={s.footer}>Calculé hors connexion sur {num(loaded.results.length)} vague(s) en {num(loaded.elapsedMs)} ms.</Text>}
             </>)}
           </ScrollView>
-        </View>
-      </View>
-    </Modal>
+    </SafeAreaView>
   );
 }
 
@@ -282,12 +273,7 @@ function WaveRow({ wave, onPress, last }: { wave: ProductionResult; onPress: () 
 }
 
 const useStyles = themedStyles((c) => ({
-  backdrop: { flex: 1, backgroundColor: c.backdrop },
-  sheet: { flex: 1, backgroundColor: c.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: 'hidden' },
-  grabber: { alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: c.border, marginTop: 10 },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 20, paddingTop: 14, paddingBottom: 4 },
-  title: { flex: 1, fontSize: 26, fontWeight: '800', color: c.text },
-  close: { width: 44, height: 44, borderRadius: 22, backgroundColor: c.card, alignItems: 'center', justifyContent: 'center' },
+  safe: { flex: 1, backgroundColor: c.bg },
   body: { paddingHorizontal: 20 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: 14, borderRadius: 20, backgroundColor: c.card, borderWidth: 1, borderColor: c.border },

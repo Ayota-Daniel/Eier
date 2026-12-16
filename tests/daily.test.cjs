@@ -131,6 +131,11 @@ test('M4UX : éclosions en cours, premier relevé non terminal, bilan à clôtur
   assert.equal(status(silent).eclosion, 'overdue');
   const close = silent.actions.find((a) => a.kind === 'close');
   assert.deepEqual([close.section, close.tone, close.target.focus], ['attention', 'urgent', 'hatch']);
+  // Longtemps après la fenêtre, une clôture jamais faite devient une vérification historique.
+  const stale = waveOperations(lot, tracking(), cycle({ transfer: transfer('2026-12-13'), events: [hatch('2026-12-16', 5)] }), '2027-01-30');
+  assert.deepEqual(stale.actions.filter((a) => a.kind === 'close').map((a) => [a.section, a.tone]), [['attention', 'info']]);
+  const graced = waveOperations(lot, tracking(), cycle({ transfer: transfer('2026-12-13'), events: [hatch('2026-12-16', 5)] }), '2026-12-23');
+  assert.deepEqual(graced.actions.filter((a) => a.kind === 'close').map((a) => a.tone), ['urgent']);
   // Avec des éclosions mais encore des œufs à classer après la fenêtre : clôture en attente.
   const pending = waveOperations(lot, tracking(), cycle({ transfer: transfer('2026-12-13'), events: [hatch('2026-12-16', 5)] }), '2026-12-18');
   assert.deepEqual(pending.actions.filter((a) => a.kind === 'close').map((a) => [a.section, a.target.focus]), [['attention', 'close']]);

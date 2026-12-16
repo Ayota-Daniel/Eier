@@ -81,6 +81,12 @@ export type DailyDashboard = {
 };
 
 const STEP_KEYS: StageKey[] = ['mirage1', 'mirage2', 'eclosoir', 'eclosion'];
+/**
+ * Jours après la fin de la fenêtre d’éclosion pendant lesquels une clôture manquante reste
+ * urgente. Au-delà, c’est un cas historique : il passe en simple vérification pour ne pas
+ * surcharger l’accueil avec d’anciennes vagues jamais clôturées.
+ */
+export const CLOSE_GRACE_DAYS = 7;
 const iso = (d: Day) => dayKey(d).padStart(10, '0');
 const toDay = (value: string): Day => {
   const [year, month, day] = value.split('-').map(Number);
@@ -171,7 +177,8 @@ export function waveOperations(wave: Wave, tracking: Tracking, cycle: HatchCycle
       add('close', hatch, 'today', 'normal', { section: 'hatching', focus: 'close' });
     } else if (today > hatch.to) {
       // Fenêtre d’éclosion terminée sans clôture : enregistrer les éclosions ou confirmer zéro à la clôture.
-      add('close', hatch, 'attention', 'urgent', { section: 'hatching', focus: firstHatch ? 'close' : 'hatch' });
+      const stale = daysFrom(hatch.to, today) > CLOSE_GRACE_DAYS;
+      add('close', hatch, 'attention', stale ? 'info' : 'urgent', { section: 'hatching', focus: firstHatch ? 'close' : 'hatch' });
     } else if (hatch.status === 'today' || hatch.status === 'window' || hatch.status === 'in_progress') {
       add('hatch', hatch, 'today', 'normal', { section: 'hatching', focus: 'hatch' });
     }

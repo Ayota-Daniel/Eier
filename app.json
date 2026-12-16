@@ -2,6 +2,7 @@
   "expo": {
     "name": "Eier",
     "slug": "eier",
+    "scheme": "eier",
     "version": "1.4.3",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -13,7 +14,7 @@
     },
     "android": {
       "package": "app.eier.incubation",
-      "versionCode": 18,
+      "versionCode": 19,
       "adaptiveIcon": {
         "backgroundColor": "#F3D9B8",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -112,7 +113,8 @@
           }
         }
       ],
-      "expo-sqlite"
+      "expo-sqlite",
+      "expo-router"
     ]
   }
 }
