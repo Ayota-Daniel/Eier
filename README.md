@@ -461,7 +461,7 @@ Les tests tournent avec Node.js 22 à jour ou une version ultérieure. Le volet 
 
 **Vérification automatique (GitHub Actions).** Le workflow
 [`.github/workflows/verification.yml`](.github/workflows/verification.yml) se lance à chaque
-push sur `master`/`main` et à chaque pull request avec `npm ci`, tests métier et SQLite, typecheck, lint (aucun
+push sur `main` et à chaque pull request avec `npm ci`, tests métier et SQLite, typecheck, lint (aucun
 avertissement toléré), et contrôle que `src/lib/speciesIcons.ts` correspond bien aux dessins de
 `tools/species-icons/`. Il ne compile pas l'APK et n'a besoin d'aucun secret. Résultat dans
 l'onglet **Actions** du dépôt ; une croix rouge sur un commit indique ce qui casse.
