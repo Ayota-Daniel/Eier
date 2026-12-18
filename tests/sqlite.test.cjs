@@ -105,7 +105,7 @@ test('SQLite neuf et historique hérité vide, schéma et marqueur persistants',
     assert.equal((await query.getFirstAsync('SELECT legacy_imported FROM app_metadata')).legacy_imported, 1);
     const tables = await query.getAllAsync("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name");
     assert.deepEqual(tables.map(({ name }) => name), ['app_metadata', 'app_settings', 'calendar_transfer_intents', 'egg_discard_events',
-      'incubation_waves', 'recovery_checkpoint', 'wave_assessments', 'wave_closure_eggs', 'wave_closures', 'wave_hatch_events',
+      'incubation_waves', 'recovery_checkpoint', 'stock_inventories', 'stock_lots', 'stock_movements', 'stock_production_links', 'wave_assessments', 'wave_closure_eggs', 'wave_closures', 'wave_hatch_events',
       'wave_hatch_mortalities', 'wave_hatch_transfers', 'wave_observations']);
     assert.deepEqual(Object.fromEntries(f.entries), entries);
   }
@@ -518,7 +518,7 @@ test('sauvegarde M2 et restauration atomique du suivi, aperçu périmé, point d
   });
   const expected = exported.data.waves.find(({ id }) => id === linked.id);
   assert.equal(exported.backupVersion, 2);
-  assert.equal(exported.dataModelVersion, 5);
+  assert.equal(exported.dataModelVersion, 6);
   assert.equal(exported.data.waves.find(({ id }) => id === quail.id).initialEggCount, null);
   validateTracking(expected);
   assert.equal(summarizeTracking(expected).remaining, 85);
@@ -540,7 +540,7 @@ test('sauvegarde M2 et restauration atomique du suivi, aperçu périmé, point d
     assert.deepEqual(await store.tracking.load(linked.id), emptyTracking());
     const recovery = await readRecoveryPoint(store);
     assert.deepEqual(recovery.before, before);
-    assert.equal(recovery.version, 4);
+    assert.equal(recovery.version, 5); // M5 : point de récupération incluant le stock
     assert.equal(toBackupData(recovery.before).waves.find(({ id }) => id === linked.id).observations.length, 2);
 
     const now = await readSnapshot(store);
@@ -654,7 +654,7 @@ test('migration SQLite M2, ancien point de récupération et dates historiques m
     const raw = toBackupData(now);
     const old = {
       format: 'app.eier.backup', backupVersion: 2, dataModelVersion: 2, appVersion: '1.4.3', createdAt: then,
-      data: { ...raw, waves: raw.waves.map(({ hatching, ...wave }) => ({
+      data: { ...raw, stock: undefined /* fichier antérieur à M5 */, waves: raw.waves.map(({ hatching, ...wave }) => ({
         ...wave, assessments: wave.assessments.map(({ legacyTiming, ...entry }) => entry),
         discards: wave.discards.map(({ legacyTiming, qualifiedDiscardCount, ...entry }) => entry),
       })) },
@@ -686,7 +686,7 @@ test('le reclassement temporel d’un retrait M2 n’invalide pas une sauvegarde
   const raw = {
     ...backup,
     dataModelVersion: 2,
-    data: { ...backup.data, waves: [{
+    data: { ...backup.data, stock: undefined /* fichier antérieur à M5 */, waves: [{
       ...oldWave, j0: oldLot.j0, initialEggCount: 100,
       assessments: [{ id: 'm2-old-a', ...mirage1(95, '2026-11-27').value, createdAt: then, updatedAt: then }],
       discards: [{ id: 'm2-old-d', stage: 'other', quantity: 10, category: 'damaged', occurredAt: '2026-11-22', note: null, createdAt: then, updatedAt: then }],
@@ -1014,12 +1014,12 @@ test('sauvegarde M3, aperçu obsolète, restauration transactionnelle et retour 
 
     f.failRunWith(() => {});
     const { hatching: _hatching, ...previousWave } = startFile.data.waves[0];
-    const previousFile = deserializeBackup(JSON.stringify({ ...startFile, dataModelVersion: 3, data: { ...startFile.data, waves: [previousWave] } }));
+    const previousFile = deserializeBackup(JSON.stringify({ ...startFile, dataModelVersion: 3, data: { ...startFile.data, stock: undefined, waves: [previousWave] } }));
     assert.deepEqual(previousFile.data.waves[0].hatching, emptyHatching());
     await restoreConfirmedData(store, prepareRestore(previousFile, snapshotM3), snapshotM3, async (waves) => assert.equal(waves[0].closed, undefined));
     const checkpoint = await readRecoveryPoint(store);
     assert.deepEqual(checkpoint.before, snapshotM3);
-    assert.equal(checkpoint.version, 4);
+    assert.equal(checkpoint.version, 5); // M5 : point de récupération incluant le stock
 
     const now = await readSnapshot(store);
     await restoreConfirmedData(store, prepareRestore(complete, now), now, async (waves) => assert.equal(waves[0].closed, true));
@@ -1286,12 +1286,12 @@ test('M3R : anciennes clôtures M3 préservées sans bilan inventé (SQLite 4 �
     const wave = current.waves[0];
     const m3 = {
       format: 'app.eier.backup', backupVersion: 2, dataModelVersion: 4, appVersion: '1.4.3', createdAt: then, preferences: undefined,
-      data: { ...current, waves: [{ ...wave, hatching: { ...wave.hatching, closures: [wave.hatching.closures[0]].map(({ snapshot: _s, endCorrection: _e, ...entry }) => entry)
+      data: { ...current, stock: undefined, waves: [{ ...wave, hatching: { ...wave.hatching, closures: [wave.hatching.closures[0]].map(({ snapshot: _s, endCorrection: _e, ...entry }) => entry)
         .map((entry) => ({ ...entry, reopenedAt: null, reopenNote: null })) } }] },
     };
     delete m3.preferences;
     const decoded = deserializeBackup(JSON.stringify(m3));
-    assert.deepEqual([decoded.dataModelVersion, decoded.data.waves[0].hatching.closures[0].snapshot], [5, null]);
+    assert.deepEqual([decoded.dataModelVersion, decoded.data.waves[0].hatching.closures[0].snapshot], [6, null]); // M5 : modèle courant 6
     // Un bilan absent ne peut pas suivre un bilan figé.
     await store.hatching.change(oldLot.id, { kind: 'reopen', reason: 'Encore' }, 'unused', later);
     const third = await store.hatching.change(oldLot.id, closeLot(await store.hatching.load(oldLot.id), 40), 'third', later);
@@ -1503,7 +1503,7 @@ test('M3R : ancienne sauvegarde au modèle 4 contradictoire restaurée, modèle 
     const data = toBackupData(await readSnapshot(store));
     const wave = { ...data.waves[0], assessments: [{ id: 'm4-m1', stage: 'mirage1', qualifyingCount: 80, occurredAt: '2026-12-08', note: null, createdAt: then, updatedAt: then }] };
     const m4 = JSON.parse(JSON.stringify({ format: 'app.eier.backup', backupVersion: 2, dataModelVersion: 4, appVersion: '1.4.3', createdAt: then,
-      data: { ...data, waves: [wave] } }));
+      data: { ...data, stock: undefined, waves: [wave] } }));
     for (const closure of m4.data.waves[0].hatching.closures) { delete closure.snapshot; delete closure.endCorrection; }
     const decoded = deserializeBackup(JSON.stringify(m4));
     assert.deepEqual(decoded.data.waves[0].assessments.map((e) => [e.id, e.occurredAt, e.qualifyingCount, e.legacyTiming]), [['m4-m1', '2026-12-08', 80, true]]);

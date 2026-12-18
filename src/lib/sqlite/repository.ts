@@ -12,6 +12,7 @@ import { inTransaction, type BindValue, type SqlConnection } from './schema';
 import { dayFromKey, readWaves, writeWaves } from './waves';
 import { createTrackingRepository } from './tracking';
 import { createHatchingRepository } from './hatching';
+import { createStockRepository } from './stock';
 
 // Les clés M0 sont un adaptateur de lecture pour les snapshots de récupération. En
 // SQLite les préférences et métadonnées ont des colonnes typées et des responsabilités distinctes.
@@ -53,7 +54,8 @@ export function createRepository(db: SqlConnection) {
     validateHatching(cycle, after, timing);
   }
   const tracking = createTrackingRepository(db, checkGrowth, validateEdit);
-  const hatching = createHatchingRepository(db, tracking.load, checkGrowth);
+  const stock = createStockRepository(db, () => checkGrowth());
+  const hatching = createHatchingRepository(db, tracking.load, checkGrowth, stock.onHatchChange);
   async function getItem(key: string): Promise<string | null> {
     if (key === KEYS.history) return JSON.stringify(await readWaves(db));
     if (key === KEYS.journal) {
@@ -108,6 +110,7 @@ export function createRepository(db: SqlConnection) {
     getItem,
     tracking,
     hatching,
+    stock,
     readWaves: () => readWaves(db),
     saveWaves: (waves) => inTransaction(db, async () => {
       const previous = await db.getFirstAsync<{ count: number }>('SELECT count(*) AS count FROM incubation_waves');
@@ -119,7 +122,7 @@ export function createRepository(db: SqlConnection) {
     commitReplacement: (before, after) => inTransaction(db, async () => {
       const current = await readSnapshot(store);
       if (canonicalJson(current) !== canonicalJson(before)) throw new Error('Les données ont changé. Ouvrez un nouvel aperçu.');
-      const journal: Journal = { version: 4, state: 'committed', createdAt: new Date().toISOString(), before };
+      const journal: Journal = { version: 5, state: 'committed', createdAt: new Date().toISOString(), before };
       await write(KEYS.journal, JSON.stringify(journal));
       // La destination du téléphone ne figure pas parmi les écritures d'une restauration.
       const restored = decodeHistory(after[KEYS.history]);
@@ -138,14 +141,22 @@ export function createRepository(db: SqlConnection) {
         const records = trackingById.get(wave.id);
         validateHatching(cycle, records ? { ...records, initialEggCount: count } : emptyTracking(count), { j0: wave.key, today });
       }
+      if (after.stock) {
+        const cycles = new Map((after.hatching ?? []).map((cycle) => [cycle.waveId, cycle]));
+        stock.validate(after.stock, restored.map((wave) => ({ id: wave.id, speciesId: wave.speciesId, closures: cycles.get(wave.id)?.closures ?? [] })), today);
+      }
+      // Le stock est remplacé en entier, y compris par un stock non initialisé (sauvegarde antérieure à M5).
+      await stock.clear();
       await writeWaves(db, restored, true);
       await tracking.replaceAll(after.tracking ?? []);
       await hatching.replaceAll(after.hatching ?? []);
+      if (after.stock) await stock.replaceAll(after.stock);
       for (const key of [KEYS.species, KEYS.reminder, KEYS.theme] as const) await write(key, after[key]);
       const saved = await readSnapshot(store);
       if (canonicalJson(decodeHistory(saved[KEYS.history])) !== canonicalJson(restored) ||
           canonicalJson(saved.tracking ?? []) !== canonicalJson(after.tracking ?? []) ||
           canonicalJson(saved.hatching ?? []) !== canonicalJson(after.hatching ?? []) ||
+          canonicalJson(saved.stock ?? null) !== canonicalJson(after.stock ?? null) ||
           ([KEYS.destination, KEYS.species, KEYS.reminder, KEYS.theme] as const).some((key) => saved[key] !== after[key])) {
         throw new Error('La restauration n’a pas pu être vérifiée. Les données précédentes ont été conservées.');
       }

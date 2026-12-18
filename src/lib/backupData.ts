@@ -5,6 +5,7 @@ import { dayKey } from './stages';
 import { decodeHistory, waveReminderMinutes, type Wave } from './storage';
 import { emptyTracking, type WaveRecords } from './tracking';
 import { activeClosure, emptyHatching, hasHatching, markInheritedHatchTiming, type WaveHatching } from './hatching';
+import { readPortableStock, stockToPortable } from './stock';
 
 /** `historical` : point de récupération, dont les contradictions M3 sont conservées comme dates historiques. */
 export function toBackupData(snapshot: Snapshot, legacyTiming = false, historical = false): BackupData {
@@ -44,6 +45,7 @@ export function toBackupData(snapshot: Snapshot, legacyTiming = false, historica
       defaultReminderMinutes: decodeReminderMinutes(snapshot[KEYS.reminder]),
       lastSpeciesId: snapshot[KEYS.species],
     },
+    stock: stockToPortable(snapshot.stock),
   };
 }
 
@@ -56,14 +58,26 @@ export function portableRevision(data: BackupData): string {
   });
 }
 
-export type RestorePreview = { backup: Backup; currentCount: number; revision: string; identical: boolean };
+/**
+ * `stockReset` : la sauvegarde ne contient pas de stock (antérieure à M5 ou stock non
+ * initialisé) alors que le stock actuel est initialisé ; il sera remis à l’état non initialisé.
+ */
+export type RestorePreview = {
+  backup: Backup; currentCount: number; revision: string; identical: boolean;
+  stockReset: boolean; currentStock: { lots: number; movements: number } | null; backupStock: { lots: number; movements: number } | null;
+};
 
 export function prepareRestore(backup: Backup, before: Snapshot): RestorePreview {
   const current = toBackupData(before);
   const revision = portableRevision(current);
-  return { backup, currentCount: current.waves.length, revision, identical: portableRevision(backup.data) === revision };
+  const count = (stock: Backup['data']['stock']) => stock ? { lots: stock.lots.length, movements: stock.movements.length } : null;
+  return {
+    backup, currentCount: current.waves.length, revision, identical: portableRevision(backup.data) === revision,
+    stockReset: !!current.stock && !backup.data.stock, currentStock: count(current.stock), backupStock: count(backup.data.stock),
+  };
 }
 
+/** `data` a déjà été validée (lecture du fichier) : le stock est seulement converti. */
 export function fromBackupData(data: BackupData, destination: string | null): Snapshot {
   const waves: Wave[] = data.waves.map(({ id, j0, speciesId, days, until, reminderMinutes, addedAt, exportedAt, initialEggCount, hatching }) => ({
     id, key: dayKey(j0), j0, speciesId, days, until, reminderMinutes, addedAt, exportedAt, initialEggCount: initialEggCount ?? undefined,
@@ -83,6 +97,7 @@ export function fromBackupData(data: BackupData, destination: string | null): Sn
     [KEYS.theme]: data.preferences.appearance === 'system' ? null : data.preferences.appearance,
     ...(tracking.length ? { tracking } : {}),
     ...(hatching.length ? { hatching } : {}),
+    ...(data.stock ? { stock: (({ balances: _balances, ...stock }) => stock)(readPortableStock(data.stock)) } : {}),
   };
 }
 

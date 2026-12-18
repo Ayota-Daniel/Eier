@@ -4,13 +4,14 @@ import { MAX_BACKUP_BYTES, utf8Size } from './backupSize';
 import {
   emptyHatching, markInheritedHatchTiming, validateHatching, type ClosureSnapshot, type EndCorrection, type HatchCycle, type HatchTransfer, type NonHatchedCategory,
 } from './hatching';
+import { stockFromPortable, stockToPortable, StockError, type PortableStock } from './stock';
 import { emptyTracking, trackingToday, validateTracking, type Assessment, type Discard, type Observation, type Tracking } from './tracking';
 
 export { MAX_BACKUP_BYTES } from './backupSize';
 
 export const BACKUP_FORMAT = 'app.eier.backup';
 export const BACKUP_VERSION = 2;
-export const DATA_MODEL_VERSION = 5;
+export const DATA_MODEL_VERSION = 6;
 
 export type ThemePref = 'system' | 'light' | 'dark';
 export type PortablePreferences = {
@@ -29,7 +30,8 @@ export type PortableWave = Tracking & {
   exportedAt?: string;
   hatching: HatchCycle;
 };
-export type BackupData = { waves: PortableWave[]; preferences: PortablePreferences };
+/** `stock` : `null` pour un stock non initialisé et pour toute sauvegarde antérieure au modèle 6. */
+export type BackupData = { waves: PortableWave[]; preferences: PortablePreferences; stock: PortableStock | null };
 export type Backup = {
   format: typeof BACKUP_FORMAT;
   backupVersion: typeof BACKUP_VERSION;
@@ -269,13 +271,15 @@ export function migrateBackup(value: unknown): Record<string, unknown> {
   }
   const versioned = value as { backupVersion?: unknown; dataModelVersion?: unknown };
   if ((versioned.backupVersion !== 1 && versioned.backupVersion !== BACKUP_VERSION) ||
-      (![1, 2, 3, 4, DATA_MODEL_VERSION].includes(versioned.dataModelVersion as number)) ||
+      (![1, 2, 3, 4, 5, DATA_MODEL_VERSION].includes(versioned.dataModelVersion as number)) ||
       (versioned.backupVersion === 1 && versioned.dataModelVersion !== 1)) {
     throw new BackupError('Cette version de sauvegarde est incompatible avec cette version d’Eier.');
   }
   const root = object(value, ['format', 'backupVersion', 'dataModelVersion', 'appVersion', 'createdAt', 'data'], 'en-tête');
   if (root.dataModelVersion === DATA_MODEL_VERSION) return root;
   const data = object(root.data, ['waves', 'preferences'], 'contenu');
+  // Une sauvegarde antérieure au stock (M5) ne contient aucun stock : il ne sera pas inventé.
+  if (root.dataModelVersion === 5) return { ...root, dataModelVersion: DATA_MODEL_VERSION, data: { ...data, stock: null } };
   const prefs = preferences(data.preferences);
   if (!Array.isArray(data.waves)) invalid('liste des vagues');
   const waves = data.waves.map((value) => {
@@ -302,13 +306,13 @@ export function migrateBackup(value: unknown): Record<string, unknown> {
     const entry = object(value, WAVE_FIELDS, 'vague');
     return { ...(root.backupVersion === 1 ? { reminderMinutes: prefs.defaultReminderMinutes } : {}), ...entry, ...emptyTracking(), hatching: emptyHatching() };
   });
-  return { ...root, backupVersion: BACKUP_VERSION, dataModelVersion: DATA_MODEL_VERSION, data: { waves, preferences: prefs } };
+  return { ...root, backupVersion: BACKUP_VERSION, dataModelVersion: DATA_MODEL_VERSION, data: { waves, preferences: prefs, stock: null } };
 }
 
 export function validateBackup(value: unknown): Backup {
   const root = migrateBackup(value);
-  const data = object(root.data, ['waves', 'preferences'], 'contenu');
-  if (!Array.isArray(data.waves)) invalid('liste des vagues');
+  const data = object(root.data, ['waves', 'preferences', 'stock'], 'contenu');
+  if (!Array.isArray(data.waves) || !Object.hasOwn(data, 'stock')) invalid('liste des vagues ou stock');
   const ids = new Set<string>();
   const entryIds = { assessments: new Set<string>(), discards: new Set<string>(), observations: new Set<string>() };
   const hatchIds = { events: new Set<string>(), mortalities: new Set<string>(), closures: new Set<string>() };
@@ -335,8 +339,17 @@ export function validateBackup(value: unknown): Backup {
     dataModelVersion: DATA_MODEL_VERSION,
     appVersion: pattern(root.appVersion, /^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/, 'version de l’application'),
     createdAt: timestamp(root.createdAt, 'date de création'),
-    data: { waves, preferences: preferences(data.preferences) },
+    data: { waves, preferences: preferences(data.preferences), stock: portableStock(data.stock, waves, today) },
   };
+}
+
+function portableStock(value: unknown, waves: PortableWave[], today: string): PortableStock | null {
+  try {
+    return stockToPortable(stockFromPortable(value, waves.map((w) => ({ id: w.id, speciesId: w.speciesId, closures: w.hatching.closures })), today));
+  } catch (error) {
+    if (error instanceof StockError) throw new BackupError(error.message);
+    throw error;
+  }
 }
 
 export function checkBackupSize(size: number): void {

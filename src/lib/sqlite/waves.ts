@@ -40,7 +40,12 @@ export async function writeWaves(db: SqlConnection, waves: Wave[], replaceInitia
   const desired = new Set(waves.map((wave) => wave.id));
   if (desired.size !== waves.length) throw new Error('Deux vagues partagent le même identifiant.');
   for (const { id } of old) {
-    if (!desired.has(id)) await db.runAsync('DELETE FROM incubation_waves WHERE id = ?', id);
+    if (desired.has(id)) continue;
+    // Le journal du stock n’est jamais supprimé en cascade avec une vague.
+    if (await db.getFirstAsync('SELECT 1 FROM stock_lots WHERE wave_id = ?', id)) {
+      throw new Error('Cette vague est liée à un lot de poussins du stock. Elle ne peut pas être supprimée : son historique de stock serait perdu.');
+    }
+    await db.runAsync('DELETE FROM incubation_waves WHERE id = ?', id);
   }
   for (const [position, wave] of waves.entries()) {
     const previous = byId.get(wave.id);
