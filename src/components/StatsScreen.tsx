@@ -141,7 +141,7 @@ export function StatsScreen() {
                 return <Chip key={id} label={`${sp.emoji} ${shortName(sp)}`} on={speciesId === id} onPress={() => setSpeciesId(id)} />;
               })}
             </ScrollView> : null}
-            <Text style={s.scope}>{scope} · production terminée selon la date de fin réelle</Text>
+            {view && <Text style={s.scope}>{scope} · production terminée selon la date de fin réelle</Text>}
 
             {failed && <View style={[s.card, s.errorCard]} accessibilityLiveRegion="assertive">
               <Text style={s.emptyTitle}>Statistiques indisponibles</Text>

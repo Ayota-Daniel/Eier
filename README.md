@@ -165,11 +165,15 @@ Une barre en bas de l’écran mène aux trois écrans principaux : **Accueil** 
 
 L’Accueil affiche la date du jour, le nombre de vagues en cours et le bouton **Nouvelle incubation**. Les actions sont calculées hors connexion à partir de vos vagues et de leurs résultats enregistrés :
 
-- **À vérifier** : une étape en retard qui reste possible (en orange), ou une information historique (mirage non renseigné alors que les éclosions ont commencé, clôture jamais faite…). Seules les 3 premières sont affichées, touchez *Afficher les autres* pour la suite. La section n’apparaît pas s’il n’y a rien à vérifier.
+- **À vérifier** : une étape en retard qui reste possible (en orange), ou une information historique (mirage non renseigné alors que les éclosions ont commencé, clôture jamais faite…). Les 5 premiers retards sont affichés ; les vérifications historiques sont regroupées derrière une seule ligne à déplier. La section n’apparaît pas s’il n’y a rien à vérifier.
 - **Aujourd’hui** : mirage, mise en éclosoir, surveillance des éclosions, bilan de clôture. S’il n’y a rien, un message le confirme.
 - **Prochains jours** : les étapes des 7 jours suivants.
 
 Touchez une action pour ouvrir la vague directement sur le bon formulaire. Une action disparaît seulement quand le résultat réel est enregistré : une date passée ne vaut jamais résultat. Un premier relevé d’éclosion ne termine pas l’éclosion : la surveillance continue jusqu’à la clôture. Une vague clôturée n’a plus d’action ; une vague rouverte retrouve celles qui ont encore un sens. [Rapport M4UX](docs/reports/M4UX-daily-operations.md)
+
+**Bilan de clôture : sept jours de priorité.** Un bilan de clôture non confirmé reste prioritaire jusqu’au 7ᵉ jour après la fin de la fenêtre d’éclosion, ou après la dernière réouverture si elle est plus récente. À partir du 8ᵉ jour, il passe dans les vérifications historiques. Ce délai ne règle que l’affichage : la tâche n’est jamais supprimée, la vague n’est jamais clôturée automatiquement et aucun résultat n’est inventé.
+
+**Mise à jour et erreurs.** Après chaque saisie, restauration ou changement de date, Eier relit vos données en une seule fois. Pendant ce court calcul, les anciennes actions restent grisées et inactives sous la mention *Mise à jour des actions du jour…*. Si la lecture échoue, l’Accueil l’indique et propose **Réessayer** ; les Statistiques et la page d’une vague font de même. [Rapport M4UXR](docs/reports/M4UXR-corrections.md)
 
 ### Ajouter une vague
 
@@ -407,7 +411,7 @@ Chaque clôture fige son bilan (quantité initiale, exclusions, transfert, éclo
 
 ### Statistiques
 
-L’onglet **Statistiques** (barre du bas) affiche le tableau de bord de production : vagues clôturées et en cours, œufs, éclosions, poussins vivants à la clôture, puis les taux avec leur population de référence. Filtrez par mois, année, tout l’historique, période personnalisée et espèce. Une vague compte dans la production terminée à sa **date de fin réelle**. Une vague rouverte revient « en cours » jusqu’à sa nouvelle clôture. Les taux globaux additionnent numérateurs et dénominateurs : 9/10 et 50/100 donnent 59/110, soit 53,6 %. Les résultats partiels restent à part et une donnée inconnue n’est jamais comptée comme zéro. Touchez une vague de la liste pour ouvrir sa page. [Rapport M4](docs/reports/M4-production-analytics.md)
+L’onglet **Statistiques** (barre du bas) affiche le tableau de bord de production : vagues clôturées et en cours, œufs, éclosions, poussins vivants à la clôture, puis les taux avec leur population de référence. Filtrez par mois, année, tout l’historique, période personnalisée et espèce. Une vague compte dans la production terminée à sa **date de fin réelle**. Une vague rouverte revient « en cours » jusqu’à sa nouvelle clôture. Les taux globaux additionnent numérateurs et dénominateurs : 9/10 et 50/100 donnent 59/110, soit 53,6 %. Les résultats partiels restent à part et une donnée inconnue n’est jamais comptée comme zéro. Touchez une vague de la liste pour ouvrir sa page : la liste est virtualisée, même avec un long historique, et vous la retrouvez à la même position au retour. [Rapport M4](docs/reports/M4-production-analytics.md)
 
 ## 8. Dépannage
 
@@ -698,6 +702,7 @@ fond déclenchée naturellement par Android après 15 min.
 
 ## 13. Historique des versions
 
+- **1.4.3 (M4UXR)** : bilan de clôture prioritaire sept jours (y compris tous œufs comptés et vague rouverte), données partagées relues en une seule lecture après chaque modification, cache de recherche invalidé, états de chargement et d’erreur avec nouvelle tentative, liste des statistiques virtualisée. Sans migration. [Rapport M4UXR](docs/reports/M4UXR-corrections.md)
 - **1.4.3 (M4UX)** : navigation en trois onglets (Accueil, Vagues, Statistiques) avec Expo Router, accueil organisé autour des actions du jour, page détaillée de chaque vague en quatre sections, liste des vagues filtrable et recherchable, création dans une page dédiée. Sans migration : schéma SQLite 6 et modèle de sauvegarde 5. [Rapport M4UX](docs/reports/M4UX-daily-operations.md)
 - **1.4.3 (M4R)** : écran principal en liste virtualisée (plus de plantage `TransactionTooLargeException` en arrière-plan au-delà d’environ 300 vagues), navigation vers une vague non affichée, saisies en cours conservées, liste paginée des statistiques. [Rapport M4R](docs/reports/M4R-scalability.md)
 - **1.4.3 (M4)** : tableau de bord Statistiques (production terminée par date de fin réelle, vagues en cours provisoires, taux agrégés pondérés avec populations et exclusions, cinq graphiques, filtres de période et d’espèce), sans migration : schéma SQLite 6 et modèle de sauvegarde 5.

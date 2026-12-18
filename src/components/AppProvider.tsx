@@ -240,10 +240,15 @@ export function AppProvider({ children, onRestored }: { children: ReactNode; onR
   }, [applyReminderResult, requestCalendarAccess, refreshCalendars, showStorageError]);
 
   // ---- Retour dans l’appli et suivi de la synchro ------------------------------
+  const lastAppState = useRef(AppState.currentState);
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       setAppActive(state === 'active');
-      if (state !== 'active' || !initialized) return;
+      // Seul un vrai retour au premier plan relit les données : l’événement « active » émis
+      // au lancement ne doit pas doubler la lecture initiale.
+      const previous = lastAppState.current;
+      lastAppState.current = state;
+      if (state !== 'active' || previous === 'active' || !initialized) return;
       refreshToday();
       (async () => {
         setNotifOk(await notificationsAllowed());
@@ -254,12 +259,13 @@ export function AppProvider({ children, onRestored }: { children: ReactNode; onR
           await refreshCalendars();
         }
         await syncCalendarReminders(granted);
-        applyReminderResult(await rearmReminders());
+        setReminderStatus((await rearmReminders()).status);
+        // Une seule relecture des données pour tout le retour au premier plan.
         replaceHistory((await checkPendingSyncs()).history);
       })().catch(showStorageError);
     });
     return () => sub.remove();
-  }, [applyReminderResult, replaceHistory, initialized, refreshCalendars, refreshToday, showStorageError]);
+  }, [replaceHistory, initialized, refreshCalendars, refreshToday, showStorageError]);
 
   const pendingCount = history.filter((w) => w.sync === 'pending').length;
   useEffect(() => {
