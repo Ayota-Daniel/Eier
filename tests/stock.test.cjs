@@ -607,3 +607,21 @@ test('M5 : échecs simulés entre la clôture, le lot, le mouvement et la liaiso
     assert.deepEqual(await store.stock.read(), current);
   });
 });
+
+test('M5 : restauration par-dessus un stock contenant des corrections et des inventaires', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [waveOn('autre', '2026-11-01')]);
+    const empty = deserializeBackup(serializeBackup(toBackupData(await readSnapshot(store)), '1.4.3'));
+    await store.stock.initialize([], true, ACTIVATION);
+    await reference(store);
+    const lot = await lotOf(store, 'ref');
+    await store.stock.recordExit(sale(lot.id, 20), NOW);
+    await store.stock.correct({ movementId: (await store.stock.read()).movements.at(-1).id, reason: 'Erreur', replacement: { quantity: 19, effectiveDate: '2026-12-12' } }, NOW);
+    await store.stock.recordInventory({ speciesId: 'poule', lotId: lot.id, countedOn: '2026-12-13', observed: 50, note: 'Recompte', allocations: [] }, NOW);
+    const before = await readSnapshot(store);
+    await restoreConfirmedData(store, prepareRestore(empty, before), before, async () => {});
+    const stock = await store.stock.read();
+    assert.deepEqual([stock.meta, stock.lots.length, stock.movements.length, (await readHistory(store)).map((w) => w.id)], [null, 0, 0, ['autre']]);
+  });
+});

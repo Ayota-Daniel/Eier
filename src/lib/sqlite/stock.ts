@@ -17,6 +17,19 @@ const LINK = 'SELECT wave_id AS waveId, lot_id AS lotId, state, closure_id AS cl
 const INVENTORY = `SELECT id, species_id AS speciesId, lot_id AS lotId, counted_on AS countedOn, recorded_at AS recordedAt,
   theoretical, observed, note FROM stock_inventories`;
 
+/**
+ * Vide le stock (restauration). Les clés `RESTRICT` sont vérifiées ligne par ligne : les
+ * corrections (enfants) sont supprimées avant les mouvements qu’elles corrigent, puis les
+ * mouvements avant les inventaires et les lots qu’ils référencent.
+ */
+async function deleteAllStock(db: SqlConnection) {
+  await db.runAsync('DELETE FROM stock_production_links');
+  await db.runAsync('DELETE FROM stock_movements WHERE corrects_id IS NOT NULL');
+  await db.runAsync('DELETE FROM stock_movements');
+  await db.runAsync('DELETE FROM stock_inventories');
+  await db.runAsync('DELETE FROM stock_lots');
+}
+
 let counter = 0;
 /** Identifiant stable, unique sur l’appareil (horodatage, compteur et aléa). */
 export function newStockId(prefix: string): string {
@@ -530,7 +543,7 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
     /** Remplacement intégral (restauration) : l’appelant détient la transaction et a validé `data`. */
     async replaceAll(data: StockData) {
       await db.runAsync('UPDATE app_metadata SET stock_replacing = 1 WHERE singleton = 1');
-      for (const table of ['stock_production_links', 'stock_movements', 'stock_inventories', 'stock_lots']) await db.runAsync(`DELETE FROM ${table}`);
+      await deleteAllStock(db);
       await db.runAsync('UPDATE app_metadata SET stock_activated_at = ?, stock_activation_day = ? WHERE singleton = 1',
         data.meta?.activatedAt ?? null, data.meta?.activationDay ?? null);
       for (const lot of data.lots) await insertLot(db, lot);
@@ -543,7 +556,7 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
     /** Supprime d’abord le stock (restauration) : le journal ne bloque alors plus les vagues remplacées. */
     async clear() {
       await db.runAsync('UPDATE app_metadata SET stock_replacing = 1 WHERE singleton = 1');
-      for (const table of ['stock_production_links', 'stock_movements', 'stock_inventories', 'stock_lots']) await db.runAsync(`DELETE FROM ${table}`);
+      await deleteAllStock(db);
       await db.runAsync('UPDATE app_metadata SET stock_replacing = 0, stock_activated_at = NULL, stock_activation_day = NULL WHERE singleton = 1');
     },
 
