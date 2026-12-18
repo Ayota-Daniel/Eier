@@ -9,6 +9,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import { MOVEMENT_TYPES } from '../lib/stock';
 import { acknowledgeNotice, loadStockOverview, resolveDecision } from '../lib/stockService';
 import type { StockAlert } from '../lib/sqlite/stock';
 import { themedStyles, useTheme } from '../theme';
@@ -17,7 +18,7 @@ import { useDialog } from './AppDialog';
 import { openWave } from './navigation';
 import { ScreenHeader } from './ScreenHeader';
 import {
-  Banner, ErrorCard, frenchDay, LinkRow, LoadingCard, MovementRow, num, PrimaryButton, Section, signedNum, speciesText, Tile, useStockLoad, useStockStyles,
+  Banner, ErrorCard, frenchDay, LinkRow, LoadingCard, lotName, MovementRow, num, PrimaryButton, Section, signedNum, speciesText, Tile, useStockLoad, useStockStyles,
 } from './stock/kit';
 import { Text } from './ui';
 
@@ -177,11 +178,12 @@ function alertKey(alert: StockAlert) {
 }
 
 function noticeText(alert: Extract<StockAlert, { kind: 'notice' }>): string {
-  const lot = alert.lotLabel ? `« ${alert.lotLabel} »` : 'de ce lot';
-  const movement = alert.effectiveDate ? `du ${frenchDay(alert.effectiveDate)}${alert.quantity ? ` (${num(alert.quantity)})` : ''}` : '';
+  const lot = alert.lotOrigin && alert.lotOriginDate ? `« ${lotName({ label: alert.lotLabel, origin: alert.lotOrigin, originDate: alert.lotOriginDate })} »` : '';
+  const movement = alert.effectiveDate ? `${alert.type ? MOVEMENT_TYPES[alert.type].label : 'Mouvement'} du ${frenchDay(alert.effectiveDate)}` +
+    `${alert.quantity ? ` (${num(alert.quantity)})` : ''}, lot ${lot},` : '';
   switch (alert.notice) {
-    case 'production_before_origin': return `Un ajustement de production ${movement} du lot ${lot} est daté avant l’entrée du lot. Il a été enregistré par une version précédente et reste inchangé.`;
-    case 'movement_before_end': return `Un mouvement ${movement} du lot ${lot} précède la fin réelle de l’incubation${alert.detail ? ` (${frenchDay(alert.detail)})` : ''}. ` +
+    case 'production_before_origin': return `${movement} est daté avant l’entrée du lot. Il a été enregistré par une version précédente et reste inchangé.`;
+    case 'movement_before_end': return `${movement} précède la fin réelle de l’incubation${alert.detail ? ` (${frenchDay(alert.detail)})` : ''}. ` +
       'S’il s’agit d’un décès pendant l’incubation, corrigez-le dans le stock et saisissez-le dans la vague ; sinon, vérifiez la fin réelle.';
     case 'archived_with_stock': return `Le lot ${lot} était archivé alors qu’il contenait encore des poussins. Il a été réactivé ; sa date d’archivage est conservée dans ce signalement.`;
     default: return 'Les ajustements d’un inventaire dépassent l’écart constaté.';

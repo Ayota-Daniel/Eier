@@ -111,7 +111,8 @@ export type StockAlert =
   | { kind: 'decision'; waveId: string; speciesId: string; j0: string; end: string | null; alive: number | null }
   | { kind: 'inventory'; inventoryId: string; speciesId: string; lotId: string | null; countedOn: string; remaining: number }
   | { kind: 'notice'; id: string; notice: NoticeKind; lotId: string | null; movementId: string | null; inventoryId: string | null; detail: string | null;
-      speciesId: string; lotLabel: string | null; effectiveDate: string | null; quantity: number | null; type: StockMovement['type'] | null };
+      speciesId: string; lotLabel: string | null; lotOrigin: StockLot['origin'] | null; lotOriginDate: string | null;
+      effectiveDate: string | null; quantity: number | null; type: StockMovement['type'] | null };
 export type JournalEntry = StockMovement & { speciesId: string; lotLabel: string | null; origin: StockLot['origin']; lotOriginDate: string; corrected: boolean };
 
 async function readSummaries(db: SqlConnection): Promise<LotSummary[]> {
@@ -132,9 +133,11 @@ async function readAlerts(db: SqlConnection): Promise<StockAlert[]> {
       l.quantity, l.updated_at AS updatedAt, w.species_id AS speciesId, w.j0 FROM stock_production_links l JOIN incubation_waves w ON w.id = l.wave_id
       WHERE l.state IN ('pending','decision') ORDER BY w.j0, w.id`),
     db.getAllAsync<Extract<StockAlert, { kind: 'inventory' }>>(`${OPEN_INVENTORIES} ORDER BY countedOn, inventoryId`),
-    db.getAllAsync<StockNotice & { speciesId: string; lotLabel: string | null; effectiveDate: string | null; quantity: number | null; type: StockMovement['type'] | null }>(
+    db.getAllAsync<StockNotice & { speciesId: string; lotLabel: string | null; lotOrigin: StockLot['origin'] | null; lotOriginDate: string | null;
+      effectiveDate: string | null; quantity: number | null; type: StockMovement['type'] | null }>(
       `SELECT n.id, n.kind, n.lot_id AS lotId, n.movement_id AS movementId, n.inventory_id AS inventoryId, n.detail, n.acknowledged_at AS acknowledgedAt,
-      coalesce(l.species_id, i.species_id) AS speciesId, l.label AS lotLabel, m.effective_date AS effectiveDate, m.quantity, m.type
+      coalesce(l.species_id, i.species_id) AS speciesId, l.label AS lotLabel, l.origin AS lotOrigin, l.origin_date AS lotOriginDate,
+      m.effective_date AS effectiveDate, m.quantity, m.type
       FROM stock_notices n LEFT JOIN stock_lots l ON l.id = n.lot_id LEFT JOIN stock_movements m ON m.id = n.movement_id
       LEFT JOIN stock_inventories i ON i.id = n.inventory_id WHERE n.acknowledged_at IS NULL ORDER BY n.id`),
   ]);
