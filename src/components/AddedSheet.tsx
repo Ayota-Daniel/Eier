@@ -85,11 +85,11 @@ export function AddedSheet({ wave, reminderLabel, whereLabel, onClose, onShowLot
           </View>
 
           <Pressable
-            onPress={onClose}
+            onPress={onShowLot}
             style={({ pressed }) => [s.primary, pressed && { backgroundColor: c.primaryDark }]}
             accessibilityRole="button"
           >
-            <Text style={s.primaryText}>Parfait</Text>
+            <Text style={s.primaryText}>Ouvrir la vague</Text>
           </Pressable>
           {local && (
             <Pressable onPress={onExport} style={({ pressed }) => [s.secondary, pressed && { opacity: 0.6 }]} accessibilityRole="button">
@@ -97,8 +97,8 @@ export function AddedSheet({ wave, reminderLabel, whereLabel, onClose, onShowLot
               <Text style={s.secondaryText}>Exporter en .ics</Text>
             </Pressable>
           )}
-          <Pressable onPress={onShowLot} style={s.link} hitSlop={8} accessibilityRole="button">
-            <Text style={s.linkText}>Voir le lot</Text>
+          <Pressable onPress={onClose} style={s.link} hitSlop={8} accessibilityRole="button">
+            <Text style={s.linkText}>Retour à l’accueil</Text>
           </Pressable>
         </Pressable>
       </Pressable>

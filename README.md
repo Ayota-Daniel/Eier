@@ -157,7 +157,27 @@ du jour J au premier lancement.
 3. Si des agendas existent, les **Réglages ⚙** s'ouvrent : choisissez votre agenda Google
    (votre adresse Gmail) ou **Sans agenda**. Ce choix est mémorisé.
 
+### Navigation
+
+Une barre en bas de l’écran mène aux trois écrans principaux : **Accueil** (les actions du jour), **Vagues** (toutes vos vagues) et **Statistiques**. Les **Réglages ⚙** restent en haut à droite. La touche retour d’Android ferme la page ouverte, puis revient à l’Accueil, puis quitte l’appli.
+
+### Accueil : les actions du jour
+
+L’Accueil affiche la date du jour, le nombre de vagues en cours et le bouton **Nouvelle incubation**. Les actions sont calculées hors connexion à partir de vos vagues et de leurs résultats enregistrés :
+
+- **À vérifier** : une étape en retard qui reste possible (en orange), ou une information historique (mirage non renseigné alors que les éclosions ont commencé, clôture jamais faite…). Les 5 premiers retards sont affichés ; les vérifications historiques sont regroupées derrière une seule ligne à déplier. La section n’apparaît pas s’il n’y a rien à vérifier.
+- **Aujourd’hui** : mirage, mise en éclosoir, surveillance des éclosions, bilan de clôture. S’il n’y a rien, un message le confirme.
+- **Prochains jours** : les étapes des 7 jours suivants.
+
+Touchez une action pour ouvrir la vague directement sur le bon formulaire. Une action disparaît seulement quand le résultat réel est enregistré : une date passée ne vaut jamais résultat. Un premier relevé d’éclosion ne termine pas l’éclosion : la surveillance continue jusqu’à la clôture. Une vague clôturée n’a plus d’action ; une vague rouverte retrouve celles qui ont encore un sens. [Rapport M4UX](docs/reports/M4UX-daily-operations.md)
+
+**Bilan de clôture : sept jours de priorité.** Un bilan de clôture non confirmé reste prioritaire jusqu’au 7ᵉ jour après la fin de la fenêtre d’éclosion, ou après la dernière réouverture si elle est plus récente. À partir du 8ᵉ jour, il passe dans les vérifications historiques. Ce délai ne règle que l’affichage : la tâche n’est jamais supprimée, la vague n’est jamais clôturée automatiquement et aucun résultat n’est inventé.
+
+**Mise à jour et erreurs.** Après chaque saisie, restauration ou changement de date, Eier relit vos données en une seule fois. Pendant ce court calcul, les anciennes actions restent grisées et inactives sous la mention *Mise à jour des actions du jour…*. Si la lecture échoue, l’Accueil l’indique et propose **Réessayer** ; les Statistiques et la page d’une vague font de même. [Rapport M4UXR](docs/reports/M4UXR-corrections.md)
+
 ### Ajouter une vague
+
+Touchez **Nouvelle incubation** sur l’Accueil (ou **+** dans *Mes vagues*).
 
 1. La date affichée en grand est **J0**. Touchez-la pour la changer ;
    « ↺ Revenir à aujourd'hui » remet la date du jour.
@@ -170,12 +190,12 @@ du jour J au premier lancement.
 3. Sous la carte, **Heure du rappel** : l'heure à laquelle vous serez prévenu le jour de chaque
    étape **de cette vague** (6h00 par défaut, ou l'heure par défaut choisie dans les Réglages).
    Touchez-la pour en choisir une autre. Chaque vague garde son heure.
-4. Indiquez le **Nombre d’œufs** si vous le connaissez, puis appuyez sur **« Ajouter une vague d'incubation »**. Vous pourrez compléter la quantité plus tard.
+4. Indiquez le **Nombre d’œufs** si vous le connaissez, puis appuyez sur **« Ajouter la vague »**. Vous pourrez compléter la quantité plus tard.
 5. Sous le bouton, une petite ligne rappelle où la vague sera enregistrée
    (ex. *Google Agenda · vous@gmail.com* ou *Sur ce téléphone uniquement*).
 6. Une **feuille de confirmation** remonte du bas : les 4 dates, l'agenda utilisé, l'heure du
-   rappel. **Parfait** la ferme, **Voir le lot** descend jusqu'au lot (déplié dans
-   **Mes vagues**) ; en mode sans agenda, **Exporter en .ics** est proposé directement.
+   rappel. **Ouvrir la vague** affiche sa page, **Retour à l’accueil** referme la création ;
+   en mode sans agenda, **Exporter en .ics** est proposé directement.
 
 ### Mode sombre
 
@@ -302,14 +322,14 @@ Eier ne demande rien d'intrusif par défaut. Il s'appuie sur ce qui marche déj�
    Astuce complémentaire : dans les applis récentes, **verrouillez Eier** (cadenas).
 
 **Une heure par vague.** Chaque vague a sa propre heure de rappel, choisie à l'ajout (ligne
-*Heure du rappel* sous la carte Espèce). Pour la changer ensuite : *Mes vagues* → dépliez le
-lot → **Modifier** à côté de « 🔔 Notification Eier à … ». Seule cette vague change : ses
+*Heure du rappel* sous la carte Espèce). Pour la changer ensuite : ouvrez la vague → *Résumé* →
+**Rappels et agenda** → **Modifier** (ou le menu ⋮ en haut à droite de la vague). Seule cette vague change : ses
 notifications et le rappel de ses événements d'agenda (si l'accès à l'agenda est refusé à ce
 moment-là, l'agenda est mis à jour à la prochaine ouverture qui l'autorise). L'export `.ics`
 utilise l'heure de chaque vague. L'heure des Réglages n'est que la valeur proposée pour les
 nouvelles vagues.
 
-Dans chaque lot déplié, une ligne indique l'état : *🔔 Notification Eier à 6h00 le jour de
+Dans le résumé de chaque vague, une ligne indique l'état : *🔔 Notification Eier à 6h00 le jour de
 chaque étape à venir*, ou *🔕 Pas de notification Eier programmée* si les notifications sont
 refusées (elles sont reprogrammées automatiquement dès que vous les autorisez).
 
@@ -336,12 +356,18 @@ peu après le retour du réseau.
 
 ---
 
-## 7. Mes vagues (accordéons) et doublons
+## 7. Mes vagues et page d’une vague
 
-Chaque vague est une carte repliable :
+**Mes vagues** liste les vagues en cartes compactes : « Lot JJ/MM/AAAA », espèce, quantité initiale si elle est connue, état, **prochaine étape** (ex. *🔦 Mirage 1 · dim. 6 déc. (dans 7 j)*) et une pastille **À faire** ou **À vérifier** si une intervention est attendue. Par défaut, seules les vagues **en cours** sont affichées ; choisissez **Clôturées** ou **Toutes**. **Filtres** permet de choisir l’espèce, une année, un mois, une période ou une date J0 précise, l’ordre (plus récentes ou plus anciennes d’abord) et les seules vagues à traiter. **Rechercher** trouve une vague par espèce, date (« 03/01/2024 », « janvier 2024 »), quantité ou agenda. Les boutons **Aller à 2026 / 2025 / 2024…** sautent directement à une année, et **Haut** remonte en tête de liste. Au retour d’une vague, vous retrouvez vos filtres, votre ordre et votre position.
 
-- **Replié** : « Lot JJ/MM/AAAA », la **prochaine étape** (ex. *🔦 Mirage 1 · dim. 6 déc.
-  (dans 7 j)*), et une pastille d'état :
+Touchez une carte pour ouvrir la **page de la vague** : espèce, J0, état, avancement et menu ⋮ (heure du rappel, export `.ics`, suppression), puis quatre sections :
+
+- **Résumé** : l’action prioritaire, les étapes prévues et les résultats enregistrés, les indicateurs, les rappels et l’agenda ;
+- **Incubation** : quantité initiale, mirages, exclusions, observations ;
+- **Éclosion** : mise en éclosoir, éclosions, mortalité, clôture et corrections ;
+- **Historique** : tout ce qui a été enregistré, dans l’ordre chronologique, avec les clôtures, réouvertures et bilans figés successifs.
+
+Dans le résumé, la ligne de l’agenda indique l’état de synchronisation :
 
   | Pastille | Signification |
   |---|---|
@@ -351,23 +377,21 @@ Chaque vague est une carte repliable :
   | 📱 **Dans l'appli** | Mode sans agenda |
   | 📅✕ **Retiré de l'agenda** | Les événements ont été supprimés dans l'agenda |
 
-- **Déplié** (touchez la carte) : les 4 étapes avec leur date ; les étapes passées sont
-  grisées avec ✓, celle du jour est marquée **Aujourd'hui**. En dessous, les boutons
-  **Exporter .ics** et **Supprimer**.
+Une saisie commencée et non validée est retrouvée si vous quittez la page puis revenez sur la même vague. Elle est abandonnée par **Annuler**, à la validation ou à la suppression de la vague.
 
 **Supprimer** annule les notifications de la vague. Pour une vague écrite dans un agenda, vous
 choisissez entre **Supprimer de l'agenda** (les 4 événements sont effacés) ou **Garder dans
 l'agenda**.
 
 **Doublons** : si un lot de la même espèce existe déjà à la date J0 choisie, l'appli demande
-confirmation au moment d'appuyer sur « Ajouter une vague d'incubation ».
+confirmation au moment d'appuyer sur « Ajouter la vague ».
 
 Les vagues sont stockées sur le téléphone : elles sont effacées si vous désinstallez l'appli
 ou videz ses données.
 
 ### Suivi de l’incubation
 
-Dépliez une vague pour trouver son **Suivi de l’incubation**. Renseignez sa quantité initiale, puis les œufs fécondés au premier mirage et les œufs bien développés au second. Les actions apparaissent à partir de la date planifiée pour cette vague et restent disponibles ensuite. Indiquez la date réelle si vous saisissez un résultat en retard.
+Ouvrez une vague, section **Incubation**, pour trouver son **Suivi de l’incubation**. Renseignez sa quantité initiale, puis les œufs fécondés au premier mirage et les œufs bien développés au second. Les actions apparaissent à partir de la date planifiée pour cette vague et restent disponibles ensuite. Indiquez la date réelle si vous saisissez un résultat en retard.
 
 Utilisez **Ajouter des œufs écartés** pour les œufs effectivement retirés. Choisissez leur quantité, leur catégorie et le moment du retrait. Le bilan soustrait uniquement ces exclusions de la quantité initiale. **Consulter l’historique** affiche les résultats, les exclusions et les observations. Vous pouvez y corriger les exclusions et modifier ou supprimer les observations. Les sauvegardes JSON incluent le suivi. [Modèle et règles du suivi](docs/reports/M2-incubation-tracking.md)
 
@@ -375,7 +399,7 @@ Au mirage, un œuf écarté peut aussi avoir été compté dans le résultat. Si
 
 ### Éclosion et clôture
 
-Dans la vague, ouvrez **Éclosion et clôture**. Vous pouvez enregistrer la date et la quantité réellement mises en éclosoir, ou indiquer que vous utilisez le même équipement. Si le transfert est partiel, le bilan affiche les œufs qui n’ont pas été transférés. Précisez le groupe d’une exclusion lorsqu’un retrait pourrait concerner les œufs transférés ou ceux restés à part.
+Dans la vague, ouvrez la section **Éclosion**. Vous pouvez enregistrer la date et la quantité réellement mises en éclosoir, ou indiquer que vous utilisez le même équipement. Si le transfert est partiel, le bilan affiche les œufs qui n’ont pas été transférés. Précisez le groupe d’une exclusion lorsqu’un retrait pourrait concerner les œufs transférés ou ceux restés à part.
 
 Enregistrez uniquement les **nouvelles éclosions** depuis le dernier relevé. Séparez les poussins trouvés morts au premier constat des décès constatés après un premier relevé vivant. Le journal permet de relire et corriger ces saisies.
 
@@ -387,7 +411,7 @@ Chaque clôture fige son bilan (quantité initiale, exclusions, transfert, éclo
 
 ### Statistiques
 
-Le bouton **Statistiques** (icône graphique, en haut) ouvre le tableau de bord de production : vagues clôturées et en cours, œufs, éclosions, poussins vivants à la clôture, puis les taux avec leur population de référence. Filtrez par mois, année, tout l’historique, période personnalisée et espèce. Une vague compte dans la production terminée à sa **date de fin réelle**. Une vague rouverte revient « en cours » jusqu’à sa nouvelle clôture. Les taux globaux additionnent numérateurs et dénominateurs : 9/10 et 50/100 donnent 59/110, soit 53,6 %. Les résultats partiels restent à part et une donnée inconnue n’est jamais comptée comme zéro. Touchez une vague de la liste pour l’ouvrir. [Rapport M4](docs/reports/M4-production-analytics.md)
+L’onglet **Statistiques** (barre du bas) affiche le tableau de bord de production : vagues clôturées et en cours, œufs, éclosions, poussins vivants à la clôture, puis les taux avec leur population de référence. Filtrez par mois, année, tout l’historique, période personnalisée et espèce. Une vague compte dans la production terminée à sa **date de fin réelle**. Une vague rouverte revient « en cours » jusqu’à sa nouvelle clôture. Les taux globaux additionnent numérateurs et dénominateurs : 9/10 et 50/100 donnent 59/110, soit 53,6 %. Les résultats partiels restent à part et une donnée inconnue n’est jamais comptée comme zéro. Touchez une vague de la liste pour ouvrir sa page : la liste est virtualisée, même avec un long historique, et vous la retrouvez à la même position au retour. [Rapport M4](docs/reports/M4-production-analytics.md)
 
 ## 8. Dépannage
 
@@ -408,6 +432,7 @@ Le bouton **Statistiques** (icône graphique, en haut) ouvre le tableau de bord 
 ### Stack
 
 - **Expo SDK 58** (React Native 0.88, React 19.3), **TypeScript**
+- **Expo Router** : routes dans `src/app/` (onglets Accueil, Vagues, Statistiques ; pages `wave/[id]` et `new`). Il apporte `react-native-screens` et, comme dépendances qu’il impose, `react-native-reanimated`, `react-native-gesture-handler` et `react-native-worklets`
 - `expo-calendar` : nouvelle API objet (`getCalendars`, `ExpoCalendar.get(id).createEvent`,
   `ExpoCalendarEvent.get(id).delete`), qui écrit via `CalendarContract` d'Android
 - `expo-notifications` : rappels du jour J (canal *rappels*) et notification de synchro (canal *synchro*)
@@ -558,8 +583,7 @@ Textes des notifications :
 
 ```
 eier/
-├── App.tsx                       # Écran principal : en-tête + bouton Réglages ⚙, date J0, ajout, Mes vagues
-├── index.ts                      # Point d'entrée (charge aussi la définition de la tâche de fond)
+├── index.ts                      # Point d'entrée : tâche de fond, puis expo-router/entry
 ├── app.json                      # Config Expo : nom, package app.eier.incubation, permissions, plugins
 ├── plugins/withReleaseSigning.js # Signature release avec votre clé
 ├── modules/eier-sync/            # Module natif Kotlin : synchro agenda + fiabilité des rappels
@@ -569,15 +593,25 @@ eier/
 │   ├── android/src/main/java/app/eier/sync/BootReceiver.kt      # Relance après redémarrage / mise à jour
 │   └── index.ts
 ├── src/
+│   ├── app/                      # Routes Expo Router : _layout (pile), (tabs)/index|waves|stats, wave/[id], new
 │   ├── theme.ts                  # Palettes clair/sombre, Nunito, choix du thème mémorisé
 │   ├── components/
+│   │   ├── AppProvider.tsx       # État partagé : vagues, agenda, rappels, synchro, actions du jour
+│   │   ├── HomeScreen.tsx        # Accueil : actions du jour
+│   │   ├── WavesScreen.tsx       # Mes vagues : filtres, recherche, liste virtualisée
+│   │   ├── WaveDetailScreen.tsx  # Page d'une vague : Résumé, Incubation, Éclosion, Historique
+│   │   ├── NewWaveScreen.tsx     # Nouvelle incubation
+│   │   ├── StatsScreen.tsx       # Statistiques de production (M4)
 │   │   ├── AddedSheet.tsx        # Feuille de confirmation après l'ajout d'une vague
 │   │   ├── SettingsSheet.tsx     # Réglages : agenda, heure de la notification, apparence, export
 │   │   ├── SpeciesIcon.tsx       # Icône SVG d'une espèce (react-native-svg)
 │   │   ├── SpeciesPicker.tsx     # Carte « Espèce » + feuille de choix en tuiles
-│   │   ├── WaveCard.tsx          # Accordéon d'une vague
+│   │   ├── WaveTrackingPanel.tsx # Suivi de l'incubation (mirages, exclusions, observations)
+│   │   ├── WaveHatchingPanel.tsx # Éclosion et clôture
 │   │   └── ui.tsx                # Text / TextInput en Nunito
 │   └── lib/
+│       ├── dailyActions.ts       # Moteur des actions quotidiennes (pur, testé)
+│       ├── waveFilters.ts        # Filtres, recherche et tri de Mes vagues
 │       ├── species.ts            # Catalogue des 25 espèces et de leurs jours clés
 │       ├── settings.ts           # Réglages mémorisés (heure de la notification)
 │       ├── speciesIcons.ts       # Icônes SVG des espèces (GÉNÉRÉ par tools/species-icons)
@@ -668,6 +702,8 @@ fond déclenchée naturellement par Android après 15 min.
 
 ## 13. Historique des versions
 
+- **1.4.3 (M4UXR)** : bilan de clôture prioritaire sept jours (y compris tous œufs comptés et vague rouverte), données partagées relues en une seule lecture après chaque modification, cache de recherche invalidé, états de chargement et d’erreur avec nouvelle tentative, liste des statistiques virtualisée. Sans migration. [Rapport M4UXR](docs/reports/M4UXR-corrections.md)
+- **1.4.3 (M4UX)** : navigation en trois onglets (Accueil, Vagues, Statistiques) avec Expo Router, accueil organisé autour des actions du jour, page détaillée de chaque vague en quatre sections, liste des vagues filtrable et recherchable, création dans une page dédiée. Sans migration : schéma SQLite 6 et modèle de sauvegarde 5. [Rapport M4UX](docs/reports/M4UX-daily-operations.md)
 - **1.4.3 (M4R)** : écran principal en liste virtualisée (plus de plantage `TransactionTooLargeException` en arrière-plan au-delà d’environ 300 vagues), navigation vers une vague non affichée, saisies en cours conservées, liste paginée des statistiques. [Rapport M4R](docs/reports/M4R-scalability.md)
 - **1.4.3 (M4)** : tableau de bord Statistiques (production terminée par date de fin réelle, vagues en cours provisoires, taux agrégés pondérés avec populations et exclusions, cinq graphiques, filtres de période et d’espèce), sans migration : schéma SQLite 6 et modèle de sauvegarde 5.
 - **1.4.3 (M3R)** : indicateurs avec nature (définitive, partielle ou inconnue) et population de référence, chronologie mirages / éclosions contrôlée même sans transfert, quantités du suivi clarifiées, bilan figé à chaque clôture, correction motivée de la fin réelle, contradictions acceptées par M3 conservées comme dates historiques, schéma SQLite 6 et modèle de sauvegarde 5.

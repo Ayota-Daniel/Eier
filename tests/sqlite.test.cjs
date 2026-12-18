@@ -1755,3 +1755,97 @@ test('M4 : statistiques relues après restauration, sans écriture des données 
     assert.deepEqual([view.closed.waves.length, view.open.waves.length, view.closed.counts.alive.total, view.open.counts.hatched.total], [1, 1, 72, 5]);
   });
 });
+
+// ---- M4UX : actions quotidiennes calculées depuis SQLite ------------------------------
+const { dailyDashboard } = require('../src/lib/dailyActions');
+const opsNow = '2026-12-16T09:00:00.000Z';
+const opsToday = '2026-12-16';
+const actionIds = (board) => [...board.attention, ...board.todayActions].map((action) => action.id).sort();
+
+test('M4UX : une tâche disparaît seulement après l’enregistrement réel de l’opération', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lotOn('t1', '2026-12-09', 30), lotOn('t2', '2026-11-25', 20)]);
+    let board = dailyDashboard(await readProductionData(store), opsToday);
+    assert.deepEqual(board.todayActions.map((action) => action.id), ['t2:hatch', 't1:mirage1']);
+    // Rien n’est supposé fait : la mise en éclosoir et les mirages de t2 restent à vérifier.
+    assert.deepEqual(board.attention.map((action) => action.id).sort(), ['t2:missing_mirage1', 't2:missing_mirage2', 't2:missing_transfer']);
+    await store.tracking.change('t1', { kind: 'assessment', value: { stage: 'mirage1', qualifyingCount: 27, occurredAt: opsToday, note: null } }, 't1-m1', opsNow);
+    board = dailyDashboard(await readProductionData(store), opsToday);
+    assert.ok(!actionIds(board).includes('t1:mirage1'));
+    assert.equal(board.byWave.get('t1').steps[0].status, 'recorded');
+    // Un premier relevé d’éclosion ne termine pas l’éclosion : la surveillance reste.
+    await store.hatching.change('t2', freshHatch(6, opsToday), 't2-h', opsNow);
+    board = dailyDashboard(await readProductionData(store), opsToday);
+    assert.ok(board.todayActions.some((action) => action.id === 't2:hatch'));
+    // La clôture (bilan incomplet explicitement confirmé) retire toutes les tâches de t2.
+    const current = await store.hatching.load('t2');
+    await store.hatching.change('t2', closeLot(current, null, { allowIncomplete: true, actualEnd: opsToday }), 't2-c', opsNow);
+    board = dailyDashboard(await readProductionData(store), opsToday);
+    assert.deepEqual(actionIds(board).filter((id) => id.startsWith('t2')), []);
+    assert.equal(board.byWave.get('t2').state, 'closed');
+    assert.equal(board.open, 1);
+  });
+});
+
+test('M4UX : restauration remplaçant les données, tâches recalculées et vagues disparues oubliées', async (t) => {
+  const f = fixture(t);
+  const open = f.runtime();
+  let file;
+  await open(async (store) => {
+    await writeHistory(store, [lotOn('r1', '2026-12-09', 30)]);
+    file = deserializeBackup(serializeBackup(toBackupData(await readSnapshot(store)), '1.4.3', later));
+    await writeHistory(store, [lotOn('n1', '2026-12-09', 12), lotOn('n2', '2026-12-09', 8)]);
+    const before = dailyDashboard(await readProductionData(store), opsToday);
+    assert.deepEqual(actionIds(before), ['n1:mirage1', 'n2:mirage1']);
+    const current = await readSnapshot(store);
+    await restoreConfirmedData(store, prepareRestore(file, current), current, async () => {});
+    const after = dailyDashboard(await readProductionData(store), opsToday);
+    assert.deepEqual(actionIds(after), ['r1:mirage1']);
+    assert.deepEqual([...after.byWave.keys()], ['r1']);
+    assert.equal(after.byWave.get('n1'), undefined);
+  });
+});
+
+// ---- M4UXR : données partagées relues en une seule lecture ------------------------------
+const { readDailyActions } = require('../src/lib/dailyActionsService');
+const { filterWaves: filterForSearch, DEFAULT_FILTER: allWaves } = require('../src/lib/waveFilters');
+
+test('M4UXR : quantité modifiée de 100 à 120, historique, recherche et tâches relus ensemble', async (t) => {
+  const f = fixture(t);
+  const texts = new Map();
+  const find = (history, query) => filterForSearch(history, { ...allWaves, status: 'all', query }, undefined, texts).map((w) => w.id);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lotOn('q1', '2026-12-09', 100)]);
+    // Même lecture groupée que l’appli : historique partagé et tâches du jour.
+    let loaded = await readDailyActions(store, opsToday);
+    assert.equal(loaded.history[0].initialEggCount, 100);
+    assert.deepEqual(find(loaded.history, '100'), ['q1']);
+    await store.tracking.change('q1', { kind: 'quantity', count: 120 }, 'q1-qty', opsNow);
+    loaded = await readDailyActions(store, opsToday);
+    assert.equal(loaded.history[0].initialEggCount, 120);
+    assert.deepEqual([find(loaded.history, '120'), find(loaded.history, '100')], [['q1'], []]);
+    assert.deepEqual(loaded.board.todayActions.map((action) => action.id), ['q1:mirage1']);
+    assert.equal(loaded.board.byWave.get('q1').state, 'incubating');
+  });
+});
+
+test('M4UXR : restauration avec le même identifiant et d’autres données, recherche à jour', async (t) => {
+  const f = fixture(t);
+  const texts = new Map();
+  const find = (history, query) => filterForSearch(history, { ...allWaves, status: 'all', query }, undefined, texts).map((w) => w.id);
+  await f.runtime()(async (store) => {
+    await writeHistory(store, [lotOn('same', '2026-12-09', 48)]);
+    const file = deserializeBackup(serializeBackup(toBackupData(await readSnapshot(store)), '1.4.3', later));
+    // Données actuelles différentes sous le même identifiant (la quantité passe par le suivi).
+    await writeHistory(store, [lotOn('same', '2026-11-02', 300, 'caille-japonaise')]);
+    await store.tracking.change('same', { kind: 'quantity', count: 300 }, 'same-qty', opsNow);
+    let loaded = await readDailyActions(store, opsToday);
+    assert.deepEqual([find(loaded.history, '300'), find(loaded.history, 'caille'), find(loaded.history, '48')], [['same'], ['same'], []]);
+    const current = await readSnapshot(store);
+    await restoreConfirmedData(store, prepareRestore(file, current), current, async () => {});
+    loaded = await readDailyActions(store, opsToday);
+    assert.deepEqual([find(loaded.history, '48'), find(loaded.history, 'poule'), find(loaded.history, '300'), find(loaded.history, 'caille')], [['same'], ['same'], [], []]);
+    assert.deepEqual(loaded.board.todayActions.map((action) => action.id), ['same:mirage1']);
+  });
+});

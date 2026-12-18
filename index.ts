@@ -1,9 +1,4 @@
-import './src/lib/sync'; // définit la tâche de fond de suivi de synchro
-import { registerRootComponent } from 'expo';
-
-import App from './App';
-
-// registerRootComponent calls AppRegistry.registerComponent('main', () => App);
-// It also ensures that whether you load the app in Expo Go or in a native build,
-// the environment is set up appropriately
-registerRootComponent(App);
+// Tâche de fond de suivi de synchro : définie avant le chargement des écrans.
+import './src/lib/sync';
+// Expo Router charge ensuite src/app/_layout.tsx (à importer en dernier).
+import 'expo-router/entry';

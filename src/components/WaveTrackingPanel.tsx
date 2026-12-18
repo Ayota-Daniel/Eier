@@ -32,9 +32,13 @@ const displayTime = (iso: string) => {
   return `${formatDay(dayFromDate(d))} à ${formatTime(d.getHours() * 60 + d.getMinutes())}`;
 };
 
-export function WaveTrackingPanel({ wave, today, onAssessmentsChange, cycle, onSaved }: {
+export function WaveTrackingPanel({ wave, today, onAssessmentsChange, cycle, onSaved, focus, onFocusLayout }: {
   wave: Wave; today: Day; onAssessmentsChange: (assessments: Assessment[] | null) => void;
   cycle: HatchCycle | null; onSaved: () => void;
+  /** Ouvre directement l’éditeur d’un mirage (tâche du jour), une seule fois et sans écraser un brouillon. */
+  focus?: AssessmentStage | null;
+  /** Position verticale du bloc visé, dans le panneau, pour y faire défiler la page. */
+  onFocusLayout?: (y: number) => void;
 }) {
   const physicalTransfer = cycle?.transfer?.mode === 'physical';
   const s = useStyles();
@@ -52,16 +56,25 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange, cycle, onS
   const [historyOpen, setHistoryOpen] = useDraft(`${wave.id}/tracking/history`, false);
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
+  const pendingFocus = useRef(focus ?? null);
+  const initialEditor = useRef(editor);
 
   useEffect(() => {
     let active = true;
     loadTracking(wave.id).then((value) => {
-      if (active) setData(value);
+      if (!active) return;
+      setData(value);
+      // Tâche ouverte depuis l’accueil : l’éditeur du mirage s’ouvre, sauf saisie déjà en cours.
+      const stage = pendingFocus.current;
+      pendingFocus.current = null;
+      if (stage && !wave.closed && !initialEditor.current) {
+        storeEditor({ kind: 'assessment', stage, entry: value.assessments.find((item) => item.stage === stage) });
+      }
     }).catch(() => {
       if (active) setError(true);
     });
     return () => { active = false; };
-  }, [wave.id, reload]);
+  }, [wave.id, wave.closed, reload, storeEditor]);
 
   useEffect(() => {
     onAssessmentsChange(data?.assessments ?? null);
@@ -152,7 +165,7 @@ export function WaveTrackingPanel({ wave, today, onAssessmentsChange, cycle, onS
             const countLabel = index === 0 ? 'Fécondés' : 'Bien développés';
             // Le caractère définitif vient de l’indicateur métier, incertitudes chronologiques héritées comprises.
             const rate = indicators && mirageRateText(indicators.indicators[index === 0 ? 'fertility' : 'development'], stage, indicators.biology.undetermined);
-            return <View style={s.block} key={stage}>
+            return <View style={s.block} key={stage} onLayout={focus === stage && onFocusLayout ? (e) => onFocusLayout(e.nativeEvent.layout.y) : undefined}>
               <Text style={s.label}>{label} · {scheduled.stage.span}</Text>
               <Text style={s.hint}>Prévu à partir du {formatDay(scheduled.day)}</Text>
               <Text style={s.text}>Disponibles · {countText(row.available, 'Inconnu')}</Text>
