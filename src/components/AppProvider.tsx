@@ -33,7 +33,8 @@ import type { ReminderStatus } from '../lib/reminderPlan';
 import { clearDrafts } from '../lib/drafts';
 import { shortName, speciesForWave, type Species } from '../lib/species';
 import type { DailyDashboard } from '../lib/dailyActions';
-import { loadDailyActions } from '../lib/dailyActionsService';
+import { loadDailyActions, type StockAttention } from '../lib/dailyActionsService';
+import { loadWaveStock } from '../lib/stockService';
 import { dataStatus } from '../lib/dataState';
 import { useDialog } from './AppDialog';
 import { SettingsSheet } from './SettingsSheet';
@@ -58,6 +59,8 @@ type AppValue = {
   dashboardError: string | null;
   /** Nouvelle tentative de lecture après une erreur. */
   retryDashboard: () => void;
+  /** Rapprochements de stock à faire (M5), lus avec les actions du jour ; même statut que `dashboard`. */
+  stockAttention: StockAttention | null;
   /** Augmente à chaque changement des données : les écrans dépendants se rechargent. */
   revision: number;
   /** À appeler après une saisie de suivi ou d’éclosion : historique et tâches sont relus ensemble. */
@@ -119,7 +122,7 @@ export function AppProvider({ children, onRestored }: { children: ReactNode; onR
   const [appActive, setAppActive] = useState(true);
   const [today, setToday] = useState<Day>(() => dayFromDate(new Date()));
   const [revision, setRevision] = useState(0);
-  const [loaded, setLoaded] = useState<{ board: DailyDashboard; revision: number; day: string } | null>(null);
+  const [loaded, setLoaded] = useState<{ board: DailyDashboard; stock: StockAttention; revision: number; day: string } | null>(null);
   const [failure, setFailure] = useState<{ message: string; revision: number; day: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const todayKey = dayKey(today).padStart(10, '0');
@@ -156,7 +159,7 @@ export function AppProvider({ children, onRestored }: { children: ReactNode; onR
     loadDailyActions(todayKey).then((result) => {
       if (!live) return;
       setHistory(result.history);
-      setLoaded({ board: result.board, revision, day: todayKey });
+      setLoaded({ board: result.board, stock: result.stock, revision, day: todayKey });
       setFailure(null);
     }).catch((error: unknown) => {
       // Erreur visible sur l’accueil, avec nouvelle tentative : jamais d’anciennes tâches présentées comme actuelles.
@@ -165,6 +168,7 @@ export function AppProvider({ children, onRestored }: { children: ReactNode; onR
     return () => { live = false; };
   }, [initialized, revision, todayKey, attempt]);
   const dashboard = loaded?.board ?? null;
+  const stockAttention = loaded?.stock ?? null;
   const dashboardStatus = dataStatus(loaded, failure, { revision, day: todayKey });
   const dashboardError = dashboardStatus === 'error' ? failure!.message : null;
   const retryDashboard = useCallback(() => {
@@ -426,6 +430,20 @@ export function AppProvider({ children, onRestored }: { children: ReactNode; onR
 
   // ---- Suppression ----------------------------------------------------------------
   const removeWave = useCallback(async (w: Wave) => {
+    // M5 : une vague liée à un lot du stock n’est pas supprimable (le journal serait perdu).
+    // Vérifié avant toute confirmation et avant de toucher à l’agenda.
+    try {
+      if ((await loadWaveStock(w.id)).lot) {
+        await showDialog({
+          title: 'Vague liée au stock', variant: 'warning',
+          message: 'Cette vague est liée à un lot de poussins du stock. Elle ne peut pas être supprimée, car l’historique du lot (entrées, ventes, décès) serait perdu. Le lot reste consultable et peut être archivé une fois épuisé.',
+        });
+        return false;
+      }
+    } catch (error) {
+      showStorageError(error);
+      return false;
+    }
     const inCal = w.destination === 'calendar' && w.events.length > 0 && w.sync !== 'missing';
     const choice = await showDialog({
       title: `Supprimer le lot du ${formatDay(w.j0)} ?`, variant: 'destructive',
@@ -445,6 +463,7 @@ export function AppProvider({ children, onRestored }: { children: ReactNode; onR
         const current = await readHistory(store);
         const wave = current.find((x) => x.id === w.id);
         if (!wave) return { history: current, status: 'ok' } as const;
+        if ((await store.stock?.waveStock(w.id))?.lot) throw new Error('Cette vague est liée à un lot de poussins du stock. Elle ne peut pas être supprimée.');
         if (choice === 'delete' && inCal) await deleteEvents(wave.events.map((e) => e.eventId));
         const remaining = await writeHistory(store, current.filter((x) => x.id !== w.id));
         return rearmRemindersIn(store, remaining, false);
@@ -478,10 +497,10 @@ export function AppProvider({ children, onRestored }: { children: ReactNode; onR
   const editReminder = useCallback((wave: Wave) => setTimeEdit({ waveId: wave.id, minutes: waveReminderMinutes(wave) }), []);
 
   const value = useMemo<AppValue>(() => ({
-    initialized, history, today, dashboard, dashboardStatus, dashboardError, retryDashboard, revision, dataChanged, applyReminderResult,
+    initialized, history, today, dashboard, dashboardStatus, dashboardError, retryDashboard, stockAttention, revision, dataChanged, applyReminderResult,
     openSettings, editReminder, exportWaves, removeWave, createWave, destination: dest, destinationLabel, destinationIsGoogle, whereLabel, notificationsOn: notifOk,
     enableNotifications, defaultReminderMinutes: defaultMin, forceStopAt, dismissForceStop, showStorageError,
-  }), [initialized, history, today, dashboard, dashboardStatus, dashboardError, retryDashboard, revision, dataChanged, applyReminderResult, openSettings, editReminder, exportWaves,
+  }), [initialized, history, today, dashboard, dashboardStatus, dashboardError, retryDashboard, stockAttention, revision, dataChanged, applyReminderResult, openSettings, editReminder, exportWaves,
     removeWave, createWave, dest, destinationLabel, destinationIsGoogle, whereLabel, notifOk, enableNotifications, defaultMin,
     forceStopAt, dismissForceStop, showStorageError]);
 

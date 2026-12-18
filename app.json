@@ -14,7 +14,7 @@
     },
     "android": {
       "package": "app.eier.incubation",
-      "versionCode": 20,
+      "versionCode": 21,
       "adaptiveIcon": {
         "backgroundColor": "#F3D9B8",
         "foregroundImage": "./assets/android-icon-foreground.png",

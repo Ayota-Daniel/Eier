@@ -206,6 +206,17 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
     if (plan.link) await saveLink(db, plan.link);
   }
 
+  /** Quantité théorique d’un lot ou d’une espèce en fin de journée `day` (inventaire). */
+  async function theoretical(speciesId: string, lotId: string | null, day: string) {
+    const lots = lotId ? [await findLot(db, lotId)] : await db.getAllAsync<StockLot>(`${LOT} WHERE species_id = ? ORDER BY origin_date, id`, speciesId);
+    const rows = await db.getAllAsync<{ lotId: string; atDay: number; current: number }>(`SELECT lot_id AS lotId,
+      sum(CASE WHEN effective_date <= ? THEN direction * quantity ELSE 0 END) AS atDay, sum(direction * quantity) AS current
+      FROM stock_movements WHERE lot_id IN (SELECT id FROM stock_lots WHERE species_id = ?) GROUP BY lot_id`, day, speciesId);
+    const byLot = new Map(rows.map((row) => [row.lotId, row]));
+    const list = lots.map((lot) => ({ lot, atDay: byLot.get(lot.id)?.atDay ?? 0, current: byLot.get(lot.id)?.current ?? 0 }));
+    return { lots: list, total: list.reduce((sum, item) => sum + item.atDay, 0), meta: await readMeta(db) };
+  }
+
   return {
     read: () => readStock(db),
     readMeta: () => readMeta(db),
@@ -223,6 +234,22 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
     },
 
     alerts: () => readAlerts(db),
+
+    /** Inventaire d’espèce dont l’écart reste à répartir, avec les lots de l’espèce. */
+    async inventory(id: string) {
+      const inventory = await db.getFirstAsync<StockInventory>(`${INVENTORY} WHERE id = ?`, id);
+      if (!inventory) throw new StockError('Cet inventaire n’existe plus.');
+      const done = await db.getAllAsync<StockMovement>(`${MOVEMENT} WHERE inventory_id = ?`, id);
+      const context = await theoretical(inventory.speciesId, null, inventory.countedOn);
+      return { inventory, remaining: inventoryRemaining(inventory, done), lots: context.lots };
+    },
+
+    async movement(id: string) {
+      const movement = await db.getFirstAsync<StockMovement>(`${MOVEMENT} WHERE id = ?`, id);
+      if (!movement) throw new StockError('Ce mouvement n’existe plus.');
+      const corrected = !!(await db.getFirstAsync('SELECT 1 FROM stock_movements WHERE corrects_id = ?', id));
+      return { movement, lot: await findLot(db, movement.lotId), corrected, meta: await readMeta(db) };
+    },
 
     async lot(lotId: string) {
       const lot = await findLot(db, lotId);
@@ -267,11 +294,13 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
 
     /** Mouvements d’une période, pour les statistiques du stock (agrégés en SQL). */
     async flows(range: { from: string | null; to: string | null }) {
-      const where: string[] = [];
+      // Flux : une écriture annulée par une correction et cette correction s’annulent ; elles
+      // sont exclues des flux (le solde, lui, compte tous les mouvements).
+      const where: string[] = ["m.type <> 'correction'", 'NOT EXISTS(SELECT 1 FROM stock_movements c WHERE c.corrects_id = m.id)'];
       const params: string[] = [];
       if (range.from) { where.push('m.effective_date >= ?'); params.push(range.from); }
       if (range.to) { where.push('m.effective_date <= ?'); params.push(range.to); }
-      const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      const clause = `WHERE ${where.join(' AND ')}`;
       const [byType, balances] = await Promise.all([
         db.getAllAsync<{ speciesId: string; type: StockMovement['type']; direction: 1 | -1; quantity: number; count: number }>(`SELECT l.species_id AS speciesId, m.type,
           m.direction, sum(m.quantity) AS quantity, count(*) AS count FROM stock_movements m JOIN stock_lots l ON l.id = m.lot_id ${clause}
@@ -283,6 +312,24 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
           FROM stock_movements m JOIN stock_lots l ON l.id = m.lot_id GROUP BY l.species_id`, range.to, range.to, range.from, range.from),
       ]);
       return { byType, balances };
+    },
+
+    theoretical,
+
+    /** Vagues proposées au rattachement lors de l’initialisation, et production antérieure concernée. */
+    async setupContext() {
+      const waves = await db.getAllAsync<{ id: string; speciesId: string; j0: string; closures: number; snapshot: string | null; closed: number }>(`SELECT w.id,
+        w.species_id AS speciesId, w.j0, (SELECT count(*) FROM wave_closures c WHERE c.wave_id = w.id) AS closures,
+        (SELECT c.snapshot FROM wave_closures c WHERE c.wave_id = w.id AND c.reopened_at IS NULL) AS snapshot,
+        EXISTS(SELECT 1 FROM wave_closures c WHERE c.wave_id = w.id AND c.reopened_at IS NULL) AS closed
+        FROM incubation_waves w ORDER BY w.j0 DESC, w.id`);
+      return {
+        meta: await readMeta(db),
+        waves: waves.map((wave) => ({
+          id: wave.id, speciesId: wave.speciesId, j0: wave.j0, closed: !!wave.closed, everClosed: wave.closures > 0,
+          alive: wave.snapshot ? (JSON.parse(wave.snapshot) as { alive: number | null }).alive : null,
+        })),
+      };
     },
 
     initialize: (lots: OpeningLotInput[], confirmZero: boolean, now = new Date()) => write(async (today) => {

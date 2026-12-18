@@ -5,6 +5,8 @@ import type { KeyValueStore } from './persistenceCore';
 import { recetteDelay, recetteFault } from './recetteFaults';
 import { trackingToday } from './tracking';
 
+export type StockAttention = { pending: number; decisions: number; inventories: number };
+
 /**
  * Lit vagues, suivi et éclosions dans une seule opération de stockage (sans écriture), puis
  * calcule les actions du jour. Les vagues lues servent aussi d’historique partagé : une seule
@@ -16,7 +18,15 @@ export async function readDailyActions(store: KeyValueStore, today: string) {
   const data = await readProductionData(store);
   const read = Date.now();
   const board = dailyDashboard(data, today);
-  return { board, history: data.waves, readMs: read - started, computeMs: Date.now() - read, waves: data.waves.length };
+  // M5 : interventions de stock (rapprochements), dans la même opération de stockage et
+  // séparées des tâches d’incubation. Aucun rappel de stock n’est créé.
+  const alerts = (await store.stock?.alerts()) ?? [];
+  const stock = {
+    pending: alerts.filter((alert) => alert.kind === 'pending').length,
+    decisions: alerts.filter((alert) => alert.kind === 'decision').length,
+    inventories: alerts.filter((alert) => alert.kind === 'inventory').length,
+  };
+  return { board, stock, history: data.waves, readMs: read - started, computeMs: Date.now() - read, waves: data.waves.length };
 }
 
 export async function loadDailyActions(today: string = trackingToday()) {
