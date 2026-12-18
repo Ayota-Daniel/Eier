@@ -15,7 +15,8 @@ import { dayKey } from '../lib/stages';
 import type { Wave } from '../lib/storage';
 import { createLayoutCache } from '../lib/waveList';
 import {
-  DEFAULT_FILTER, filterWaves, isDefaultFilter, periodBounds, speciesInHistory, yearIndex, type PeriodFilter, type StatusFilter, type WaveFilter,
+  DEFAULT_FILTER, filterWaves, isDefaultFilter, periodBounds, pruneSearchCache, speciesInHistory, yearIndex,
+  type PeriodFilter, type SearchCache, type StatusFilter, type WaveFilter,
 } from '../lib/waveFilters';
 import { themedStyles, useTheme } from '../theme';
 import { useApp } from './AppProvider';
@@ -55,13 +56,17 @@ export function WavesScreen() {
   const [showTop, setShowTop] = useState(false);
   const listRef = useRef<FlatList<Wave>>(null);
   const [layouts] = useState(createLayoutCache);
-  const [texts] = useState(() => new Map<string, string>());
+  const [texts] = useState<SearchCache>(() => new Map());
   const restored = useRef(false);
   const todayIso = dayKey(app.today);
   const board = app.dashboard;
 
   const attention = useMemo(() => new Set(board ? [...board.attention, ...board.todayActions].map((action) => action.waveId) : []), [board]);
-  const list = useMemo(() => filterWaves(app.history, filter, attention, texts), [app.history, filter, attention, texts]);
+  const list = useMemo(() => {
+    // Historique relu (modification, suppression, restauration) : les vagues disparues quittent le cache.
+    pruneSearchCache(texts, app.history);
+    return filterWaves(app.history, filter, attention, texts);
+  }, [app.history, filter, attention, texts]);
   const years = useMemo(() => yearIndex(list), [list]);
   const species = useMemo(() => speciesInHistory(app.history), [app.history]);
   const active = (filter.speciesId ? 1 : 0) + (filter.period.kind !== 'all' ? 1 : 0) + (filter.attention ? 1 : 0) + (filter.sort === 'asc' ? 1 : 0);

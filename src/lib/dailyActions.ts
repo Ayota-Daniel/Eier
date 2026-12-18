@@ -11,7 +11,7 @@ import type { ProductionData } from './analytics';
 import { speciesForWave, type StageKey } from './species';
 import { addDays, dayKey, type Day } from './stages';
 import type { Wave } from './storage';
-import { summarizeTracking, type Tracking } from './tracking';
+import { summarizeTracking, trackingToday, type Tracking } from './tracking';
 
 /**
  * État d’une étape du calendrier d’une vague :
@@ -49,8 +49,11 @@ export type DailyAction = {
   status: StepStatus;
   from: string | null;
   to: string | null;
-  /** Raison d’une étape manquée, pour l’explication affichée. */
-  reason: 'hatched' | 'transferred' | 'mirage2' | 'window' | null;
+  /**
+   * Raison d’une étape manquée, pour l’explication affichée ; pour un bilan de clôture,
+   * `reopened` indique que la priorité repart de la réouverture.
+   */
+  reason: 'hatched' | 'transferred' | 'mirage2' | 'window' | 'reopened' | null;
   target: { section: WaveSection; focus: ActionFocus };
 };
 
@@ -58,6 +61,8 @@ export type WaveOps = {
   waveId: string;
   state: 'incubating' | 'hatching' | 'to_close' | 'closed';
   reopened: boolean;
+  /** Date locale de la dernière réouverture (vague rouverte non reclôturée), sinon null. */
+  reopenedOn: string | null;
   steps: WaveStep[];
   /** Prochaine étape pertinente, ou null (vague clôturée ou toutes étapes renseignées). */
   next: WaveStep | null;
@@ -82,9 +87,11 @@ export type DailyDashboard = {
 
 const STEP_KEYS: StageKey[] = ['mirage1', 'mirage2', 'eclosoir', 'eclosion'];
 /**
- * Jours après la fin de la fenêtre d’éclosion pendant lesquels une clôture manquante reste
- * urgente. Au-delà, c’est un cas historique : il passe en simple vérification pour ne pas
- * surcharger l’accueil avec d’anciennes vagues jamais clôturées.
+ * Jours pendant lesquels un bilan de clôture manquant reste prioritaire, comptés depuis la
+ * fin de la fenêtre d’éclosion ou depuis la dernière réouverture si elle est plus récente
+ * (J+7 inclus : encore prioritaire ; J+8 : vérification historique). Ce délai ne règle que
+ * la priorité d’affichage : la tâche n’est jamais supprimée, la vague jamais clôturée
+ * automatiquement et aucun résultat n’est inventé.
  */
 export const CLOSE_GRACE_DAYS = 7;
 const iso = (d: Day) => dayKey(d).padStart(10, '0');
@@ -107,6 +114,12 @@ export function waveOperations(wave: Wave, tracking: Tracking, cycle: HatchCycle
   }])) as Record<StageKey, { from: string; to: string }>;
   const closure = activeClosure(cycle);
   const reopened = !closure && cycle.closures.length > 0;
+  const reopenedOn = reopened
+    ? cycle.closures.reduce<string | null>((last, entry) => {
+      const on = entry.reopenedAt ? trackingToday(new Date(entry.reopenedAt)) : null;
+      return on && (!last || on > last) ? on : last;
+    }, null)
+    : null;
   const firstHatch = firstHatchDate(cycle.events);
   const transfer = cycle.transfer;
   const assessed = (stage: 'mirage1' | 'mirage2') => tracking.assessments.some((entry) => entry.stage === stage);
@@ -173,12 +186,18 @@ export function waveOperations(wave: Wave, tracking: Tracking, cycle: HatchCycle
       else if (step.status === 'missed') add(`missing_${kind}` as ActionKind, step, 'attention', 'info', target, reasons.get(step.key) ?? null);
     }
     const hatch = steps[3];
+    // Bilan de clôture : prioritaire jusqu’à J+7 après la fin de la fenêtre d’éclosion, ou
+    // après la dernière réouverture si elle est plus récente ; au-delà, vérification historique.
+    const graceFrom = reopenedOn && reopenedOn > hatch.to ? reopenedOn : hatch.to;
+    const stale = today > graceFrom && daysFrom(graceFrom, today) > CLOSE_GRACE_DAYS;
+    const closeReason: DailyAction['reason'] = graceFrom === reopenedOn ? 'reopened' : null;
     if (summary.state === 'to_close') {
-      add('close', hatch, 'today', 'normal', { section: 'hatching', focus: 'close' });
+      // Tous les œufs sont comptés : confirmer le bilan.
+      if (stale) add('close', hatch, 'attention', 'info', { section: 'hatching', focus: 'close' }, closeReason);
+      else add('close', hatch, 'today', 'normal', { section: 'hatching', focus: 'close' }, closeReason);
     } else if (today > hatch.to) {
       // Fenêtre d’éclosion terminée sans clôture : enregistrer les éclosions ou confirmer zéro à la clôture.
-      const stale = daysFrom(hatch.to, today) > CLOSE_GRACE_DAYS;
-      add('close', hatch, 'attention', stale ? 'info' : 'urgent', { section: 'hatching', focus: firstHatch ? 'close' : 'hatch' });
+      add('close', hatch, 'attention', stale ? 'info' : 'urgent', { section: 'hatching', focus: firstHatch ? 'close' : 'hatch' }, closeReason);
     } else if (hatch.status === 'today' || hatch.status === 'window' || hatch.status === 'in_progress') {
       add('hatch', hatch, 'today', 'normal', { section: 'hatching', focus: 'hatch' });
     }
@@ -192,7 +211,7 @@ export function waveOperations(wave: Wave, tracking: Tracking, cycle: HatchCycle
   const day = daysFrom(wave.key, today);
   const length = daysFrom(wave.key, windows.eclosion.to) || 1;
   return {
-    waveId: wave.id, state: summary.state, reopened, steps, next, actions, day,
+    waveId: wave.id, state: summary.state, reopened, reopenedOn, steps, next, actions, day,
     progress: closure ? 1 : Math.max(0, Math.min(1, day / length)),
   };
 }

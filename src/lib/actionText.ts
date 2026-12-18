@@ -55,14 +55,16 @@ export function actionDetail(action: DailyAction, today: string): string {
       return action.status === 'in_progress' ? 'Enregistrez les nouvelles éclosions · la vague n’est pas clôturée'
         : window ? `Fenêtre d’éclosion jusqu’au ${day(action.to!)} · enregistrez chaque relevé` : 'Éclosion prévue aujourd’hui · enregistrez chaque relevé';
     case 'close':
+      if (action.reason === 'reopened' && action.tone !== 'info') return 'Vague rouverte pour correction · confirmez à nouveau le bilan';
       if (action.section === 'today') return 'Tous les œufs sont comptés · vérifiez puis confirmez le bilan';
+      if (action.tone === 'info') return `Fenêtre terminée le ${day(action.to!)} · bilan jamais confirmé, rien n’a été clôturé automatiquement`;
       return action.target.focus === 'hatch'
         ? `Fenêtre terminée le ${day(action.to!)} · enregistrez les éclosions ou confirmez zéro à la clôture`
         : `Fenêtre terminée le ${day(action.to!)} · des œufs restent à classer au bilan`;
     case 'missing_mirage1':
     case 'missing_mirage2':
     case 'missing_transfer': {
-      const why = { hatched: 'Les éclosions ont commencé', transferred: 'La mise en éclosoir est faite', mirage2: 'Le Mirage 2 est enregistré', window: 'La période est passée' }[action.reason ?? 'window'];
+      const why = { hatched: 'Les éclosions ont commencé', transferred: 'La mise en éclosoir est faite', mirage2: 'Le Mirage 2 est enregistré', window: 'La période est passée' }[action.reason === null || action.reason === 'reopened' ? 'window' : action.reason];
       return `${why} · saisissez le résultat réel s’il est connu`;
     }
     case 'chronology': return 'Une date du suivi contredit les éclosions ou la mise en incubation';

@@ -34,6 +34,7 @@ import { clearDrafts } from '../lib/drafts';
 import { shortName, speciesForWave, type Species } from '../lib/species';
 import type { DailyDashboard } from '../lib/dailyActions';
 import { loadDailyActions } from '../lib/dailyActionsService';
+import { dataStatus } from '../lib/dataState';
 import { useDialog } from './AppDialog';
 import { SettingsSheet } from './SettingsSheet';
 import { useTheme } from '../theme';
@@ -46,11 +47,20 @@ type AppValue = {
   history: Wave[];
   /** Jour local courant : suit le changement de date et le retour au premier plan. */
   today: Day;
-  /** Actions quotidiennes calculées sur tout l’historique (lecture SQLite groupée). */
+  /**
+   * Dernières actions quotidiennes calculées (lecture SQLite groupée). Elles peuvent dater
+   * d’avant la dernière modification : seul `dashboardStatus === 'ready'` garantit qu’elles
+   * correspondent aux données et au jour actuels.
+   */
   dashboard: DailyDashboard | null;
+  /** loading : calcul en cours (premier chargement, modification, restauration, changement de date). */
+  dashboardStatus: 'loading' | 'ready' | 'error';
+  dashboardError: string | null;
+  /** Nouvelle tentative de lecture après une erreur. */
+  retryDashboard: () => void;
   /** Augmente à chaque changement des données : les écrans dépendants se rechargent. */
   revision: number;
-  /** À appeler après une saisie de suivi ou d’éclosion. */
+  /** À appeler après une saisie de suivi ou d’éclosion : historique et tâches sont relus ensemble. */
   dataChanged: () => void;
   applyReminderResult: (result: ReminderResult) => void;
   openSettings: () => void;
@@ -109,14 +119,21 @@ export function AppProvider({ children, onRestored }: { children: ReactNode; onR
   const [appActive, setAppActive] = useState(true);
   const [today, setToday] = useState<Day>(() => dayFromDate(new Date()));
   const [revision, setRevision] = useState(0);
-  const [dashboard, setDashboard] = useState<DailyDashboard | null>(null);
-  const todayKey = dayKey(today);
+  const [loaded, setLoaded] = useState<{ board: DailyDashboard; revision: number; day: string } | null>(null);
+  const [failure, setFailure] = useState<{ message: string; revision: number; day: string } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const todayKey = dayKey(today).padStart(10, '0');
 
-  const applyReminderResult = useCallback((result: ReminderResult) => {
-    setHistory(result.history);
-    setReminderStatus(result.status);
-  }, []);
   const dataChanged = useCallback(() => setRevision((value) => value + 1), []);
+  /** Historique remplacé par une écriture : les tâches et les écrans dépendants sont relus. */
+  const replaceHistory = useCallback((list: Wave[]) => {
+    setHistory(list);
+    dataChanged();
+  }, [dataChanged]);
+  const applyReminderResult = useCallback((result: ReminderResult) => {
+    replaceHistory(result.history);
+    setReminderStatus(result.status);
+  }, [replaceHistory]);
   const refreshToday = useCallback(() => {
     const now = dayFromDate(new Date());
     setToday((current) => (dayKey(current) === dayKey(now) ? current : now));
@@ -129,15 +146,31 @@ export function AppProvider({ children, onRestored }: { children: ReactNode; onR
     return () => clearTimeout(t);
   }, [C.bg, mode]);
 
-  // ---- Actions quotidiennes : recalculées après chaque changement de données ou de date ----
+  // ---- Historique et actions quotidiennes : une seule lecture groupée par changement ----
+  // Chaque modification (saisie, quantité, clôture, réouverture, suppression, restauration,
+  // synchro) ou changement de date relit vagues, suivi et éclosions ensemble : cartes,
+  // recherche, en-têtes et tâches partagent ainsi les mêmes données, sans redémarrage.
   useEffect(() => {
     if (!initialized) return;
     let live = true;
-    loadDailyActions().then((result) => {
-      if (live) setDashboard(result.board);
-    }).catch(() => { /* L’accueil propose de réessayer : les données restent intactes. */ });
+    loadDailyActions(todayKey).then((result) => {
+      if (!live) return;
+      setHistory(result.history);
+      setLoaded({ board: result.board, revision, day: todayKey });
+      setFailure(null);
+    }).catch((error: unknown) => {
+      // Erreur visible sur l’accueil, avec nouvelle tentative : jamais d’anciennes tâches présentées comme actuelles.
+      if (live) setFailure({ message: error instanceof Error ? error.message : 'Lecture des données impossible.', revision, day: todayKey });
+    });
     return () => { live = false; };
-  }, [initialized, history, revision, todayKey]);
+  }, [initialized, revision, todayKey, attempt]);
+  const dashboard = loaded?.board ?? null;
+  const dashboardStatus = dataStatus(loaded, failure, { revision, day: todayKey });
+  const dashboardError = dashboardStatus === 'error' ? failure!.message : null;
+  const retryDashboard = useCallback(() => {
+    setFailure(null);
+    setAttempt((n) => n + 1);
+  }, []);
 
   // Changement de date locale pendant que l’appli reste ouverte.
   useEffect(() => {
@@ -222,12 +255,11 @@ export function AppProvider({ children, onRestored }: { children: ReactNode; onR
         }
         await syncCalendarReminders(granted);
         applyReminderResult(await rearmReminders());
-        setHistory((await checkPendingSyncs()).history);
-        dataChanged();
+        replaceHistory((await checkPendingSyncs()).history);
       })().catch(showStorageError);
     });
     return () => sub.remove();
-  }, [applyReminderResult, dataChanged, initialized, refreshCalendars, refreshToday, showStorageError]);
+  }, [applyReminderResult, replaceHistory, initialized, refreshCalendars, refreshToday, showStorageError]);
 
   const pendingCount = history.filter((w) => w.sync === 'pending').length;
   useEffect(() => {
@@ -235,13 +267,13 @@ export function AppProvider({ children, onRestored }: { children: ReactNode; onR
     const t = setInterval(() => {
       checkPendingSyncs().then((r) => {
         if (r.changed) {
-          setHistory(r.history);
+          replaceHistory(r.history);
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         }
       }).catch(() => { /* Un nouvel essai aura lieu au prochain cycle. */ });
     }, 5000);
     return () => clearInterval(t);
-  }, [appActive, initialized, pendingCount]);
+  }, [appActive, initialized, pendingCount, replaceHistory]);
 
   // ---- Réglages -----------------------------------------------------------------
   const openPhoneSettings = useCallback(async (what: string) => {
@@ -294,11 +326,11 @@ export function AppProvider({ children, onRestored }: { children: ReactNode; onR
       await shareIcs(waves.map((w) => ({ j0: w.j0, species: speciesForWave(w), reminderMinutes: waveReminderMinutes(w) })));
       const ids = new Set(waves.map((w) => w.id));
       const now = new Date().toISOString();
-      setHistory(await updateWaves((w) => (ids.has(w.id) ? { ...w, exportedAt: now } : w)));
+      replaceHistory(await updateWaves((w) => (ids.has(w.id) ? { ...w, exportedAt: now } : w)));
     } catch (e) {
       void showDialog({ title: 'Export impossible', message: String((e as Error)?.message ?? e), variant: 'error' });
     }
-  }, [showDialog]);
+  }, [replaceHistory, showDialog]);
 
   // ---- Ajout d'une vague -------------------------------------------------------
   const busyCreating = useRef(false);
@@ -428,7 +460,6 @@ export function AppProvider({ children, onRestored }: { children: ReactNode; onR
     applyReminderResult(result);
     applyPref(result.preferences.appearance);
     setDefaultMin(result.preferences.defaultReminderMinutes);
-    dataChanged();
     setMenuOpen(false);
     onRestored?.();
   };
@@ -441,10 +472,10 @@ export function AppProvider({ children, onRestored }: { children: ReactNode; onR
   const editReminder = useCallback((wave: Wave) => setTimeEdit({ waveId: wave.id, minutes: waveReminderMinutes(wave) }), []);
 
   const value = useMemo<AppValue>(() => ({
-    initialized, history, today, dashboard, revision, dataChanged, applyReminderResult, openSettings, editReminder, exportWaves,
-    removeWave, createWave, destination: dest, destinationLabel, destinationIsGoogle, whereLabel, notificationsOn: notifOk,
+    initialized, history, today, dashboard, dashboardStatus, dashboardError, retryDashboard, revision, dataChanged, applyReminderResult,
+    openSettings, editReminder, exportWaves, removeWave, createWave, destination: dest, destinationLabel, destinationIsGoogle, whereLabel, notificationsOn: notifOk,
     enableNotifications, defaultReminderMinutes: defaultMin, forceStopAt, dismissForceStop, showStorageError,
-  }), [initialized, history, today, dashboard, revision, dataChanged, applyReminderResult, openSettings, editReminder, exportWaves,
+  }), [initialized, history, today, dashboard, dashboardStatus, dashboardError, retryDashboard, revision, dataChanged, applyReminderResult, openSettings, editReminder, exportWaves,
     removeWave, createWave, dest, destinationLabel, destinationIsGoogle, whereLabel, notifOk, enableNotifications, defaultMin,
     forceStopAt, dismissForceStop, showStorageError]);
 
@@ -468,7 +499,7 @@ export function AppProvider({ children, onRestored }: { children: ReactNode; onR
         destination={dest}
         waveCount={history.length}
         restoredPending={history.filter((wave) => wave.restored && wave.destination === 'local').length}
-        onCalendarTransfer={setHistory}
+        onCalendarTransfer={replaceHistory}
         onChoose={(d) => {
           (async () => {
             await saveDestination(d);

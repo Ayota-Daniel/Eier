@@ -40,7 +40,12 @@ export function HomeScreen() {
   const s = useStyles();
   const { c } = useTheme();
   const app = useApp();
-  const { dashboard, today } = app;
+  const { today, dashboardStatus: status } = app;
+  // Les tâches ne sont présentées comme actuelles que si elles ont été calculées sur les
+  // données et la date actuelles. Pendant une mise à jour, les précédentes restent visibles
+  // mais grisées, inactives et signalées ; après une erreur, elles ne sont plus affichées.
+  const dashboard = status === 'error' ? null : app.dashboard;
+  const stale = status !== 'ready';
   const [collapsed, setCollapsed] = useDraft<Record<SectionKey, boolean>>('view/home/collapsed', { attention: false, today: false, upcoming: false });
   const [allChecks, setAllChecks] = useDraft('view/home/allChecks', false);
   const todayIso = dayKey(today);
@@ -103,8 +108,25 @@ export function HomeScreen() {
         <Icon name="bell-off-outline" size={22} color={c.warnText} />
         <Text style={s.notifText}>Notifications désactivées : vous ne serez pas prévenu le jour J. Toucher pour activer.</Text>
       </Pressable>}
-      {!dashboard && <ActivityIndicator color={c.link} style={{ marginTop: 28 }} accessibilityLabel="Calcul des actions du jour" />}
-      {dashboard && app.history.length === 0 && <View style={s.card}>
+      {status === 'loading' && (dashboard ? <View style={s.updating} accessibilityLiveRegion="polite">
+        <ActivityIndicator color={c.link} size="small" />
+        <Text style={s.updatingText}>Mise à jour des actions du jour…</Text>
+      </View> : <View style={s.loading} accessibilityLiveRegion="polite">
+        <ActivityIndicator color={c.link} />
+        <Text style={s.muted}>Calcul des actions du jour…</Text>
+      </View>)}
+      {status === 'error' && <View style={[s.card, s.errorCard]} accessibilityLiveRegion="assertive">
+        <View style={s.warnHead}>
+          <Icon name="alert-circle-outline" size={24} color={c.danger} />
+          <Text style={[s.emptyTitle, { flex: 1 }]}>Actions du jour indisponibles</Text>
+        </View>
+        <Text style={s.muted}>Les données n’ont pas pu être lues ou calculées. Vos vagues ne sont pas modifiées. {app.dashboardError}</Text>
+        <Pressable onPress={app.retryDashboard} style={s.retry} accessibilityRole="button">
+          <Icon name="refresh" size={20} color={c.onPrimary} />
+          <Text style={s.retryText}>Réessayer</Text>
+        </Pressable>
+      </View>}
+      {status === 'ready' && app.history.length === 0 && <View style={s.card}>
         <Text style={s.emptyTitle}>Aucune incubation pour l’instant</Text>
         <Text style={s.muted}>Ajoutez une première vague : Eier calcule ses mirages, sa mise en éclosoir et son éclosion.</Text>
       </View>}
@@ -116,6 +138,7 @@ export function HomeScreen() {
       <ScreenHeader title="Eier" subtitle={capitalize(formatDayLong(today))} leading={<Text style={s.logo}>🥚</Text>}
         actions={[{ icon: 'cog-outline', label: 'Réglages : agenda, rappels, sauvegarde, apparence', onPress: app.openSettings }]} />
       <SectionList
+        style={stale && { opacity: 0.45 }}
         sections={app.history.length || !dashboard ? sections : []}
         keyExtractor={(row) => row.key}
         stickySectionHeadersEnabled={false}
@@ -135,8 +158,8 @@ export function HomeScreen() {
           </Pressable>
         )}
         renderItem={({ item }) => {
-          if (item.type === 'action') return <TaskRow action={item.action} today={todayIso} />;
-          if (item.type === 'upcoming') return <UpcomingRow step={item.step} />;
+          if (item.type === 'action') return <TaskRow action={item.action} today={todayIso} disabled={stale} />;
+          if (item.type === 'upcoming') return <UpcomingRow step={item.step} disabled={stale} />;
           if (item.type === 'more') {
             return <Pressable onPress={() => setAllChecks(!allChecks)} style={[s.task, s.group]} accessibilityRole="button" accessibilityState={{ expanded: allChecks }}>
               <Icon name="history" size={24} color={c.muted} style={{ width: 42, textAlign: 'center' }} />
@@ -177,15 +200,15 @@ function Summary({ icon, value, label, warn }: { icon: keyof typeof Icon.glyphMa
   </View>;
 }
 
-export function TaskRow({ action, today }: { action: DailyAction; today: string }) {
+export function TaskRow({ action, today, disabled }: { action: DailyAction; today: string; disabled?: boolean }) {
   const s = useStyles();
   const { c } = useTheme();
   const species = getSpecies(action.speciesId);
   const tone = action.tone;
   const icon: keyof typeof Icon.glyphMap = tone === 'urgent' ? 'alert-circle' : tone === 'info' ? 'information-outline' : 'arrow-right-circle';
   const title = actionTitle(action);
-  return <Pressable onPress={() => openWave(action.waveId, action.target)} style={({ pressed }) => [s.task, tone === 'urgent' && s.taskUrgent, pressed && { opacity: 0.7 }]}
-    accessibilityRole="button" accessibilityLabel={`${title}. ${shortName(species)}, lot du ${lot(action.j0)}. ${actionDetail(action, today)}`}>
+  return <Pressable onPress={() => openWave(action.waveId, action.target)} disabled={disabled} style={({ pressed }) => [s.task, tone === 'urgent' && s.taskUrgent, pressed && { opacity: 0.7 }]}
+    accessibilityRole="button" accessibilityState={{ disabled }} accessibilityLabel={`${title}. ${shortName(species)}, lot du ${lot(action.j0)}. ${actionDetail(action, today)}`}>
     <SpeciesIcon id={species.id} size={42} />
     <View style={{ flex: 1 }}>
       <Text style={[s.taskTitle, tone === 'urgent' && { color: c.warnText }]} numberOfLines={2}>{title}</Text>
@@ -196,11 +219,11 @@ export function TaskRow({ action, today }: { action: DailyAction; today: string 
   </Pressable>;
 }
 
-function UpcomingRow({ step }: { step: UpcomingStep }) {
+function UpcomingRow({ step, disabled }: { step: UpcomingStep; disabled?: boolean }) {
   const s = useStyles();
   const { c } = useTheme();
   const species = getSpecies(step.speciesId);
-  return <Pressable onPress={() => openWave(step.waveId, { section: 'summary' })} style={({ pressed }) => [s.task, s.upcoming, pressed && { opacity: 0.7 }]}
+  return <Pressable onPress={() => openWave(step.waveId, { section: 'summary' })} disabled={disabled} accessibilityState={{ disabled }} style={({ pressed }) => [s.task, s.upcoming, pressed && { opacity: 0.7 }]}
     accessibilityRole="button" accessibilityLabel={`${STEP_LABEL[step.key]} ${relativeDays(step.inDays)}, ${shortName(species)}, lot du ${lot(step.j0)}`}>
     <Text style={s.upcomingEmoji}>{STEP_EMOJI[step.key]}</Text>
     <View style={{ flex: 1 }}>
@@ -255,6 +278,12 @@ const useStyles = themedStyles((c) => ({
   warnButton: { flex: 1, minHeight: 48, borderRadius: 14, borderWidth: 1.5, borderColor: c.warnText, alignItems: 'center', justifyContent: 'center' },
   warnButtonMain: { backgroundColor: c.primary, borderColor: c.primary },
   warnButtonText: { fontSize: 16, fontWeight: '800', color: c.warnText },
+  loading: { alignItems: 'center', gap: 8, marginTop: 28 },
+  updating: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.primaryTint, borderRadius: 14, paddingHorizontal: 14, minHeight: 44, marginTop: 14 },
+  updatingText: { fontSize: 14, fontWeight: '700', color: c.link },
+  errorCard: { gap: 8, backgroundColor: c.dangerBg },
+  retry: { flexDirection: 'row', alignSelf: 'flex-start', alignItems: 'center', gap: 8, backgroundColor: c.primary, borderRadius: 14, paddingHorizontal: 16, minHeight: 48 },
+  retryText: { color: c.onPrimary, fontSize: 15, fontWeight: '800' },
   notif: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.warnBg, borderRadius: 14, padding: 14, marginTop: 16 },
   notifText: { flex: 1, color: c.warnText, fontSize: 14, fontWeight: '600' },
 }));

@@ -1,11 +1,16 @@
 /**
  * Tableau de bord de production (M4), onglet Statistiques depuis M4UX. Lecture seule :
  * les chiffres viennent de la couche analytique, rechargée à l’affichage de l’onglet
- * lorsque les données ont changé (saisie, clôture, réouverture, restauration). Un résultat
- * calculé sur d’anciennes données n’est jamais affiché. Formules et filtres inchangés.
+ * lorsque les données ou la date ont changé (saisie, clôture, réouverture, restauration,
+ * nouveau jour ou nouveau mois appli ouverte). Un résultat calculé sur d’anciennes données
+ * n’est jamais affiché. Formules et filtres inchangés.
+ *
+ * M4UXR : l’écran est une liste virtualisée. Le tableau de bord en est l’en-tête et chaque
+ * vague de la sélection une ligne : seules les lignes proches de l’écran sont montées, quel
+ * que soit le nombre de vagues (au lieu d’une pagination cumulative non bornée).
  */
 import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
+import { ActivityIndicator, FlatList, Platform, Pressable, ScrollView, View } from 'react-native';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
@@ -21,9 +26,10 @@ import { useApp } from './AppProvider';
 import { openWave } from './navigation';
 import { ScreenHeader } from './ScreenHeader';
 import { BreakdownChart, ProductionChart, QualityChart, RatesChart, SpeciesChart } from './StatsCharts';
+import { dayKey } from '../lib/stages';
 import { Text } from './ui';
 
-type Loaded = Awaited<ReturnType<typeof loadProductionResults>> & { revision: number };
+type Loaded = Awaited<ReturnType<typeof loadProductionResults>>;
 type Chart = 'production' | 'species' | 'breakdown' | 'rates' | 'quality';
 
 const num = (n: number) => n.toLocaleString('fr-FR');
@@ -41,8 +47,6 @@ const RATE_LABELS: Record<RateKey, string> = {
   survivalAtClosure: 'Survie à la clôture', liveYield: 'Rendement en poussins vivants',
 };
 const KEY_RATES: RateKey[] = ['hatchingOnInitial', 'liveYield', 'fertility'];
-/** La liste des vagues est paginée : elle reste bornée même sur un long historique. */
-const PAGE = 30;
 
 function countText(total: CountTotal) {
   if (total.waves === 0) return total.unknown ? 'Inconnu' : '—';
@@ -54,7 +58,7 @@ export function StatsScreen() {
   const s = useStyles();
   const app = useApp();
   const [result, setResult] = useState<Loaded | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ key: string; message: string } | null>(null);
   const [period, setPeriod] = useState<PeriodKind>('year');
   const [custom, setCustom] = useState<{ from: string; to: string } | null>(null);
   const [picking, setPicking] = useState<'from' | 'to' | null>(null);
@@ -63,25 +67,27 @@ export function StatsScreen() {
   const [details, setDetails] = useState(false);
   const [list, setList] = useState(false);
   const [width, setWidth] = useState(0);
-  const [shown, setShown] = useState(PAGE);
-  const revision = app.revision;
-  const historyRef = app.history;
-  // Seul un résultat calculé sur les données actuelles est affiché : jamais d’anciens chiffres.
-  const [loadedFor, setLoadedFor] = useState<{ revision: number; history: unknown } | null>(null);
-  const loaded = result && loadedFor && loadedFor.revision === revision && loadedFor.history === historyRef ? result : null;
+  const [attempt, setAttempt] = useState(0);
+  // Seul un résultat calculé sur les données et la date actuelles est affiché : jamais
+  // d’anciens chiffres, ni de « Ce mois » resté sur le mois précédent après minuit.
+  const key = `${app.revision}/${dayKey(app.today)}`;
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const loaded = result && loadedFor === key ? result : null;
+  const failed = error && error.key === `${key}#${attempt}` ? error.message : null;
 
   useFocusEffect(useCallback(() => {
     if (loaded || !app.initialized) return;
     let live = true;
     loadProductionResults().then((value) => {
       if (!live) return;
-      setResult({ ...value, revision });
-      setLoadedFor({ revision, history: historyRef });
-      setError(null);
+      setResult(value);
+      setLoadedFor(key);
     })
-      .catch((failure: unknown) => { if (live) setError(failure instanceof Error ? failure.message : 'Lecture des données impossible.'); });
+      .catch((failure: unknown) => {
+        if (live) setError({ key: `${key}#${attempt}`, message: failure instanceof Error ? failure.message : 'Lecture des données impossible.' });
+      });
     return () => { live = false; };
-  }, [loaded, app.initialized, revision, historyRef]));
+  }, [loaded, app.initialized, key, attempt]));
 
   const today = loaded?.today ?? iso(new Date());
   const range = period === 'custom' ? custom ?? periodRange('month', today) as { from: string; to: string } : null;
@@ -90,6 +96,8 @@ export function StatsScreen() {
   const species = view && speciesId && !view.species.includes(speciesId) ? [...view.species, speciesId] : view?.species ?? [];
   const closed = view?.closed;
   const open = view?.open;
+  // Lignes de la liste virtualisée : vagues clôturées puis en cours de la sélection.
+  const rows = useMemo(() => (closed && open ? [...closed.waves, ...open.waves] : []), [closed, open]);
 
   const onDate = (e: DateTimePickerEvent, d?: Date) => {
     const which = picking;
@@ -106,7 +114,15 @@ export function StatsScreen() {
     <SafeAreaView style={s.safe} edges={['top', 'left', 'right']}>
       <ScreenHeader title="Statistiques" subtitle="Production terminée et vagues en cours"
         actions={[{ icon: 'cog-outline', label: 'Réglages', onPress: app.openSettings }]} />
-          <ScrollView contentContainerStyle={[s.body, { paddingBottom: 32 }]}>
+          <FlatList
+            data={list && view ? rows : []}
+            keyExtractor={(wave) => wave.waveId}
+            contentContainerStyle={[s.body, { paddingBottom: 32 }]}
+            initialNumToRender={10}
+            maxToRenderPerBatch={10}
+            windowSize={5}
+            removeClippedSubviews
+            ListHeaderComponent={<View>
             <View style={s.chips}>
               {PERIODS.map(([key, label]) => <Chip key={key} label={label} on={period === key} onPress={() => {
                 setPeriod(key);
@@ -127,8 +143,15 @@ export function StatsScreen() {
             </ScrollView> : null}
             <Text style={s.scope}>{scope} · production terminée selon la date de fin réelle</Text>
 
-            {error && <Text style={s.error}>{error}</Text>}
-            {!view && !error && <ActivityIndicator color={c.link} style={{ marginTop: 24 }} accessibilityLabel="Calcul des statistiques" />}
+            {failed && <View style={[s.card, s.errorCard]} accessibilityLiveRegion="assertive">
+              <Text style={s.emptyTitle}>Statistiques indisponibles</Text>
+              <Text style={s.muted}>Les données n’ont pas pu être lues. Vos vagues ne sont pas modifiées. {failed}</Text>
+              <Pressable onPress={() => setAttempt(attempt + 1)} style={s.retry} accessibilityRole="button">
+                <Icon name="refresh" size={20} color={c.onPrimary} />
+                <Text style={s.retryText}>Réessayer</Text>
+              </Pressable>
+            </View>}
+            {!view && !failed && <ActivityIndicator color={c.link} style={{ marginTop: 24 }} accessibilityLabel="Calcul des statistiques" />}
             {view && closed && open && (closed.waves.length === 0 && open.waves.length === 0 ? <View style={s.card}>
               <Text style={s.emptyTitle}>Aucune vague pour cette sélection</Text>
               <Text style={s.muted}>{loaded?.results.length ? 'Changez la période ou l’espèce. Une vague compte ici une fois clôturée, à sa date de fin réelle.'
@@ -190,16 +213,12 @@ export function StatsScreen() {
                 <Text style={s.moreText}>{list ? 'Masquer les vagues' : `Vagues de la sélection (${closed.waves.length + open.waves.length})`}</Text>
                 <Icon name={list ? 'chevron-up' : 'chevron-down'} size={22} color={c.link} />
               </Pressable>
-              {list && <View style={s.card}>
-                {[...closed.waves, ...open.waves].slice(0, shown).map((wave, i, all) => <WaveRow key={wave.waveId} wave={wave} last={i === all.length - 1}
-                  onPress={() => openWave(wave.waveId, { section: 'summary' })} />)}
-                {closed.waves.length + open.waves.length > shown && <Pressable onPress={() => setShown(shown + PAGE)} style={s.more} accessibilityRole="button">
-                  <Text style={s.moreText}>Afficher {Math.min(PAGE, closed.waves.length + open.waves.length - shown)} vague(s) de plus · {shown} sur {closed.waves.length + open.waves.length}</Text>
-                </Pressable>}
-              </View>}
-              {loaded && <Text style={s.footer}>Calculé hors connexion sur {num(loaded.results.length)} vague(s) en {num(loaded.elapsedMs)} ms.</Text>}
             </>)}
-          </ScrollView>
+            </View>}
+            renderItem={({ item, index }) => <WaveRow wave={item} first={index === 0} last={index === rows.length - 1}
+              onPress={() => openWave(item.waveId, { section: 'summary' })} />}
+            ListFooterComponent={loaded && view ? <Text style={s.footer}>Calculé hors connexion sur {num(loaded.results.length)} vague(s) en {num(loaded.elapsedMs)} ms.</Text> : undefined}
+          />
     </SafeAreaView>
   );
 }
@@ -250,7 +269,7 @@ function RateLine({ rate, detailed }: { rate: RateAggregate; detailed?: boolean 
   </View>;
 }
 
-function WaveRow({ wave, onPress, last }: { wave: ProductionResult; onPress: () => void; last: boolean }) {
+function WaveRow({ wave, onPress, first, last }: { wave: ProductionResult; onPress: () => void; first: boolean; last: boolean }) {
   const { c } = useTheme();
   const s = useStyles();
   const sp = getSpecies(wave.speciesId);
@@ -258,7 +277,7 @@ function WaveRow({ wave, onPress, last }: { wave: ProductionResult; onPress: () 
   const state = wave.status === 'open' ? wave.closures ? 'rouverte' : 'en cours'
     : wave.production === 'complete' ? 'bilan complet' : 'bilan incomplet';
   const biology = wave.biology === 'complete' ? 'fécondation connue' : wave.biology === 'incomplete' ? 'fécondation incomplète' : 'fécondation inconnue';
-  return <Pressable onPress={onPress} style={[s.waveRow, !last && s.sep]} accessibilityRole="button"
+  return <Pressable onPress={onPress} style={[s.waveRow, first && s.rowFirst, last && s.rowLast, !last && s.sep]} accessibilityRole="button"
     accessibilityLabel={`Ouvrir la vague ${shortName(sp)} du ${day(wave.j0)}`}>
     <View style={{ flex: 1 }}>
       <Text style={s.waveTitle}>{sp.emoji} {shortName(sp)} · J0 {day(wave.j0)}</Text>
@@ -301,8 +320,12 @@ const useStyles = themedStyles((c) => ({
   partial: { fontSize: 13, color: c.warnText, marginTop: 2 },
   emptyTitle: { fontSize: 17, fontWeight: '800', color: c.text },
   muted: { fontSize: 13, color: c.muted, marginTop: 2 },
-  error: { fontSize: 15, color: c.danger, marginTop: 16 },
-  waveRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, minHeight: 56 },
+  waveRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, paddingHorizontal: 16, minHeight: 56, backgroundColor: c.card },
+  rowFirst: { borderTopLeftRadius: 20, borderTopRightRadius: 20, marginTop: 4, paddingTop: 16 },
+  rowLast: { borderBottomLeftRadius: 20, borderBottomRightRadius: 20, paddingBottom: 16 },
+  errorCard: { gap: 8, backgroundColor: c.dangerBg, marginTop: 16 },
+  retry: { flexDirection: 'row', alignSelf: 'flex-start', alignItems: 'center', gap: 8, backgroundColor: c.primary, borderRadius: 14, paddingHorizontal: 16, minHeight: 48 },
+  retryText: { color: c.onPrimary, fontSize: 15, fontWeight: '800' },
   sep: { borderBottomWidth: 1, borderBottomColor: c.border },
   waveTitle: { fontSize: 15, fontWeight: '700', color: c.text },
   footer: { fontSize: 12, color: c.muted, marginTop: 18, textAlign: 'center' },

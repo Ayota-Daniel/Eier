@@ -13,6 +13,7 @@ import type { ActionFocus, DailyAction, WaveOps, WaveSection } from '../lib/dail
 import { eggBalance, hatchIndicators, type HatchCycle } from '../lib/hatching';
 import { writeDraft } from '../lib/drafts';
 import { loadHatching } from '../lib/hatchingService';
+import { recetteFault } from '../lib/recetteFaults';
 import { mirageRateText, percentText, REASON_TEXT } from '../lib/indicatorText';
 import { speciesForWave, shortName, stageSpan } from '../lib/species';
 import { dayKey, formatDay, formatDayShort, formatTime } from '../lib/stages';
@@ -77,7 +78,9 @@ function WaveDetail({ wave, initialSection, initialFocus }: { wave: Wave; initia
   useState(() => { if (initialSection) writeDraft(`${wave.id}/view/section`, initialSection); return null; });
   const [section, storeSection] = useDraft<WaveSection>(`${wave.id}/view/section`, 'summary');
   const [focus, setFocus] = useState<ActionFocus | null>(initialFocus);
-  const [loaded, setLoaded] = useState<{ cycle: HatchCycle; tracking: Tracking } | null>(null);
+  const [loaded, setLoaded] = useState<{ cycle: HatchCycle; tracking: Tracking; key: string } | null>(null);
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [cycle, setCycle] = useState<HatchCycle | null>(null);
   const [trackingRevision, setTrackingRevision] = useState(0);
   const scroll = useRef<ScrollViewInstance>(null);
@@ -85,15 +88,27 @@ function WaveDetail({ wave, initialSection, initialFocus }: { wave: Wave; initia
   const scrolled = useRef(false);
   const today = app.today;
 
+  // Résumé et historique : relus après chaque modification. Une erreur est affichée avec une
+  // nouvelle tentative ; un résumé calculé sur d’anciennes données n’est pas présenté comme actuel.
+  const dataKey = `${trackingRevision}/${app.revision}`;
   useEffect(() => {
     let live = true;
-    loadHatching(wave.id).then((value) => {
+    Promise.resolve().then(() => {
+      recetteFault('wave');
+      return loadHatching(wave.id);
+    }).then((value) => {
       if (!live) return;
-      setLoaded({ cycle: value.cycle, tracking: value.tracking });
+      setLoaded({ cycle: value.cycle, tracking: value.tracking, key: dataKey });
       setCycle(value.cycle);
-    }).catch(() => { /* Les panneaux affichent leur propre erreur et proposent de réessayer. */ });
+    }).catch((error: unknown) => {
+      if (live) setFailure({ key: `${dataKey}#${attempt}`, message: error instanceof Error ? error.message : 'Lecture de la vague impossible.' });
+    });
     return () => { live = false; };
-  }, [wave.id, trackingRevision, app.revision]);
+  }, [wave.id, dataKey, attempt]);
+  const current = loaded?.key === dataKey ? loaded : null;
+  const loadError = failure?.key === `${dataKey}#${attempt}` ? failure.message : null;
+  const retryLoad = useCallback(() => setAttempt((n) => n + 1), []);
+  const opsReady = app.dashboardStatus === 'ready';
 
   const changeSection = (next: WaveSection, nextFocus: ActionFocus | null = null) => {
     scrolled.current = false;
@@ -162,7 +177,8 @@ function WaveDetail({ wave, initialSection, initialFocus }: { wave: Wave; initia
         </Pressable>)}
       </View>
       <ScrollView ref={scroll} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
-        {section === 'summary' && <Summary wave={wave} ops={ops} loaded={loaded} priority={priority} today={dayKey(today)}
+        {section === 'summary' && <Summary wave={wave} ops={ops} opsReady={opsReady} loaded={current} loadError={loadError} onRetry={retryLoad}
+          priority={opsReady ? priority : undefined} today={dayKey(today)}
           onAction={(action) => changeSection(action.target.section, action.target.focus)} onSection={changeSection} />}
         {section === 'incubation' && <View onLayout={(e) => { panelY.current = e.nativeEvent.layout.y; }}>
           <WaveTrackingPanel wave={wave} today={today} cycle={cycle} onAssessmentsChange={onAssessments} onSaved={onSaved}
@@ -173,7 +189,8 @@ function WaveDetail({ wave, initialSection, initialFocus }: { wave: Wave; initia
             onReminders={app.applyReminderResult} onSaved={onSaved}
             focus={focus === 'transfer' || focus === 'hatch' || focus === 'close' ? focus as HatchingFocus : null} onFocusLayout={onFocusLayout} />
         </View>}
-        {section === 'history' && (loaded ? <WaveTimeline wave={wave} tracking={loaded.tracking} cycle={loaded.cycle} />
+        {section === 'history' && (loadError ? <LoadError message={loadError} onRetry={retryLoad} what="l’historique" />
+          : current ? <WaveTimeline wave={wave} tracking={current.tracking} cycle={current.cycle} />
           : <ActivityIndicator color={c.link} accessibilityLabel="Chargement de l’historique" />)}
       </ScrollView>
     </SafeAreaView>
@@ -189,9 +206,23 @@ function daysBetweenIso(from: string, to: string) {
   return Math.round((b - a) / 86400000);
 }
 
-function Summary({ wave, ops, loaded, priority, today, onAction, onSection }: {
-  wave: Wave; ops: WaveOps | undefined;
-  loaded: { cycle: HatchCycle; tracking: Tracking } | null; priority: DailyAction | undefined; today: string;
+function LoadError({ message, onRetry, what }: { message: string; onRetry: () => void; what: string }) {
+  const s = useStyles();
+  const { c } = useTheme();
+  return <View style={[s.card, { backgroundColor: c.dangerBg }]} accessibilityLiveRegion="assertive">
+    <Text style={s.cardTitle}>Impossible de charger {what}</Text>
+    <Text style={s.muted}>Les données de la vague ne sont pas modifiées. {message}</Text>
+    <Pressable onPress={onRetry} style={s.retry} accessibilityRole="button">
+      <Icon name="refresh" size={20} color={c.onPrimary} />
+      <Text style={s.priorityButtonText}>Réessayer</Text>
+    </Pressable>
+  </View>;
+}
+
+function Summary({ wave, ops, opsReady, loaded, loadError, onRetry, priority, today, onAction, onSection }: {
+  wave: Wave; ops: WaveOps | undefined; opsReady: boolean;
+  loaded: { cycle: HatchCycle; tracking: Tracking } | null; loadError: string | null; onRetry: () => void;
+  priority: DailyAction | undefined; today: string;
   onAction: (action: DailyAction) => void; onSection: (section: WaveSection) => void;
 }) {
   const s = useStyles();
@@ -218,7 +249,7 @@ function Summary({ wave, ops, loaded, priority, today, onAction, onSection }: {
       </View>
       {others > 0 && <Text style={s.muted}>{others} autre(s) point(s) sur cette vague</Text>}
     </Pressable>}
-    {!priority && !wave.closed && <View style={[s.card, s.row]}>
+    {!priority && !wave.closed && opsReady && <View style={[s.card, s.row]}>
       <Icon name="check-circle-outline" size={24} color={c.success} />
       <Text style={[s.text, { flex: 1 }]}>Aucune action attendue aujourd’hui sur cette vague.</Text>
     </View>}
@@ -249,7 +280,8 @@ function Summary({ wave, ops, loaded, priority, today, onAction, onSection }: {
 
     <Text style={s.group}>Indicateurs</Text>
     <View style={s.card}>
-      {!loaded ? <ActivityIndicator color={c.link} accessibilityLabel="Calcul des indicateurs" /> : <>
+      {loadError ? <LoadError message={loadError} onRetry={onRetry} what="les indicateurs" />
+        : !loaded ? <ActivityIndicator color={c.link} accessibilityLabel="Calcul des indicateurs" /> : <>
         <View style={s.tiles}>
           <Tile label="Œufs au départ" value={balance?.initial ?? null} />
           <Tile label="Œufs écartés" value={balance?.excluded ?? null} />
@@ -339,6 +371,7 @@ const useStyles = themedStyles((c) => ({
   button: { flex: 1, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', minHeight: 48, borderRadius: 14, borderWidth: 1.5, borderColor: c.border },
   danger: { borderColor: c.dangerBg, backgroundColor: c.dangerBg },
   buttonText: { fontSize: 15, fontWeight: '700', color: c.text },
+  retry: { flexDirection: 'row', alignSelf: 'flex-start', alignItems: 'center', gap: 8, backgroundColor: c.primary, borderRadius: 14, paddingHorizontal: 14, minHeight: 44, marginTop: 6 },
   link: { minHeight: 44, justifyContent: 'center', marginTop: 6 },
   linkText: { fontSize: 15, fontWeight: '800', color: c.link },
 }));

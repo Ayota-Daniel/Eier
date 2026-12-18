@@ -53,6 +53,35 @@ export function searchText(wave: Wave): string {
   return ` ${text} ${text.replace(/[/().,-]/g, ' ')} `.replace(/\s+/g, ' ');
 }
 
+/**
+ * Empreinte des champs utilisés par `searchText`. Le cache de recherche est indexé par
+ * identifiant mais vérifie cette empreinte : une modification de quantité, une clôture ou
+ * une réouverture, un changement d’agenda ou une restauration qui réutilise le même
+ * identifiant avec d’autres données recalculent le texte.
+ */
+export function searchKey(wave: Wave): string {
+  return JSON.stringify([wave.speciesId, wave.key, wave.initialEggCount ?? null, !!wave.closed, wave.calendarTitle ?? null, wave.calendarAccount ?? null]);
+}
+
+/** Cache des textes cherchables : identifiant de vague → empreinte et texte. */
+export type SearchCache = Map<string, { key: string; text: string }>;
+
+function cachedText(wave: Wave, texts?: SearchCache): string {
+  if (!texts) return searchText(wave);
+  const key = searchKey(wave);
+  const hit = texts.get(wave.id);
+  if (hit?.key === key) return hit.text;
+  const text = searchText(wave);
+  texts.set(wave.id, { key, text });
+  return text;
+}
+
+/** Retire du cache les vagues qui ne sont plus dans l’historique (suppression, restauration). */
+export function pruneSearchCache(texts: SearchCache, waves: readonly Wave[]): void {
+  const ids = new Set(waves.map((wave) => wave.id));
+  for (const id of [...texts.keys()]) if (!ids.has(id)) texts.delete(id);
+}
+
 const pad = (n: number) => String(n).padStart(2, '0');
 
 export function periodBounds(period: PeriodFilter): { from: string | null; to: string | null } {
@@ -70,9 +99,9 @@ export function periodBounds(period: PeriodFilter): { from: string | null; to: s
 
 /**
  * Applique filtres, recherche et tri. `attention` reçoit les identifiants des vagues
- * qui ont une tâche ; `texts` met en cache le texte cherchable par vague.
+ * qui ont une tâche ; `texts` met en cache le texte cherchable par vague (voir `searchKey`).
  */
-export function filterWaves(waves: Wave[], filter: WaveFilter, attention?: ReadonlySet<string>, texts?: Map<string, string>): Wave[] {
+export function filterWaves(waves: Wave[], filter: WaveFilter, attention?: ReadonlySet<string>, texts?: SearchCache): Wave[] {
   const { from, to } = periodBounds(filter.period);
   const tokens = normalize(filter.query).split(/\s+/).filter(Boolean);
   const result = waves.filter((wave) => {
@@ -83,12 +112,8 @@ export function filterWaves(waves: Wave[], filter: WaveFilter, attention?: Reado
     if (to && wave.key > to) return false;
     if (filter.attention && !attention?.has(wave.id)) return false;
     if (tokens.length) {
-      let text = texts?.get(wave.id);
-      if (text === undefined) {
-        text = searchText(wave);
-        texts?.set(wave.id, text);
-      }
-      if (!tokens.every((token) => text!.includes(/^\d+$/.test(token) ? ` ${token} ` : ` ${token}`))) return false;
+      const text = cachedText(wave, texts);
+      if (!tokens.every((token) => text.includes(/^\d+$/.test(token) ? ` ${token} ` : ` ${token}`))) return false;
     }
     return true;
   });

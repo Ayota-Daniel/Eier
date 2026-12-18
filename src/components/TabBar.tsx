@@ -15,8 +15,9 @@ const TABS: Record<string, { label: string; icon: keyof typeof Icon.glyphMap; ac
 export function TabBar({ state, emitter, navigateToTab, insets }: BottomTabBarProps) {
   const s = useStyles();
   const { c } = useTheme();
-  const { dashboard } = useApp();
-  const todo = dashboard ? dashboard.todayActions.length + dashboard.attention.filter((action) => action.tone === 'urgent').length : 0;
+  const { dashboard, dashboardStatus } = useApp();
+  // Pastille seulement sur des tâches calculées pour les données et la date actuelles.
+  const todo = dashboard && dashboardStatus === 'ready' ? dashboard.todayActions.length + dashboard.attention.filter((action) => action.tone === 'urgent').length : 0;
   return (
     <View style={[s.bar, { paddingBottom: Math.max(insets.bottom, 8) }]} accessibilityRole="tablist">
       {state.routes.map((route, index) => {

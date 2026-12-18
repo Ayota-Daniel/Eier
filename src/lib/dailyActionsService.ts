@@ -1,20 +1,28 @@
 import { readProductionData } from './analytics';
 import { dailyDashboard } from './dailyActions';
 import { withStorage } from './persistence';
+import type { KeyValueStore } from './persistenceCore';
+import { recetteFault } from './recetteFaults';
 import { trackingToday } from './tracking';
 
 /**
- * Lit vagues, suivi et éclosions en une seule opération de stockage (sans écriture),
- * puis calcule les actions du jour. Lecture et calcul sont mesurés séparément.
+ * Lit vagues, suivi et éclosions dans une seule opération de stockage (sans écriture), puis
+ * calcule les actions du jour. Les vagues lues servent aussi d’historique partagé : une seule
+ * lecture SQLite actualise à la fois les cartes, la recherche, les en-têtes et les tâches.
+ * Lecture et calcul sont mesurés séparément.
  */
-export async function loadDailyActions(now = new Date()) {
+export async function readDailyActions(store: KeyValueStore, today: string) {
   const started = Date.now();
-  const data = await withStorage(readProductionData);
+  const data = await readProductionData(store);
   const read = Date.now();
-  const board = dailyDashboard(data, trackingToday(now));
-  const computed = Date.now();
-  const timings = { readMs: read - started, computeMs: computed - read, waves: data.waves.length };
+  const board = dailyDashboard(data, today);
+  return { board, history: data.waves, readMs: read - started, computeMs: Date.now() - read, waves: data.waves.length };
+}
+
+export async function loadDailyActions(today: string = trackingToday()) {
+  recetteFault('actions');
+  const result = await withStorage((store) => readDailyActions(store, today));
   // Mesure de recette (logcat, balise ReactNativeJS) : lecture SQLite et calcul des tâches.
-  console.log(`[EierPerf] actions waves=${timings.waves} read=${timings.readMs}ms compute=${timings.computeMs}ms`);
-  return { board, ...timings };
+  console.log(`[EierPerf] actions waves=${result.waves} read=${result.readMs}ms compute=${result.computeMs}ms`);
+  return result;
 }

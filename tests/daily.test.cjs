@@ -18,7 +18,9 @@ Module._load = function (request, parent, ...args) {
   return load.call(this, request, parent, ...args);
 };
 const { dailyDashboard, waveOperations } = require('../src/lib/dailyActions');
-const { DEFAULT_FILTER, filterWaves, isDefaultFilter, normalize, periodBounds, speciesInHistory, yearIndex } = require('../src/lib/waveFilters');
+const { DEFAULT_FILTER, filterWaves, isDefaultFilter, normalize, periodBounds, pruneSearchCache, searchKey, speciesInHistory, yearIndex } = require('../src/lib/waveFilters');
+const { actionDetail, actionTitle } = require('../src/lib/actionText');
+const { dataStatus } = require('../src/lib/dataState');
 const { sortWaves } = require('../src/lib/storage');
 after(() => {
   require.extensions['.ts'] = previous;
@@ -227,4 +229,114 @@ test('M4UX : filtres combinés, recherche d’une vague ancienne et saut direct 
   assert.equal(y2024.count, 364);
   assert.equal(y2024.index, 1000 - 364);
   assert.deepEqual(speciesInHistory(waves), ['poule', 'caille-japonaise']);
+});
+
+// ---- M4UXR ------------------------------------------------------------------------------
+
+test('M4UXR : bilan de clôture prioritaire jusqu’à J+7, vérification historique à J+8, jamais supprimé', () => {
+  // Poule J0 25/11 : fenêtre d’éclosion jusqu’au 16/12. Tous les œufs comptés (20 éclos sur 20).
+  const lot = wave('k', '2026-11-25');
+  const counted = cycle({ transfer: transfer('2026-12-13'), events: [hatch('2026-12-16', 20)] });
+  const closeOf = (today) => waveOperations(lot, tracking(), counted, today).actions.filter((a) => a.kind === 'close').map((a) => [a.section, a.tone]);
+  assert.deepEqual(closeOf('2026-12-16'), [['today', 'normal']]);
+  assert.deepEqual(closeOf('2026-12-23'), [['today', 'normal']]); // J+7 : encore prioritaire
+  assert.deepEqual(closeOf('2026-12-24'), [['attention', 'info']]); // J+8 : vérification historique
+  // Ancienne vague entièrement comptabilisée : plus dans « Aujourd’hui », mais la tâche existe toujours.
+  const old = waveOperations(lot, tracking(), counted, '2028-06-01');
+  assert.equal(old.state, 'to_close');
+  assert.deepEqual(old.actions.filter((a) => a.kind === 'close').map((a) => [a.section, a.tone, a.target.focus]), [['attention', 'info', 'close']]);
+  const action = old.actions.find((a) => a.kind === 'close');
+  assert.equal(actionTitle(action), 'Bilan de clôture non renseigné');
+  assert.match(actionDetail(action, '2028-06-01'), /rien n’a été clôturé automatiquement/);
+  // Le délai ne touche ni la clôture ni les résultats : aucune clôture créée, aucun relevé inventé.
+  assert.deepEqual([counted.closures, counted.events.length], [[], 1]);
+  const board = dailyDashboard(data([lot], {}, { k: counted }), '2028-06-01');
+  assert.deepEqual([board.todayActions.length, kinds(board.attention).filter((k) => k.includes('close')), board.open], [0, ['k:close:info'], 1]);
+  // Fenêtre dépassée avec des œufs encore à classer : même règle (J+7 urgent, J+8 historique).
+  const partial = cycle({ transfer: transfer('2026-12-13'), events: [hatch('2026-12-16', 5)] });
+  const tone = (today) => waveOperations(lot, tracking(), partial, today).actions.find((a) => a.kind === 'close').tone;
+  assert.deepEqual([tone('2026-12-23'), tone('2026-12-24')], ['urgent', 'info']);
+});
+
+test('M4UXR : vague rouverte récemment pour correction, priorité retrouvée depuis la réouverture', () => {
+  const lot = wave('o', '2026-01-10'); // fenêtre d’éclosion terminée le 31/01/2026
+  const reopened = (reopenedAt) => cycle({
+    transfer: transfer('2026-01-28'), events: [hatch('2026-01-31', 20)],
+    closures: [closure('c1', '2026-02-01', { closedAt: '2026-02-01T08:00:00.000Z', reopenedAt, reopenNote: 'Corriger les vivants' })],
+  });
+  // Ancienne vague rouverte aujourd’hui : le bilan redevient prioritaire, avec son explication.
+  const fresh = waveOperations(lot, tracking(), reopened('2026-12-16T09:00:00.000Z'), '2026-12-16');
+  assert.equal(fresh.reopened, true);
+  assert.equal(fresh.reopenedOn, '2026-12-16');
+  const close = fresh.actions.find((a) => a.kind === 'close');
+  assert.deepEqual([close.section, close.tone, close.reason], ['today', 'normal', 'reopened']);
+  assert.match(actionDetail(close, '2026-12-16'), /rouverte pour correction/);
+  // J+7 après la réouverture : encore prioritaire ; J+8 : vérification historique.
+  assert.deepEqual(['2026-12-23', '2026-12-24'].map((today) => {
+    const a = waveOperations(lot, tracking(), reopened('2026-12-16T09:00:00.000Z'), today).actions.find((x) => x.kind === 'close');
+    return [a.section, a.tone];
+  }), [['today', 'normal'], ['attention', 'info']]);
+  // Ancienne vague rouverte il y a longtemps et jamais reclôturée : cas historique.
+  const forgotten = waveOperations(lot, tracking(), reopened('2026-02-03T09:00:00.000Z'), '2026-12-16').actions.find((a) => a.kind === 'close');
+  assert.deepEqual([forgotten.section, forgotten.tone], ['attention', 'info']);
+  // Réouverture récente avec des œufs encore à classer : retard urgent, pas une simple vérification.
+  const partial = cycle({
+    transfer: transfer('2026-01-28'), events: [hatch('2026-01-31', 5)],
+    closures: [closure('c1', '2026-02-01', { closedAt: '2026-02-01T08:00:00.000Z', reopenedAt: '2026-12-15T09:00:00.000Z', reopenNote: 'Ajout' })],
+  });
+  const late = waveOperations(lot, tracking(), partial, '2026-12-16').actions.find((a) => a.kind === 'close');
+  assert.deepEqual([late.section, late.tone, late.reason], ['attention', 'urgent', 'reopened']);
+  // Reclôturée : plus aucune tâche.
+  const closedAgain = cycle({ ...reopened('2026-12-16T09:00:00.000Z'), closures: [
+    closure('c1', '2026-02-01', { closedAt: '2026-02-01T08:00:00.000Z', reopenedAt: '2026-12-16T09:00:00.000Z', reopenNote: 'Corriger' }),
+    closure('c2', '2026-02-01', { closedAt: '2026-12-16T10:00:00.000Z' }),
+  ] });
+  assert.deepEqual(waveOperations({ ...lot, closed: true }, tracking(), closedAgain, '2026-12-16').actions, []);
+});
+
+test('M4UXR : cache de recherche invalidé quand les données d’une vague changent', () => {
+  const texts = new Map();
+  const search = (waves, query, status = 'all') => filterWaves(waves, { ...DEFAULT_FILTER, status, query }, undefined, texts).map((w) => w.id);
+  const base = wave('q', '2026-12-09', 'poule', { initialEggCount: 100 });
+  assert.deepEqual(search([base], '100'), ['q']);
+  // Quantité initiale modifiée : 120 est trouvé, 100 ne l’est plus.
+  const edited = { ...base, initialEggCount: 120 };
+  assert.deepEqual([search([edited], '120'), search([edited], '100')], [['q'], []]);
+  // Clôture puis réouverture.
+  const closed = { ...edited, closed: true };
+  assert.deepEqual([search([closed], 'cloturee'), search([closed], 'en cours')], [['q'], []]);
+  assert.deepEqual([search([edited], 'cloturee'), search([edited], 'en cours')], [[], ['q']]);
+  // Informations d’agenda modifiées.
+  const moved = { ...edited, calendarTitle: 'Ferme Nord', calendarAccount: 'compte-test' };
+  assert.deepEqual([search([moved], 'ferme nord'), search([edited], 'ferme')], [['q'], []]);
+  // Restauration : même identifiant, autres données (espèce, date, quantité).
+  const restored = wave('q', '2024-03-05', 'caille-japonaise', { initialEggCount: 48 });
+  assert.notEqual(searchKey(restored), searchKey(edited));
+  assert.deepEqual([search([restored], 'caille 2024'), search([restored], 'poule'), search([restored], '120')], [['q'], [], []]);
+  // Suppression : l’entrée quitte le cache.
+  search([restored, wave('r', '2026-12-10')], 'poule');
+  assert.equal(texts.size, 2);
+  pruneSearchCache(texts, [restored]);
+  assert.deepEqual([...texts.keys()], ['q']);
+  // Même objet modifié en place (synchro d’agenda) : l’empreinte suffit à invalider.
+  const mutable = wave('m', '2026-12-09');
+  assert.deepEqual(search([mutable], 'ferme'), []);
+  mutable.calendarTitle = 'Ferme Sud';
+  assert.deepEqual(search([mutable], 'ferme'), ['m']);
+});
+
+test('M4UXR : anciennes tâches jamais présentées comme actuelles, erreur puis nouvelle tentative', () => {
+  const day = '2026-12-16';
+  // Premier chargement.
+  assert.equal(dataStatus(null, null, { revision: 0, day }), 'loading');
+  assert.equal(dataStatus({ revision: 0, day }, null, { revision: 0, day }), 'ready');
+  // Modification ou restauration : la révision change, le résultat précédent n’est plus actuel.
+  assert.equal(dataStatus({ revision: 0, day }, null, { revision: 1, day }), 'loading');
+  // Changement de date appli ouverte (minuit, retour au premier plan).
+  assert.equal(dataStatus({ revision: 1, day }, null, { revision: 1, day: '2026-12-17' }), 'loading');
+  // Erreur de lecture ou de calcul pour l’état en cours, même avec un ancien résultat disponible.
+  assert.equal(dataStatus({ revision: 1, day }, { revision: 2, day }, { revision: 2, day }), 'error');
+  // Une ancienne erreur ne masque pas un nouveau calcul ; nouvelle tentative réussie.
+  assert.equal(dataStatus(null, { revision: 1, day }, { revision: 2, day }), 'loading');
+  assert.equal(dataStatus({ revision: 2, day }, null, { revision: 2, day }), 'ready');
 });
