@@ -116,7 +116,7 @@ test('M5-1/2 : migration 6 → 7 depuis M4UXR, interrompue puis reprise, sans au
   });
   // Ramène la base au schéma 6 de M4UXR.
   const sql = f.connect();
-  for (const name of ['stock_production_links', 'stock_movements', 'stock_inventories', 'stock_lots']) await sql.execAsync(`DROP TABLE ${name}`);
+  for (const name of ['stock_notices', 'stock_inventory_voids', 'stock_production_links', 'stock_movements', 'stock_inventories', 'stock_lots']) await sql.execAsync(`DROP TABLE ${name}`); // M5R : tables du schéma 8 retirées aussi
   for (const column of ['stock_activated_at', 'stock_activation_day', 'stock_replacing']) await sql.execAsync(`ALTER TABLE app_metadata DROP COLUMN ${column}`);
   await sql.execAsync('PRAGMA user_version = 6');
   const dump = async () => JSON.stringify(await Promise.all(['incubation_waves', 'wave_closures', 'wave_hatch_events', 'wave_hatch_mortalities', 'app_settings']
@@ -483,7 +483,7 @@ test('M5-23/27 : ancienne sauvegarde sans stock, avertissement, point de récup�
     assert.deepEqual([reset.meta, reset.lots.length, reset.movements.length, reset.links.length], [null, 0, 0, 0]);
     assert.equal((await readHistory(store)).length, 1, 'les vagues restent restaurées');
     const point = await readRecoveryPoint(store);
-    assert.equal(point.version, 5);
+    assert.equal(point.version, 6); // M5R : point de récupération version 6
     assert.deepEqual(point.before.stock, stable(original));
     // L’export du point de récupération contient le stock et le restaure intégralement.
     const recovery = deserializeBackup(serializeBackup(toBackupData(point.before, false, true), '1.4.3', point.createdAt));
@@ -514,7 +514,7 @@ test('M5-24/25 : export et restauration d’un stock complet, réexport identiqu
     file = serializeBackup(toBackupData(await readSnapshot(store)), '1.4.3');
   });
   const backup = deserializeBackup(file);
-  assert.equal(backup.dataModelVersion, 6);
+  assert.equal(backup.dataModelVersion, 7); // M5R : modèle 7
   assert.deepEqual(backup.data.stock.columns.movements.slice(0, 4), ['id', 'seq', 'lotId', 'type']);
   const target = fixture(t);
   await target.runtime()(async (store) => {

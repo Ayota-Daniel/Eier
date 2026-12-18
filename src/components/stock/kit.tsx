@@ -20,6 +20,13 @@ export const signedNum = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${nu
 export const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export { frenchDay, lotName };
 
+/** Règle M5R : un lot archivé rempli de nouveau par une écriture est réactivé, et l’interface le dit. */
+export function reactivatedText(names: string[]): string {
+  if (!names.length) return '';
+  return names.length === 1 ? `Le lot « ${names[0]} » contient de nouveau des poussins : il a été réactivé.`
+    : `Ces lots contiennent de nouveau des poussins et ont été réactivés : ${names.map((name) => `« ${name} »`).join(', ')}.`;
+}
+
 export function goBack() {
   if (router.canGoBack()) router.back();
   else router.replace('/stock');

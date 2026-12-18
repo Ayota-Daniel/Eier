@@ -50,6 +50,10 @@ export async function writeWaves(db: SqlConnection, waves: Wave[], replaceInitia
   for (const [position, wave] of waves.entries()) {
     const previous = byId.get(wave.id);
     if (previous?.position === position && JSON.stringify(previous.wave) === JSON.stringify(wave)) continue;
+    // Un lot du stock garde l’espèce de sa vague (M5R : tout état validé reste exportable).
+    if (previous && previous.wave.speciesId !== wave.speciesId && await db.getFirstAsync('SELECT 1 FROM stock_lots WHERE wave_id = ?', wave.id)) {
+      throw new Error('Cette vague est liée à un lot de poussins du stock : son espèce ne peut plus changer.');
+    }
     await db.runAsync(`INSERT INTO incubation_waves (
       id,j0,species_id,days,until_days,added_at,destination,calendar_id,calendar_title,calendar_account,
       events,notification_ids,reminder_hour,reminder_minutes,calendar_reminder_minutes,sync_state,synced_at,restored,exported_at,position,initial_egg_count

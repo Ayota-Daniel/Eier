@@ -105,7 +105,7 @@ test('SQLite neuf et historique hérité vide, schéma et marqueur persistants',
     assert.equal((await query.getFirstAsync('SELECT legacy_imported FROM app_metadata')).legacy_imported, 1);
     const tables = await query.getAllAsync("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name");
     assert.deepEqual(tables.map(({ name }) => name), ['app_metadata', 'app_settings', 'calendar_transfer_intents', 'egg_discard_events',
-      'incubation_waves', 'recovery_checkpoint', 'stock_inventories', 'stock_lots', 'stock_movements', 'stock_production_links', 'wave_assessments', 'wave_closure_eggs', 'wave_closures', 'wave_hatch_events',
+      'incubation_waves', 'recovery_checkpoint', 'stock_inventories', 'stock_inventory_voids', 'stock_lots', 'stock_movements', 'stock_notices', 'stock_production_links', 'wave_assessments', 'wave_closure_eggs', 'wave_closures', 'wave_hatch_events',
       'wave_hatch_mortalities', 'wave_hatch_transfers', 'wave_observations']);
     assert.deepEqual(Object.fromEntries(f.entries), entries);
   }
@@ -518,7 +518,7 @@ test('sauvegarde M2 et restauration atomique du suivi, aperçu périmé, point d
   });
   const expected = exported.data.waves.find(({ id }) => id === linked.id);
   assert.equal(exported.backupVersion, 2);
-  assert.equal(exported.dataModelVersion, 6);
+  assert.equal(exported.dataModelVersion, 7); // M5R : modèle 7
   assert.equal(exported.data.waves.find(({ id }) => id === quail.id).initialEggCount, null);
   validateTracking(expected);
   assert.equal(summarizeTracking(expected).remaining, 85);
@@ -540,7 +540,7 @@ test('sauvegarde M2 et restauration atomique du suivi, aperçu périmé, point d
     assert.deepEqual(await store.tracking.load(linked.id), emptyTracking());
     const recovery = await readRecoveryPoint(store);
     assert.deepEqual(recovery.before, before);
-    assert.equal(recovery.version, 5); // M5 : point de récupération incluant le stock
+    assert.equal(recovery.version, 6); // M5R : point de récupération incluant le stock (version 6)
     assert.equal(toBackupData(recovery.before).waves.find(({ id }) => id === linked.id).observations.length, 2);
 
     const now = await readSnapshot(store);
@@ -1019,7 +1019,7 @@ test('sauvegarde M3, aperçu obsolète, restauration transactionnelle et retour 
     await restoreConfirmedData(store, prepareRestore(previousFile, snapshotM3), snapshotM3, async (waves) => assert.equal(waves[0].closed, undefined));
     const checkpoint = await readRecoveryPoint(store);
     assert.deepEqual(checkpoint.before, snapshotM3);
-    assert.equal(checkpoint.version, 5); // M5 : point de récupération incluant le stock
+    assert.equal(checkpoint.version, 6); // M5R : point de récupération incluant le stock (version 6)
 
     const now = await readSnapshot(store);
     await restoreConfirmedData(store, prepareRestore(complete, now), now, async (waves) => assert.equal(waves[0].closed, true));
@@ -1291,7 +1291,7 @@ test('M3R : anciennes clôtures M3 préservées sans bilan inventé (SQLite 4 �
     };
     delete m3.preferences;
     const decoded = deserializeBackup(JSON.stringify(m3));
-    assert.deepEqual([decoded.dataModelVersion, decoded.data.waves[0].hatching.closures[0].snapshot], [6, null]); // M5 : modèle courant 6
+    assert.deepEqual([decoded.dataModelVersion, decoded.data.waves[0].hatching.closures[0].snapshot], [7, null]); // M5R : modèle courant 7
     // Un bilan absent ne peut pas suivre un bilan figé.
     await store.hatching.change(oldLot.id, { kind: 'reopen', reason: 'Encore' }, 'unused', later);
     const third = await store.hatching.change(oldLot.id, closeLot(await store.hatching.load(oldLot.id), 40), 'third', later);

@@ -73,13 +73,35 @@ export type StockMovement = {
  */
 export type LinkState = 'integrated' | 'pending' | 'opening' | 'historical' | 'decision';
 export type ProductionLink = { waveId: string; lotId: string | null; state: LinkState; closureId: string | null; quantity: number | null; updatedAt: string };
+/**
+ * Constat d’inventaire, jamais modifié. Un constat erroné est annulé explicitement
+ * (`voidedAt`, `voidReason`) : ses ajustements actifs sont alors compensés.
+ */
 export type StockInventory = {
   id: string; speciesId: string; lotId: string | null; countedOn: string; recordedAt: string;
   theoretical: number; observed: number; note: string | null;
+  voidedAt: string | null; voidReason: string | null;
+};
+/**
+ * Signalement d’une écriture héritée de M5 que les règles M5R n’auraient pas acceptée
+ * (M5R, section I). Il est créé uniquement à la reprise d’un historique M5 : les
+ * mouvements, identifiants, dates et motifs d’origine restent intacts.
+ * - `production_before_origin` : ajustement de production daté avant l’entrée du lot.
+ * - `movement_before_end` : mouvement de stock antérieur à la fin réelle de l’incubation.
+ * - `archived_with_stock` : lot archivé contenant des poussins, réactivé (`detail` : date d’archivage).
+ * - `inventory_excess` : ajustements d’inventaire supérieurs à l’écart constaté.
+ */
+export const NOTICE_KINDS = ['production_before_origin', 'movement_before_end', 'archived_with_stock', 'inventory_excess'] as const;
+export type NoticeKind = (typeof NOTICE_KINDS)[number];
+export type StockNotice = {
+  id: string; kind: NoticeKind; lotId: string | null; movementId: string | null; inventoryId: string | null;
+  detail: string | null; acknowledgedAt: string | null;
 };
 export type StockMeta = { activatedAt: string; activationDay: string };
-export type StockData = { meta: StockMeta | null; lots: StockLot[]; movements: StockMovement[]; links: ProductionLink[]; inventories: StockInventory[] };
-export const emptyStock = (): StockData => ({ meta: null, lots: [], movements: [], links: [], inventories: [] });
+export type StockData = {
+  meta: StockMeta | null; lots: StockLot[]; movements: StockMovement[]; links: ProductionLink[]; inventories: StockInventory[]; notices: StockNotice[];
+};
+export const emptyStock = (): StockData => ({ meta: null, lots: [], movements: [], links: [], inventories: [], notices: [] });
 
 export class StockError extends Error {}
 
@@ -234,9 +256,12 @@ export function integrate(input: ClosurePlanInput, alive: number | null): Closur
   const delta = alive - integrated;
   if (delta === 0) return { lot: null, movement: null, link: { ...base, lotId: link?.lotId ?? null, state: 'integrated', quantity: alive } };
   if (Math.abs(delta) > MAX_STOCK_QUANTITY) throw new StockError('La production dépasse la quantité admise par le stock.');
-  // Un poussin entré avant l’activation du suivi est daté du jour d’activation.
-  const day = meta && meta.activationDay > effectiveEnd(closure) ? meta.activationDay : effectiveEnd(closure);
+  const end = effectiveEnd(closure);
   let lot = input.lot;
+  // Date de régularisation (M5R, section D) : la fin réelle corrigée, sauf si elle précède
+  // l’activation du suivi ou l’entrée du lot. Le mouvement d’origine garde sa date et la
+  // clôture garde sa fin réelle biologique ; seul l’ajustement est daté de sa régularisation.
+  const day = [end, meta?.activationDay ?? end, lot?.originDate ?? end].reduce((a, b) => a > b ? a : b);
   let created: StockLot | null = null;
   if (!lot) {
     if (delta < 0) throw new StockError('Aucun lot à corriger pour cette vague.');
@@ -249,7 +274,9 @@ export function integrate(input: ClosurePlanInput, alive: number | null): Closur
   const movement: StockMovement = {
     id: input.newId(), seq: input.nextSeq, lotId: lot.id, type: first ? 'production' : 'production_adjust',
     direction: delta > 0 ? 1 : -1, quantity: Math.abs(delta), effectiveDate: day, recordedAt: now,
-    note: first ? null : `Bilan corrigé : ${integrated} → ${alive} poussins vivants`, waveId: wave.id, closureId: closure.id,
+    note: first ? null : `Bilan corrigé : ${integrated} → ${alive} poussins vivants` +
+      (day !== end ? ` (fin réelle du ${frenchDay(end)}, régularisé au ${frenchDay(day)}${lot.originDate === day ? ', entrée du lot' : ''})` : ''),
+    waveId: wave.id, closureId: closure.id,
     correctsId: null, inventoryId: null,
   };
   const failure = negativeDay([...input.lotMovements, movement]);
@@ -263,9 +290,11 @@ export function integrate(input: ClosurePlanInput, alive: number | null): Closur
   return { lot: updated, movement, link: { ...base, lotId: lot.id, state: 'integrated', quantity: alive } };
 }
 
-// ---- Contrôle d’un stock complet (restauration, vérification) ---------------------
+// ---- Contrôle d’un stock (restauration, export, chaque écriture) -----------------
 
-export type StockWave = { id: string; speciesId: string; closures: { id: string }[] };
+/** Clôture telle que le stock la lit : son bilan figé et sa fin réelle. Les clôtures d’une vague sont dans leur ordre. */
+export type StockClosure = Pick<HatchClosure, 'id' | 'actualEnd' | 'reopenedAt' | 'endCorrection'> & { snapshot: { alive: number | null } | null };
+export type StockWave = { id: string; speciesId: string; closures: StockClosure[] };
 
 function fail(message: string): never {
   throw new StockError(`Stock incohérent : ${message}.`);
@@ -276,11 +305,41 @@ function stamp(value: unknown, label: string): string {
   return value;
 }
 
-/** Vérifie toutes les références, les quantités et les soldes d’un stock avant écriture. */
-export function validateStock(data: StockData, waves: StockWave[], today: string): void {
+const ENTRY_LIKE: readonly MovementType[] = ['opening', ...ENTRY_TYPES];
+
+/** Identifiants des mouvements annulés par une correction. */
+export function correctedIds(movements: Pick<StockMovement, 'correctsId'>[]): Set<string> {
+  return new Set(movements.flatMap((m) => m.correctsId ? [m.correctsId] : []));
+}
+
+/** Mouvements encore actifs : ni corrections, ni écritures annulées par une correction. */
+export function activeMovements<T extends StockMovement>(movements: T[], corrected = correctedIds(movements)): T[] {
+  return movements.filter((m) => m.type !== 'correction' && !corrected.has(m.id));
+}
+
+/** Somme des ajustements encore actifs de chaque inventaire, en un passage. */
+function activeAdjustments(movements: StockMovement[], corrected: Set<string>): Map<string, number> {
+  const totals = new Map<string, number>();
+  for (const m of movements) if (m.inventoryId !== null && !corrected.has(m.id)) totals.set(m.inventoryId, (totals.get(m.inventoryId) ?? 0) + signed(m));
+  return totals;
+}
+
+/** Fin réelle de référence d’une vague pour son lot de production : celle de sa dernière clôture. */
+export function waveEnd(wave: Pick<StockWave, 'closures'> | null | undefined): string | null {
+  const last = wave?.closures.at(-1);
+  return last ? effectiveEnd(last as HatchClosure) : null;
+}
+
+/**
+ * Vérifie les références, les quantités, les soldes et la concordance avec la production
+ * source. `data` peut ne contenir qu’une partie du stock (contrôle ciblé d’une écriture) :
+ * chaque lot présent doit alors l’être avec tous ses mouvements, et seuls les inventaires
+ * de `inventoryScope` voient leurs ajustements additionnés (tous en contrôle complet).
+ */
+export function validateStock(data: StockData, waves: StockWave[], today: string, inventoryScope?: ReadonlySet<string>): void {
   const { meta } = data;
   if (!meta) {
-    if (data.lots.length || data.movements.length || data.links.length || data.inventories.length) fail('données sans activation');
+    if (data.lots.length || data.movements.length || data.links.length || data.inventories.length || data.notices.length) fail('données sans activation');
     return;
   }
   stamp(meta.activatedAt, 'date d’activation');
@@ -319,13 +378,37 @@ export function validateStock(data: StockData, waves: StockWave[], today: string
       if (!Number.isSafeInteger(value) || value < 0 || value > MAX_STOCK_QUANTITY * 1000) fail('quantité d’un inventaire');
     }
     checkNote(entry.note, entry.observed !== entry.theoretical);
+    if ((entry.voidedAt === null) !== (entry.voidReason === null)) fail('annulation d’un inventaire');
+    if (entry.voidedAt !== null) {
+      stamp(entry.voidedAt, 'annulation d’un inventaire');
+      if (entry.voidedAt < entry.recordedAt) fail('annulation d’un inventaire');
+      try {
+        checkNote(entry.voidReason, true);
+      } catch {
+        fail('motif d’annulation d’un inventaire');
+      }
+    }
     inventories.set(entry.id, entry);
+  }
+  const notices = new Map<string, StockNotice>();
+  const flagged = new Set<string>();
+  for (const notice of data.notices) {
+    if (!notice.id || notices.has(notice.id) || !(NOTICE_KINDS as readonly string[]).includes(notice.kind)) fail('signalement hérité');
+    if (notice.acknowledgedAt !== null) stamp(notice.acknowledgedAt, 'vérification d’un signalement');
+    if (notice.detail !== null && (typeof notice.detail !== 'string' || notice.detail.length > STOCK_NOTE_LIMIT)) fail('signalement hérité');
+    const byInventory = notice.kind === 'inventory_excess';
+    const byMovement = notice.kind === 'production_before_origin' || notice.kind === 'movement_before_end';
+    if (byInventory ? !inventories.has(notice.inventoryId ?? '') || notice.lotId !== null || notice.movementId !== null
+      : !lots.has(notice.lotId ?? '') || notice.inventoryId !== null || (byMovement ? notice.movementId === null : notice.movementId !== null)) {
+      fail('signalement hérité');
+    }
+    notices.set(notice.id, notice);
+    flagged.add(`${notice.kind}:${notice.movementId ?? notice.inventoryId ?? notice.lotId}`);
   }
   const movements = new Map<string, StockMovement>();
   const seqs = new Set<number>();
-  const corrected = new Set<string>();
+  const correction = new Map<string, StockMovement>();
   const byLot = new Map<string, StockMovement[]>();
-  const adjusted = new Map<string, number>();
   for (const movement of [...data.movements].sort((a, b) => a.seq - b.seq)) {
     const lot = lots.get(movement.lotId);
     const spec = MOVEMENT_TYPES[movement.type];
@@ -338,7 +421,9 @@ export function validateStock(data: StockData, waves: StockWave[], today: string
     } catch {
       fail('quantité ou motif d’un mouvement');
     }
-    if (!isTrackingDate(movement.effectiveDate) || movement.effectiveDate < lot.originDate || movement.effectiveDate > today) fail('date d’un mouvement');
+    const early = movement.effectiveDate < lot.originDate &&
+      !(movement.type === 'production_adjust' && flagged.has(`production_before_origin:${movement.id}`));
+    if (!isTrackingDate(movement.effectiveDate) || early || movement.effectiveDate < meta.activationDay || movement.effectiveDate > today) fail('date d’un mouvement');
     stamp(movement.recordedAt, 'enregistrement d’un mouvement');
     const production = PRODUCTION_TYPES.includes(movement.type);
     if (production !== (movement.closureId !== null)) fail('bilan de clôture d’un mouvement');
@@ -347,22 +432,22 @@ export function validateStock(data: StockData, waves: StockWave[], today: string
       if (!waveById.get(lot.waveId!)!.closures.some((closure) => closure.id === movement.closureId)) fail('clôture absente');
     } else if (movement.waveId !== null && movement.waveId !== lot.waveId) fail('vague d’un mouvement');
     const first = !byLot.get(lot.id)?.length;
-    if (movement.type === 'opening' && !(lot.origin === 'opening' && first && movement.effectiveDate === meta.activationDay)) fail('mouvement d’ouverture');
+    if (movement.type === 'opening' && !(lot.origin === 'opening' && movement.effectiveDate === meta.activationDay)) fail('mouvement d’ouverture');
     if (first && (movement.direction < 0 || movement.effectiveDate !== lot.originDate)) fail('premier mouvement d’un lot');
     if (first && lot.origin === 'opening' && movement.type !== 'opening') fail('lot d’inventaire initial sans ouverture');
     if (first && lot.origin === 'incubation' && movement.type !== 'production') fail('lot de production sans entrée de production');
     if (first && lot.origin !== 'opening' && lot.origin !== 'incubation' && !(ENTRY_TYPES as readonly string[]).includes(movement.type)) fail('lot externe sans entrée');
     if (movement.correctsId !== null) {
       const target = movements.get(movement.correctsId);
-      if (movement.type !== 'correction' || !target || corrected.has(target.id) || target.type === 'correction' ||
-          target.lotId !== movement.lotId || target.direction !== -movement.direction || target.quantity !== movement.quantity) fail('correction');
-      corrected.add(target.id);
+      if (movement.type !== 'correction' || !target || correction.has(target.id) || target.type === 'correction' || PRODUCTION_TYPES.includes(target.type) ||
+          target.lotId !== movement.lotId || target.direction !== -movement.direction || target.quantity !== movement.quantity ||
+          target.effectiveDate !== movement.effectiveDate) fail('correction');
+      correction.set(target.id, movement);
     } else if (movement.type === 'correction') fail('correction sans mouvement corrigé');
     if (movement.inventoryId !== null) {
       const inventory = inventories.get(movement.inventoryId);
       if (!inventory || (movement.type !== 'adjust_in' && movement.type !== 'adjust_out') || inventory.speciesId !== lot.speciesId ||
           (inventory.lotId !== null && inventory.lotId !== lot.id)) fail('ajustement d’inventaire');
-      adjusted.set(inventory.id, (adjusted.get(inventory.id) ?? 0) + signed(movement));
     } else if (movement.type === 'adjust_in' || movement.type === 'adjust_out') fail('ajustement sans inventaire');
     seqs.add(movement.seq);
     movements.set(movement.id, movement);
@@ -370,15 +455,57 @@ export function validateStock(data: StockData, waves: StockWave[], today: string
     list.push(movement);
     byLot.set(lot.id, list);
   }
-  for (const [id, total] of adjusted) {
-    const inventory = inventories.get(id)!;
-    const gap = inventory.observed - inventory.theoretical;
-    if (Math.sign(total) !== Math.sign(gap) || Math.abs(total) > Math.abs(gap)) fail('ajustements supérieurs à l’écart constaté');
+  for (const notice of notices.values()) {
+    if (notice.movementId === null) continue;
+    const target = movements.get(notice.movementId);
+    if (!target || target.lotId !== notice.lotId) fail('signalement hérité');
+    if (notice.kind === 'production_before_origin' ? target.type !== 'production_adjust' : PRODUCTION_TYPES.includes(target.type) || target.type === 'correction') fail('signalement hérité');
   }
   for (const lot of lots.values()) {
     const list = byLot.get(lot.id) ?? [];
     if (!list.length) fail('lot sans mouvement');
     if (negativeDay(list)) fail(`solde négatif dans le lot ${lotName(lot)}`);
+    if (lot.archivedAt !== null && lotBalance(list) !== 0) fail(`lot archivé contenant encore des poussins (${lotName(lot)})`);
+    // Entrée fondatrice : une seule active. Une entrée suivante n’existe que comme remplacement,
+    // enregistré juste après la correction qui annule la précédente (jamais une seconde ouverture).
+    const entries = list.filter((m) => ENTRY_LIKE.includes(m.type));
+    if (lot.origin === 'incubation' ? entries.length : entries.some((m) => m.type !== list[0].type)) fail('entrée supplémentaire dans un lot');
+    for (let i = 0; i + 1 < entries.length; i++) {
+      // Le remplacement est enregistré juste après la correction, dans la même opération.
+      const undo = correction.get(entries[i].id);
+      if (!undo || entries[i + 1].seq !== undo.seq + 1) fail('entrée remplacée sans correction préalable');
+    }
+    if (lot.origin !== 'incubation') continue;
+    // Production : chaque mouvement reprend exactement le bilan figé de sa clôture.
+    const wave = waveById.get(lot.waveId!)!;
+    const position = new Map(wave.closures.map((closure, index) => [closure.id, index]));
+    let total = 0;
+    let last = -1;
+    for (const movement of list.filter((m) => PRODUCTION_TYPES.includes(m.type))) {
+      const index = position.get(movement.closureId!)!;
+      const alive = wave.closures[index].snapshot?.alive ?? null;
+      total += signed(movement);
+      if (index <= last || alive === null || total !== alive) fail(`production différente du bilan de clôture (${lotName(lot)})`);
+      last = index;
+    }
+    // Chronologie : un mouvement du stock suit la fin réelle de l’incubation (même jour admis).
+    const end = waveEnd(wave);
+    for (const movement of activeMovements(list.filter((m) => !PRODUCTION_TYPES.includes(m.type)), new Set(correction.keys()))) {
+      if (end && movement.effectiveDate < end && !flagged.has(`movement_before_end:${movement.id}`)) fail(`mouvement antérieur à la fin réelle de l’incubation (${lotName(lot)})`);
+    }
+  }
+  const adjusted = activeAdjustments(data.movements, new Set(correction.keys()));
+  for (const inventory of inventories.values()) {
+    if (inventoryScope && !inventoryScope.has(inventory.id)) continue;
+    const total = adjusted.get(inventory.id) ?? 0;
+    if (inventory.voidedAt !== null) {
+      if (total !== 0) fail('inventaire annulé dont les ajustements restent actifs');
+      continue;
+    }
+    const gap = inventory.observed - inventory.theoretical;
+    if (total !== 0 && (Math.sign(total) !== Math.sign(gap) || Math.abs(total) > Math.abs(gap)) && !flagged.has(`inventory_excess:${inventory.id}`)) {
+      fail('ajustements supérieurs à l’écart constaté');
+    }
   }
   const links = new Set<string>();
   for (const link of data.links) {
@@ -386,6 +513,7 @@ export function validateStock(data: StockData, waves: StockWave[], today: string
     if (!wave || links.has(link.waveId)) fail('liaison de production');
     links.add(link.waveId);
     stamp(link.updatedAt, 'date d’une liaison');
+    const lastClosure = wave.closures.at(-1) ?? null;
     if (link.closureId !== null && !wave.closures.some((closure) => closure.id === link.closureId)) fail('clôture d’une liaison');
     const lot = link.lotId === null ? null : lots.get(link.lotId);
     if (link.lotId !== null && !lot) fail('lot d’une liaison');
@@ -394,12 +522,21 @@ export function validateStock(data: StockData, waves: StockWave[], today: string
       if ((lot ?? null) !== production || link.closureId === null) fail('liaison sans lot de production cohérent');
       const total = (byLot.get(production?.id ?? '') ?? []).filter((m) => PRODUCTION_TYPES.includes(m.type)).reduce((sum, m) => sum + signed(m), 0);
       if (link.quantity !== total) fail('quantité intégrée différente des mouvements de production');
+      // La liaison suit toujours le dernier bilan de la vague : intégré s’il est connu, en attente sinon.
+      const alive = lastClosure?.snapshot?.alive ?? null;
+      if (link.closureId !== lastClosure?.id || (link.state === 'integrated' ? alive !== link.quantity : alive !== null)) fail('liaison différente du dernier bilan de clôture');
     } else if (link.state === 'opening') {
-      if (!lot || lot.origin !== 'opening' || lot.waveId !== link.waveId || link.quantity !== null) fail('rattachement à l’inventaire initial');
+      if (!lot || lot.origin !== 'opening' || lot.waveId !== link.waveId || link.quantity !== null || link.closureId !== null) fail('rattachement à l’inventaire initial');
     } else if (link.state === 'historical' || link.state === 'decision') {
-      if (link.lotId !== null || link.quantity !== null || (link.state === 'decision' && link.closureId === null)) fail('liaison historique');
+      if (link.lotId !== null || link.quantity !== null) fail('liaison historique');
+      if (link.state === 'historical' && link.closureId !== null) fail('liaison historique');
+      if (link.state === 'decision' && (link.closureId === null || link.closureId !== lastClosure?.id ||
+        (lastClosure.reopenedAt === null && effectiveEnd(lastClosure as HatchClosure) >= meta.activationDay))) fail('décision en attente sur une clôture récente');
       if (productionLot.has(link.waveId)) fail('lot de production d’une vague historique');
     } else fail('état d’une liaison');
+  }
+  for (const wave of waves) {
+    if (wave.closures.length && !links.has(wave.id)) fail('clôture sans rapprochement avec le stock');
   }
   for (const lot of productionLot.values()) {
     if (!data.links.some((link) => link.lotId === lot.id && (link.state === 'integrated' || link.state === 'pending'))) fail('lot de production sans liaison');
@@ -411,27 +548,92 @@ export function validateStock(data: StockData, waves: StockWave[], today: string
   }
 }
 
+// ---- Reprise d’un historique M5 (M5R, section I) ----------------------------------
+
+/**
+ * Signale, sans rien réécrire, les écritures M5 que les règles M5R refuseraient.
+ * Seule exception : un lot archivé qui contient des poussins est réactivé, comme le
+ * ferait désormais l’écriture qui l’a rempli ; sa date d’archivage reste dans le signalement.
+ * Idempotent : identifiants déterministes, signalements existants conservés.
+ */
+export function adoptLegacyStock(data: StockData, waves: StockWave[]): StockData {
+  if (!data.meta) return data;
+  const waveById = new Map(waves.map((wave) => [wave.id, wave]));
+  const known = new Set(data.notices.map((notice) => notice.id));
+  const notices = [...data.notices];
+  const add = (notice: Omit<StockNotice, 'acknowledgedAt'>) => {
+    if (known.has(notice.id)) return;
+    known.add(notice.id);
+    notices.push({ ...notice, acknowledgedAt: null });
+  };
+  const corrected = correctedIds(data.movements);
+  const byLot = new Map<string, StockMovement[]>();
+  for (const movement of [...data.movements].sort((a, b) => a.seq - b.seq)) byLot.set(movement.lotId, [...byLot.get(movement.lotId) ?? [], movement]);
+  const lots = data.lots.map((lot) => {
+    const list = byLot.get(lot.id) ?? [];
+    for (const movement of list) {
+      if (movement.type === 'production_adjust' && movement.effectiveDate < lot.originDate) {
+        add({ id: `production_before_origin:${movement.id}`, kind: 'production_before_origin', lotId: lot.id, movementId: movement.id, inventoryId: null, detail: null });
+      }
+    }
+    const end = lot.origin === 'incubation' ? waveEnd(waveById.get(lot.waveId ?? '')) : null;
+    for (const movement of activeMovements(list.filter((m) => !PRODUCTION_TYPES.includes(m.type)), corrected)) {
+      if (end && movement.effectiveDate < end) {
+        add({ id: `movement_before_end:${movement.id}`, kind: 'movement_before_end', lotId: lot.id, movementId: movement.id, inventoryId: null, detail: end });
+      }
+    }
+    if (lot.archivedAt !== null && lotBalance(list) > 0) {
+      add({ id: `archived_with_stock:${lot.id}`, kind: 'archived_with_stock', lotId: lot.id, movementId: null, inventoryId: null, detail: lot.archivedAt });
+      return { ...lot, archivedAt: null };
+    }
+    return lot;
+  });
+  const adjusted = activeAdjustments(data.movements, corrected);
+  for (const inventory of data.inventories) {
+    if (inventory.voidedAt !== null) continue;
+    const total = adjusted.get(inventory.id) ?? 0;
+    const gap = inventory.observed - inventory.theoretical;
+    if (total !== 0 && (Math.sign(total) !== Math.sign(gap) || Math.abs(total) > Math.abs(gap))) {
+      add({ id: `inventory_excess:${inventory.id}`, kind: 'inventory_excess', lotId: null, movementId: null, inventoryId: inventory.id, detail: null });
+    }
+  }
+  return { ...data, lots, notices };
+}
+
 // ---- Saisies --------------------------------------------------------------------
 
 export function entryOrigin(type: EntryType): LotOrigin {
   return ENTRY_ORIGIN[type];
 }
 
-/** Écart d’un inventaire encore à répartir entre les lots (0 si réglé). */
+/**
+ * Écart d’un inventaire qui reste à traiter : l’écart constaté moins ses ajustements
+ * encore actifs (un ajustement annulé ne compte plus). 0 pour un constat annulé.
+ * `movements` doit contenir les ajustements de l’inventaire et leurs corrections.
+ */
 export function inventoryRemaining(inventory: StockInventory, movements: StockMovement[]): number {
+  if (inventory.voidedAt !== null) return 0;
+  const corrected = correctedIds(movements);
   const gap = inventory.observed - inventory.theoretical;
-  return gap - movements.filter((m) => m.inventoryId === inventory.id).reduce((sum, m) => sum + signed(m), 0);
+  return gap - movements.filter((m) => m.inventoryId === inventory.id && !corrected.has(m.id)).reduce((sum, m) => sum + signed(m), 0);
 }
 
-// ---- Format portable (modèle de sauvegarde 6) -------------------------------------
+// ---- Format portable (modèle de sauvegarde 7) -------------------------------------
 // Les lots et les mouvements sont écrits en lignes compactes, précédées de la liste de
 // leurs colonnes : 10 000 mouvements occupent environ 1 Mo au lieu de 2,5 Mo en objets.
+// Le modèle 7 (M5R) ajoute l’annulation d’un inventaire et les signalements hérités.
 
 export const PORTABLE_COLUMNS = {
   lots: ['id', 'speciesId', 'origin', 'waveId', 'originDate', 'hatchDate', 'label', 'note', 'createdAt', 'archivedAt', 'balance'],
   movements: ['id', 'seq', 'lotId', 'type', 'direction', 'quantity', 'effectiveDate', 'recordedAt', 'note', 'waveId', 'closureId', 'correctsId', 'inventoryId'],
   links: ['waveId', 'lotId', 'state', 'closureId', 'quantity', 'updatedAt'],
-  inventories: ['id', 'speciesId', 'lotId', 'countedOn', 'recordedAt', 'theoretical', 'observed', 'note'],
+  inventories: ['id', 'speciesId', 'lotId', 'countedOn', 'recordedAt', 'theoretical', 'observed', 'note', 'voidedAt', 'voidReason'],
+  notices: ['id', 'kind', 'lotId', 'movementId', 'inventoryId', 'detail', 'acknowledgedAt'],
+} as const;
+/** Colonnes du modèle 6 (M5), relues pour reprendre les sauvegardes M5. */
+export const PORTABLE_COLUMNS_6 = {
+  lots: PORTABLE_COLUMNS.lots, movements: PORTABLE_COLUMNS.movements, links: PORTABLE_COLUMNS.links,
+  inventories: PORTABLE_COLUMNS.inventories.slice(0, 8),
 } as const;
 type Table = keyof typeof PORTABLE_COLUMNS;
 export type PortableStock = {
@@ -444,18 +646,23 @@ export function stockToPortable(data: StockData | undefined | null): PortableSto
   if (!data?.meta) return null;
   const balances = new Map<string, number>();
   for (const movement of data.movements) balances.set(movement.lotId, (balances.get(movement.lotId) ?? 0) + signed(movement));
-  const rows = <T extends Record<string, unknown>>(table: Table, list: T[], extra: (item: T) => Record<string, unknown> = () => ({})) =>
+  const rows = <T extends object>(table: Table, list: T[], extra: (item: T) => Record<string, unknown> = () => ({})) =>
     list.map((item) => {
       const full: Record<string, unknown> = { ...item, ...extra(item) };
       return PORTABLE_COLUMNS[table].map((column) => full[column] ?? null);
     });
   return {
     activatedAt: data.meta.activatedAt, activationDay: data.meta.activationDay,
-    columns: { lots: [...PORTABLE_COLUMNS.lots], movements: [...PORTABLE_COLUMNS.movements], links: [...PORTABLE_COLUMNS.links], inventories: [...PORTABLE_COLUMNS.inventories] },
+    columns: {
+      lots: [...PORTABLE_COLUMNS.lots], movements: [...PORTABLE_COLUMNS.movements], links: [...PORTABLE_COLUMNS.links],
+      inventories: [...PORTABLE_COLUMNS.inventories], notices: [...PORTABLE_COLUMNS.notices],
+    },
     lots: rows('lots', data.lots, (lot) => ({ balance: balances.get(lot.id) ?? 0 })),
     movements: rows('movements', [...data.movements].sort((a, b) => a.seq - b.seq)),
     links: rows('links', data.links),
     inventories: rows('inventories', data.inventories),
+    // Point de récupération M5 : aucun signalement n’existait encore.
+    notices: rows('notices', data.notices ?? []),
   };
 }
 
@@ -465,7 +672,8 @@ const KINDS: { [K in Table]: Kind[] } = {
   lots: ['id', 'text?', 'text?', 'id?', 'day', 'day?', 'text?', 'text?', 'stamp', 'stamp?', 'int'],
   movements: ['id', 'int', 'id', 'text?', 'sign', 'int', 'day', 'stamp', 'text?', 'id?', 'id?', 'id?', 'id?'],
   links: ['id', 'id?', 'text?', 'id?', 'int?', 'stamp'],
-  inventories: ['id', 'text?', 'id?', 'day', 'stamp', 'int', 'int', 'text?'],
+  inventories: ['id', 'text?', 'id?', 'day', 'stamp', 'int', 'int', 'text?', 'stamp?', 'text?'],
+  notices: ['id', 'text?', 'id?', 'id?', 'id?', 'text?', 'stamp?'],
 };
 
 function cell(value: unknown, kind: Kind, label: string): unknown {
@@ -483,23 +691,29 @@ function cell(value: unknown, kind: Kind, label: string): unknown {
   return value;
 }
 
-/** Conversion du stock portable en données, avec contrôle des colonnes et des types. */
-export function readPortableStock(value: unknown): StockData & { balances: Map<string, number> } {
+/**
+ * Conversion du stock portable en données, avec contrôle des colonnes et des types.
+ * `model` 6 : sauvegarde M5, sans annulation d’inventaire ni signalement.
+ */
+export function readPortableStock(value: unknown, model: 6 | 7 = 7): StockData & { balances: Map<string, number> } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new StockError('Stock incohérent : contenu.');
   const raw = value as Record<string, unknown>;
-  const keys = ['activatedAt', 'activationDay', 'columns', 'lots', 'movements', 'links', 'inventories'];
+  const spec: Record<string, readonly string[]> = model === 6 ? PORTABLE_COLUMNS_6 : PORTABLE_COLUMNS;
+  const tables = Object.keys(spec) as Table[];
+  const keys = ['activatedAt', 'activationDay', 'columns', ...tables];
   if (Object.keys(raw).length !== keys.length || keys.some((key) => !Object.hasOwn(raw, key))) throw new StockError('Stock incohérent : contenu.');
   const columns = raw.columns as Record<string, unknown>;
-  if (!columns || typeof columns !== 'object' || Object.keys(columns).length !== 4 ||
-      (Object.keys(PORTABLE_COLUMNS) as Table[]).some((table) => JSON.stringify(columns[table]) !== JSON.stringify(PORTABLE_COLUMNS[table]))) {
+  if (!columns || typeof columns !== 'object' || Object.keys(columns).length !== tables.length ||
+      tables.some((table) => JSON.stringify(columns[table]) !== JSON.stringify(spec[table]))) {
     throw new StockError('Stock incohérent : colonnes inattendues.');
   }
   const table = <T>(name: Table): T[] => {
     const list = raw[name];
     if (!Array.isArray(list)) throw new StockError(`Stock incohérent : ${name}.`);
     return list.map((row) => {
-      if (!Array.isArray(row) || row.length !== PORTABLE_COLUMNS[name].length) throw new StockError(`Stock incohérent : ligne de ${name}.`);
-      return Object.fromEntries(PORTABLE_COLUMNS[name].map((column, index) => [column, cell(row[index], KINDS[name][index], `${name}.${column}`)])) as T;
+      if (!Array.isArray(row) || row.length !== spec[name].length) throw new StockError(`Stock incohérent : ligne de ${name}.`);
+      const entry = Object.fromEntries(spec[name].map((column, index) => [column, cell(row[index], KINDS[name][index], `${name}.${column}`)]));
+      return (name === 'inventories' && model === 6 ? { ...entry, voidedAt: null, voidReason: null } : entry) as T;
     });
   };
   const text = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
@@ -511,19 +725,35 @@ export function readPortableStock(value: unknown): StockData & { balances: Map<s
     movements: table<StockMovement>('movements').sort((a, b) => a.seq - b.seq),
     links: table<ProductionLink>('links').sort((a, b) => text(a.waveId, b.waveId)),
     inventories: table<StockInventory>('inventories').sort((a, b) => text(a.recordedAt, b.recordedAt) || text(a.id, b.id)),
+    notices: model === 6 ? [] : table<StockNotice>('notices').sort((a, b) => text(a.id, b.id)),
     balances: new Map(lots.map((lot) => [lot.id, lot.balance])),
   };
 }
 
-/** Lecture stricte du stock portable : colonnes, types, références, soldes recalculés et soldes enregistrés. */
+function checkBalances(data: StockData, balances: Map<string, number>) {
+  const computed = new Map<string, number>();
+  for (const movement of data.movements) computed.set(movement.lotId, (computed.get(movement.lotId) ?? 0) + signed(movement));
+  for (const lot of data.lots) {
+    if ((computed.get(lot.id) ?? 0) !== balances.get(lot.id)) throw new StockError(`Stock incohérent : le solde enregistré du lot ${lotName(lot)} ne correspond pas à ses mouvements.`);
+  }
+}
+
+/** Lecture stricte du stock portable : colonnes, types, références, production, soldes recalculés et soldes enregistrés. */
 export function stockFromPortable(value: unknown, waves: StockWave[], today: string): StockData | null {
   if (value === null) return null;
   const { balances, ...data } = readPortableStock(value);
   validateStock(data, waves, today);
-  const computed = new Map<string, number>();
-  for (const movement of data.movements) computed.set(movement.lotId, (computed.get(movement.lotId) ?? 0) + signed(movement));
-  for (const lot of data.lots) {
-    if (computed.get(lot.id) !== balances.get(lot.id)) throw new StockError(`Stock incohérent : le solde enregistré du lot ${lotName(lot)} ne correspond pas à ses mouvements.`);
-  }
+  checkBalances(data, balances);
   return data;
+}
+
+/**
+ * Sauvegarde M5 (modèle 6) : lecture stricte de ses colonnes et de ses soldes, puis reprise
+ * de l’historique (signalements, réactivation) avant la validation M5R complète.
+ */
+export function upgradePortableStock6(value: unknown, waves: StockWave[]): PortableStock | null {
+  if (value === null) return null;
+  const { balances, ...data } = readPortableStock(value, 6);
+  checkBalances(data, balances);
+  return stockToPortable(adoptLegacyStock(data, waves));
 }

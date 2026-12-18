@@ -1,3 +1,4 @@
+import { adoptLegacyStockStep } from './stockLegacy';
 export type BindValue = string | number | null;
 
 /** Surface SQLite commune à Expo et au moteur utilisé par les tests Node. */
@@ -285,7 +286,42 @@ export const MIGRATIONS = [`
   CREATE TRIGGER stock_lot_kept BEFORE DELETE ON stock_lots
   WHEN (SELECT stock_replacing FROM app_metadata WHERE singleton = 1) = 0
   BEGIN SELECT RAISE(ABORT, 'Un lot de stock ne peut pas être supprimé. Archivez-le.'); END;
+`, `
+  -- M5R : annulation explicite et historisée d’un inventaire erroné (le constat reste figé)
+  -- et signalements des écritures M5 que les règles M5R refuseraient. Les mouvements,
+  -- identifiants, dates et motifs existants ne sont jamais réécrits.
+  CREATE TABLE stock_inventory_voids (
+    inventory_id TEXT NOT NULL PRIMARY KEY REFERENCES stock_inventories(id) ON DELETE RESTRICT,
+    voided_at TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK(length(trim(reason)) > 0)
+  );
+  CREATE TABLE stock_notices (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    kind TEXT NOT NULL CHECK(kind IN ('production_before_origin','movement_before_end','archived_with_stock','inventory_excess')),
+    lot_id TEXT REFERENCES stock_lots(id) ON DELETE RESTRICT,
+    movement_id TEXT REFERENCES stock_movements(id) ON DELETE RESTRICT,
+    inventory_id TEXT REFERENCES stock_inventories(id) ON DELETE RESTRICT,
+    detail TEXT,
+    acknowledged_at TEXT,
+    CHECK((kind = 'inventory_excess') = (inventory_id IS NOT NULL AND lot_id IS NULL)),
+    CHECK((kind IN ('production_before_origin','movement_before_end')) = (movement_id IS NOT NULL))
+  );
+  CREATE TRIGGER stock_inventory_void_frozen BEFORE UPDATE ON stock_inventory_voids
+  BEGIN SELECT RAISE(ABORT, 'L’annulation d’un inventaire ne peut pas être modifiée.'); END;
+  CREATE TRIGGER stock_inventory_void_kept BEFORE DELETE ON stock_inventory_voids
+  WHEN (SELECT stock_replacing FROM app_metadata WHERE singleton = 1) = 0
+  BEGIN SELECT RAISE(ABORT, 'L’annulation d’un inventaire ne peut pas être supprimée.'); END;
+  CREATE TRIGGER stock_notice_frozen BEFORE UPDATE ON stock_notices
+  WHEN OLD.acknowledged_at IS NOT NULL OR NEW.acknowledged_at IS NULL OR NEW.id IS NOT OLD.id OR NEW.kind IS NOT OLD.kind
+    OR NEW.lot_id IS NOT OLD.lot_id OR NEW.movement_id IS NOT OLD.movement_id OR NEW.inventory_id IS NOT OLD.inventory_id OR NEW.detail IS NOT OLD.detail
+  BEGIN SELECT RAISE(ABORT, 'Un signalement ne peut être que marqué comme vérifié.'); END;
+  CREATE TRIGGER stock_notice_kept BEFORE DELETE ON stock_notices
+  WHEN (SELECT stock_replacing FROM app_metadata WHERE singleton = 1) = 0
+  BEGIN SELECT RAISE(ABORT, 'Un signalement ne peut pas être supprimé.'); END;
 `];
+
+/** Étapes de reprise exécutées après le SQL d’une migration (clé : version atteinte). */
+const AFTER_MIGRATION: Record<number, (db: SqlConnection) => Promise<void>> = { 8: adoptLegacyStockStep };
 
 export async function migrateSchema(db: SqlConnection): Promise<void> {
   await inTransaction(db, async () => {
@@ -295,6 +331,8 @@ export async function migrateSchema(db: SqlConnection): Promise<void> {
     }
     for (let i = version; i < MIGRATIONS.length; i++) {
       await db.execAsync(MIGRATIONS[i]);
+      // Étape en JavaScript dans la même transaction que le DDL de la migration.
+      await AFTER_MIGRATION[i + 1]?.(db);
       await db.execAsync(`PRAGMA user_version = ${i + 1}`);
     }
   });

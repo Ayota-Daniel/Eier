@@ -53,3 +53,5 @@ export const recordInventory = (input: InventoryInput) => write('inventaire', (s
 export const resolveInventory = (id: string, allocations: { lotId: string; quantity: number }[]) => write('répartition', (stock) => stock.resolveInventory(id, allocations));
 export const resolveDecision = (waveId: string, choice: 'integrate' | 'historical') => write('décision', (stock) => stock.resolveDecision(waveId, choice));
 export const updateLotInfo = (input: LotInfoInput) => write('lot', (stock) => stock.updateLot(input));
+export const voidInventory = (id: string, reason: string) => write('annulation d’inventaire', (stock) => stock.voidInventory(id, reason));
+export const acknowledgeNotice = (id: string) => write('signalement vérifié', (stock) => stock.acknowledgeNotice(id));

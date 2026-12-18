@@ -4,9 +4,9 @@
  * la même opération atomique.
  */
 import { useState } from 'react';
-import { Keyboard, ScrollView, View } from 'react-native';
+import { Keyboard, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { PRODUCTION_TYPES } from '../../lib/stock';
 import { correctMovement, loadMovement } from '../../lib/stockService';
 import { dayKey } from '../../lib/stages';
@@ -15,7 +15,7 @@ import { useDialog } from '../AppDialog';
 import { ScreenHeader } from '../ScreenHeader';
 import { Text } from '../ui';
 import {
-  Banner, Choice, DateField, ErrorCard, Field, frenchDay, goBack, LoadingCard, lotName, movementLabel, NoteInput, NumberInput, PrimaryButton, signedNum,
+  Banner, Choice, DateField, ErrorCard, Field, frenchDay, goBack, LoadingCard, lotName, movementLabel, NoteInput, NumberInput, PrimaryButton, reactivatedText, signedNum,
   speciesText, useStockLoad, useStockStyles,
 } from './kit';
 
@@ -46,11 +46,12 @@ export function StockCorrectScreen() {
     }
     setBusy(true);
     try {
-      await correctMovement({
+      const { reactivated } = await correctMovement({
         movementId: view.movement.id, reason,
         replacement: mode === 'replace' ? { quantity: amount, effectiveDate: date ?? view.movement.effectiveDate } : null,
       });
       app.dataChanged();
+      if (reactivated.length) void dialog({ title: 'Lot réactivé', variant: 'success', message: reactivatedText(reactivated) });
       goBack();
     } catch (error) {
       void dialog({ title: 'Correction refusée', variant: 'error', message: error instanceof Error ? error.message : 'Enregistrement impossible.' });
@@ -79,6 +80,15 @@ export function StockCorrectScreen() {
             <Banner tone="info" icon="information-outline">
               Le mouvement d’origine reste dans l’historique. Une écriture inverse de {signedNum(-m.direction * m.quantity)} est enregistrée avec votre motif.
             </Banner>
+            {view.inventory && <>
+              <Banner tone="info" icon="clipboard-check-outline">
+                Cet ajustement régularise l’inventaire du {frenchDay(view.inventory.countedOn)} (écart constaté {signedNum(view.inventory.observed - view.inventory.theoretical)}).
+                Annulé, l’écart redevient à traiter. Si le comptage lui-même était faux, annulez plutôt le constat.
+              </Banner>
+              <Pressable onPress={() => router.push({ pathname: '/stock/inventory', params: { resolve: view.inventory!.id } })} style={k.secondary} accessibilityRole="button">
+                <Text style={k.secondaryText}>Ouvrir l’inventaire</Text>
+              </Pressable>
+            </>}
             <Field label="Correction">
               <Choice options={MODES} value={mode} onChange={setMode} />
             </Field>
@@ -86,7 +96,7 @@ export function StockCorrectScreen() {
               <Field label="Quantité juste">
                 <NumberInput value={quantity ?? String(m.quantity)} onChange={setQuantity} label="Quantité juste" />
               </Field>
-              {m.type !== 'opening' && <Field label="Date juste">
+              {m.type !== 'opening' && !m.inventoryId && <Field label="Date juste">
                 <DateField value={date ?? m.effectiveDate} onChange={setDate} label="Date juste" max={today} min={view.lot.originDate} />
               </Field>}
             </>}

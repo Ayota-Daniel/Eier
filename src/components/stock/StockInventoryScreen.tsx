@@ -9,14 +9,15 @@ import { Keyboard, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams } from 'expo-router';
 import { getSpecies, shortName } from '../../lib/species';
-import { loadInventory, loadInventoryContext, loadStockOverview, recordInventory, resolveInventory } from '../../lib/stockService';
+import { loadInventory, loadInventoryContext, loadStockOverview, recordInventory, resolveInventory, voidInventory } from '../../lib/stockService';
 import { dayKey } from '../../lib/stages';
 import { useApp } from '../AppProvider';
 import { useDialog } from '../AppDialog';
 import { ScreenHeader } from '../ScreenHeader';
 import { Text, TextInput } from '../ui';
 import {
-  Banner, boundedLots, Choice, DateField, ErrorCard, Field, LotSearch, frenchDay, goBack, LoadingCard, lotName, NoteInput, num, NumberInput, PrimaryButton, signedNum, speciesText, Tile,
+  Banner, boundedLots, Choice, DateField, ErrorCard, Field, LotSearch, frenchDay, goBack, LoadingCard, lotName, movementLabel, NoteInput, num, NumberInput, PrimaryButton,
+  reactivatedText, signedNum, speciesText, Tile,
   useStockLoad, useStockStyles,
 } from './kit';
 
@@ -63,11 +64,12 @@ function NewInventory({ lotParam }: { lotParam: string | null }) {
     if (allocations === null) return void dialog({ title: 'Répartition invalide', variant: 'warning', message: `Répartissez exactement ${num(Math.abs(gap!))} poussin(s) entre les lots, ou enregistrez l’écart sans le répartir.` });
     setBusy(true);
     try {
-      await recordInventory({ speciesId: chosen, lotId, countedOn: date, observed: count, note: note || null, allocations });
+      const { reactivated } = await recordInventory({ speciesId: chosen, lotId, countedOn: date, observed: count, note: note || null, allocations });
       app.dataChanged();
       void dialog({
         title: 'Inventaire enregistré', variant: 'success',
-        message: gap ? `Écart de ${signedNum(gap)} ${allocations.length || lotId ? 'ajusté' : 'à répartir plus tard (rapprochement signalé dans le stock)'}.` : 'Aucun écart : le stock correspond au comptage.',
+        message: (gap ? `Écart de ${signedNum(gap)} ${allocations.length || lotId ? 'ajusté' : 'à répartir plus tard (rapprochement signalé dans le stock)'}.` : 'Aucun écart : le stock correspond au comptage.') +
+          (reactivated.length ? `\n\n${reactivatedText(reactivated)}` : ''),
       });
       goBack();
     } catch (error) {
@@ -164,44 +166,94 @@ function AllocationEditor({ lots, gap, split, onSplit, mode, onMode, fixed }: {
   </>;
 }
 
+/**
+ * Régularisation d’un inventaire (M5R) : l’écart qui reste à traiter se répartit entre les
+ * lots, ou le constat erroné est annulé explicitement (motif obligatoire, ajustements
+ * actifs compensés). Le constat d’origine n’est jamais modifié.
+ */
 function ResolveInventory({ id }: { id: string }) {
   const k = useStockStyles();
   const app = useApp();
   const dialog = useDialog();
   const load = useStockLoad(() => loadInventory(id), id);
   const [split, setSplit] = useState<Record<string, string>>({});
+  const [voiding, setVoiding] = useState(false);
+  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const view = load.data;
+  const done = (reactivated: string[], title: string, message: string) => {
+    app.dataChanged();
+    void dialog({ title, variant: 'success', message: reactivated.length ? `${message}\n\n${reactivatedText(reactivated)}` : message });
+    goBack();
+  };
   const save = async () => {
     if (!view || busy) return;
     const allocations = toAllocations(split, view.remaining);
     if (!allocations?.length) return void dialog({ title: 'Répartition invalide', variant: 'warning', message: `Répartissez exactement ${num(Math.abs(view.remaining))} poussin(s) entre les lots.` });
     setBusy(true);
     try {
-      await resolveInventory(id, allocations);
-      app.dataChanged();
-      goBack();
+      done((await resolveInventory(id, allocations)).reactivated, 'Écart régularisé', `Ajustement de ${signedNum(view.remaining)} enregistré.`);
     } catch (error) {
       void dialog({ title: 'Répartition refusée', variant: 'error', message: error instanceof Error ? error.message : 'Enregistrement impossible.' });
     } finally {
       setBusy(false);
     }
   };
+  const cancel = async () => {
+    Keyboard.dismiss();
+    if (!view || busy) return;
+    if (!reason.trim()) return void dialog({ title: 'Motif manquant', variant: 'warning', message: 'Indiquez pourquoi ce constat d’inventaire était erroné.' });
+    const active = view.adjustments.filter((m) => !m.corrected);
+    const choice = await dialog({
+      title: 'Annuler ce constat ?', variant: 'confirmation',
+      message: `Le constat du ${frenchDay(view.inventory.countedOn)} restera dans l’historique, marqué comme annulé avec votre motif.` +
+        (active.length ? ` ${active.length} ajustement(s) actif(s) seront compensés par une correction.` : ''),
+      actions: [{ key: 'cancel', label: 'Garder le constat', tone: 'secondary' }, { key: 'void', label: 'Annuler le constat' }],
+    });
+    if (choice !== 'void') return;
+    setBusy(true);
+    try {
+      done((await voidInventory(id, reason)).reactivated, 'Constat annulé', 'Le constat est annulé. Enregistrez un nouvel inventaire si nécessaire.');
+    } catch (error) {
+      void dialog({ title: 'Annulation refusée', variant: 'error', message: error instanceof Error ? error.message : 'Enregistrement impossible.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const inventory = view?.inventory;
+  const scope = inventory?.lotId ? view?.lots.find((item) => item.lot.id === inventory.lotId)?.lot : null;
   return (
     <SafeAreaView style={k.safe} edges={['top', 'left', 'right', 'bottom']}>
-      <ScreenHeader title="Répartir un écart" onBack={goBack} />
+      <ScreenHeader title="Régulariser un inventaire" onBack={goBack} />
       <ScrollView contentContainerStyle={k.content} keyboardShouldPersistTaps="handled">
         {!view && !load.error && <LoadingCard label="Lecture de l’inventaire…" />}
         {load.error && <ErrorCard title="Inventaire indisponible" message={load.error} onRetry={load.retry} />}
-        {view && <>
+        {view && inventory && <>
           <View style={[k.card, { marginTop: 8 }]}>
-            <Text style={k.cardTitle}>Inventaire du {frenchDay(view.inventory.countedOn)} · {speciesText(view.inventory.speciesId)}</Text>
-            <Text style={k.body}>Théorique {num(view.inventory.theoretical)} · observé {num(view.inventory.observed)}{view.inventory.note ? `\n${view.inventory.note}` : ''}</Text>
-            <Text style={[k.body, { fontWeight: '800' }]}>Reste à répartir : {signedNum(view.remaining)}</Text>
+            <Text style={k.cardTitle}>Inventaire du {frenchDay(inventory.countedOn)} · {speciesText(inventory.speciesId)}{scope ? ` · ${lotName(scope)}` : ''}</Text>
+            <Text style={k.body}>Théorique {num(inventory.theoretical)} · observé {num(inventory.observed)} · écart {signedNum(inventory.observed - inventory.theoretical)}{inventory.note ? `\n${inventory.note}` : ''}</Text>
+            {view.adjustments.map((m) => <Text key={m.id} style={[k.muted, m.corrected && { textDecorationLine: 'line-through' }]}>
+              {movementLabel(m)} {signedNum(m.direction * m.quantity)}{m.corrected ? ' · annulé' : ''}
+            </Text>)}
+            {!inventory.voidedAt && <Text style={[k.body, { fontWeight: '800' }]}>Reste à traiter : {signedNum(view.remaining)}</Text>}
           </View>
-          {view.remaining === 0 ? <Banner tone="info" icon="check">Cet écart est entièrement réparti.</Banner> : <>
-            <AllocationEditor lots={view.lots} gap={view.remaining} split={split} onSplit={setSplit} mode="now" onMode={() => undefined} fixed />
-            <PrimaryButton label="Enregistrer la répartition" icon="check" busy={busy} onPress={() => void save()} />
+          {inventory.voidedAt ? <Banner tone="info" icon="close-circle-outline">
+            Constat annulé le {frenchDay(inventory.voidedAt.slice(0, 10))} : {inventory.voidReason}
+          </Banner> : <>
+            {view.remaining === 0 ? <Banner tone="info" icon="check">Cet écart est entièrement régularisé.</Banner> : <>
+              <AllocationEditor lots={view.lots} gap={view.remaining} split={split} onSplit={setSplit} mode="now" onMode={() => undefined} fixed />
+              <PrimaryButton label="Enregistrer l’ajustement" icon="check" busy={busy} onPress={() => void save()} />
+            </>}
+            {!voiding ? <Pressable onPress={() => setVoiding(true)} style={[k.secondary, { marginTop: 10 }]} accessibilityRole="button">
+              <Text style={k.secondaryText}>Le comptage était faux : annuler ce constat</Text>
+            </Pressable> : <>
+              <Field label="Motif de l’annulation (obligatoire)">
+                <NoteInput value={reason} onChange={setReason} label="Motif de l’annulation" placeholder="Ex. : un parquet oublié lors du comptage" />
+              </Field>
+              <Pressable onPress={() => void cancel()} disabled={busy} style={[k.secondary, { marginTop: 10 }]} accessibilityRole="button">
+                <Text style={k.secondaryText}>Annuler ce constat</Text>
+              </Pressable>
+            </>}
           </>}
           <Pressable onPress={goBack} style={[k.secondary, { marginTop: 10 }]} accessibilityRole="button"><Text style={k.secondaryText}>Plus tard</Text></Pressable>
         </>}

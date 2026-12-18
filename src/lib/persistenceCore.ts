@@ -1,7 +1,7 @@
 import type { Wave } from './storage';
 import type { Tracking, TrackingChange, WaveRecords } from './tracking';
 import type { HatchChange, HatchCycle, WaveHatching } from './hatching';
-import type { StockData } from './stock';
+import { adoptLegacyStock, type StockData, type StockInventory } from './stock';
 import type { StockRepository } from './sqlite/stock';
 
 export const KEYS = {
@@ -41,14 +41,37 @@ export type KeyValueStore = {
 };
 /** `stock` absent : stock non initialisé (ou point de récupération antérieur à M5). */
 export type Snapshot = Record<(typeof RESTORE_KEYS)[number], string | null> & { tracking?: WaveRecords[]; hatching?: WaveHatching[]; stock?: StockData };
-export type Journal = { version: 1 | 2 | 3 | 4 | 5; state: 'pending' | 'committed' | 'rolledBack'; createdAt: string; before: Snapshot };
+/** Version 6 (M5R) : le stock du point de récupération porte annulations d’inventaire et signalements. */
+export type Journal = { version: 1 | 2 | 3 | 4 | 5 | 6; state: 'pending' | 'committed' | 'rolledBack'; createdAt: string; before: Snapshot };
 
 export class RecoveryError extends Error {}
 
-function isStockShape(value: unknown): boolean {
+function isStockShape(value: unknown, version: number): boolean {
   if (!value || typeof value !== 'object') return false;
   const stock = value as Record<string, unknown>;
-  return ['lots', 'movements', 'links', 'inventories'].every((key) => Array.isArray(stock[key])) && typeof stock.meta === 'object';
+  return ['lots', 'movements', 'links', 'inventories', ...(version >= 6 ? ['notices'] : [])].every((key) => Array.isArray(stock[key])) && typeof stock.meta === 'object';
+}
+
+/**
+ * Point de récupération M5 (version 5) : son stock est repris comme une base M5
+ * (signalements, réactivation), afin de rester exportable et restaurable par M5R.
+ */
+function adoptJournalStock(before: Snapshot): Snapshot {
+  if (!before.stock) return before;
+  const old = before.stock as StockData;
+  const stock: StockData = {
+    ...old, notices: [],
+    inventories: old.inventories.map((entry): StockInventory => ({ ...entry, voidedAt: null, voidReason: null })),
+  };
+  let waves: { id: string; speciesId: string }[] = [];
+  try {
+    const parsed = JSON.parse(before[KEYS.history] ?? '[]');
+    if (Array.isArray(parsed)) waves = parsed.filter((wave) => wave && typeof wave.id === 'string' && typeof wave.speciesId === 'string');
+  } catch {
+    // Historique illisible : la restauration du point le refusera de toute façon.
+  }
+  const closures = new Map((before.hatching ?? []).map((cycle) => [cycle.waveId, cycle.closures]));
+  return { ...before, stock: adoptLegacyStock(stock, waves.map((wave) => ({ id: wave.id, speciesId: wave.speciesId, closures: closures.get(wave.id) ?? [] }))) };
 }
 
 export async function readSnapshot(store: KeyValueStore): Promise<Snapshot> {
@@ -78,13 +101,13 @@ export async function readRecoveryPoint(store: Pick<KeyValueStore, 'getItem'>): 
   if (content === null) return null;
   try {
     const journal = JSON.parse(content) as Journal;
-    if ([1, 2, 3, 4, 5].includes(journal.version) && ['pending', 'committed', 'rolledBack'].includes(journal.state) &&
+    if ([1, 2, 3, 4, 5, 6].includes(journal.version) && ['pending', 'committed', 'rolledBack'].includes(journal.state) &&
       typeof journal.createdAt === 'string' && Number.isFinite(Date.parse(journal.createdAt)) && journal.before &&
       (journal.version === 1 ? journal.before.tracking === undefined : journal.before.tracking === undefined || Array.isArray(journal.before.tracking)) &&
       (journal.before.hatching === undefined || (journal.version >= 4 && Array.isArray(journal.before.hatching))) &&
-      (journal.before.stock === undefined || (journal.version === 5 && isStockShape(journal.before.stock))) &&
+      (journal.before.stock === undefined || (journal.version >= 5 && isStockShape(journal.before.stock, journal.version))) &&
       RESTORE_KEYS.every((key) => Object.hasOwn(journal.before, key) && (journal.before[key] === null || typeof journal.before[key] === 'string'))) {
-      return journal;
+      return journal.version === 5 ? { ...journal, before: adoptJournalStock(journal.before) } : journal;
     }
   } catch {
     // Un journal illisible bloque les écritures jusqu’à récupération.

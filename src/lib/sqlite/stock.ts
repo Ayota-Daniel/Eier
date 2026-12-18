@@ -1,21 +1,16 @@
 import {
-  balanceAt, checkDay, checkLabel, checkNote, checkQuantity, checkTimeline, entryOrigin, integrate, inventoryRemaining,
-  ENTRY_TYPES, EXIT_TYPES, lotTotals, MOVEMENT_TYPES, planClosure, PRODUCTION_TYPES, StockError, validateStock, type ClosurePlan, type ClosurePlanInput, type EntryType,
-  type ExitType, type LotTotals, type ProductionLink, type StockData, type StockInventory, type StockLot, type StockMeta, type StockMovement,
-  type StockWave,
+  activeMovements, balanceAt, checkDay, checkLabel, checkNote, checkQuantity, checkTimeline, entryOrigin, frenchDay, integrate, inventoryRemaining,
+  ENTRY_TYPES, EXIT_TYPES, lotBalance, lotName, lotTotals, MOVEMENT_TYPES, planClosure, PRODUCTION_TYPES, signed, StockError, validateStock,
+  type ClosurePlan, type ClosurePlanInput, type EntryType, type ExitType, type LotTotals, type NoticeKind, type ProductionLink, type StockData,
+  type StockInventory, type StockLot, type StockMeta, type StockMovement, type StockNotice, type StockWave,
 } from '../stock';
-import { activeClosure, firstHatchDate, type HatchChange, type HatchCycle } from '../hatching';
+import { activeClosure, effectiveEnd, firstHatchDate, type HatchChange, type HatchCycle } from '../hatching';
 import { SPECIES } from '../species';
 import { trackingToday } from '../tracking';
-import { inTransaction, type SqlConnection } from './schema';
+import { inTransaction, type BindValue, type SqlConnection } from './schema';
+import { INVENTORY, LINK, LOT, marks, MOVEMENT, NOTICE, readMeta, readStock, readStockWaves } from './stockRead';
 
-const LOT = `SELECT id, species_id AS speciesId, origin, wave_id AS waveId, origin_date AS originDate, hatch_date AS hatchDate,
-  label, note, created_at AS createdAt, archived_at AS archivedAt FROM stock_lots`;
-const MOVEMENT = `SELECT id, seq, lot_id AS lotId, type, direction, quantity, effective_date AS effectiveDate, recorded_at AS recordedAt,
-  note, wave_id AS waveId, closure_id AS closureId, corrects_id AS correctsId, inventory_id AS inventoryId FROM stock_movements`;
-const LINK = 'SELECT wave_id AS waveId, lot_id AS lotId, state, closure_id AS closureId, quantity, updated_at AS updatedAt FROM stock_production_links';
-const INVENTORY = `SELECT id, species_id AS speciesId, lot_id AS lotId, counted_on AS countedOn, recorded_at AS recordedAt,
-  theoretical, observed, note FROM stock_inventories`;
+export { readMeta, readStock } from './stockRead';
 
 /**
  * Vide le stock (restauration). Les clés `RESTRICT` sont vérifiées ligne par ligne : les
@@ -23,6 +18,8 @@ const INVENTORY = `SELECT id, species_id AS speciesId, lot_id AS lotId, counted_
  * mouvements avant les inventaires et les lots qu’ils référencent.
  */
 async function deleteAllStock(db: SqlConnection) {
+  await db.runAsync('DELETE FROM stock_notices');
+  await db.runAsync('DELETE FROM stock_inventory_voids');
   await db.runAsync('DELETE FROM stock_production_links');
   await db.runAsync('DELETE FROM stock_movements WHERE corrects_id IS NOT NULL');
   await db.runAsync('DELETE FROM stock_movements');
@@ -35,49 +32,6 @@ let counter = 0;
 export function newStockId(prefix: string): string {
   counter = (counter + 1) % 1_679_616;
   return `${prefix}${Date.now().toString(36)}${counter.toString(36).padStart(4, '0')}${Math.floor(Math.random() * 46_656).toString(36)}`;
-}
-
-export async function readMeta(db: SqlConnection): Promise<StockMeta | null> {
-  const row = await db.getFirstAsync<{ activatedAt: string | null; activationDay: string | null }>(
-    'SELECT stock_activated_at AS activatedAt, stock_activation_day AS activationDay FROM app_metadata WHERE singleton = 1');
-  return row?.activatedAt && row.activationDay ? { activatedAt: row.activatedAt, activationDay: row.activationDay } : null;
-}
-
-export async function readStock(db: SqlConnection): Promise<StockData> {
-  const [meta, lots, movements, links, inventories] = await Promise.all([
-    readMeta(db),
-    db.getAllAsync<StockLot>(`${LOT} ORDER BY created_at, id`),
-    db.getAllAsync<StockMovement>(`${MOVEMENT} ORDER BY seq`),
-    db.getAllAsync<ProductionLink>(`${LINK} ORDER BY wave_id`),
-    db.getAllAsync<StockInventory>(`${INVENTORY} ORDER BY recorded_at, id`),
-  ]);
-  return { meta, lots, movements, links, inventories };
-}
-
-async function insertLot(db: SqlConnection, lot: StockLot) {
-  await db.runAsync(`INSERT INTO stock_lots(id,species_id,origin,wave_id,origin_date,hatch_date,label,note,created_at,archived_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?)`, lot.id, lot.speciesId, lot.origin, lot.waveId, lot.originDate, lot.hatchDate, lot.label, lot.note, lot.createdAt, lot.archivedAt);
-}
-
-async function updateLot(db: SqlConnection, lot: StockLot) {
-  await db.runAsync('UPDATE stock_lots SET hatch_date=?, label=?, note=?, archived_at=? WHERE id=?', lot.hatchDate, lot.label, lot.note, lot.archivedAt, lot.id);
-}
-
-async function insertMovement(db: SqlConnection, m: StockMovement) {
-  await db.runAsync(`INSERT INTO stock_movements(id,seq,lot_id,type,direction,quantity,effective_date,recorded_at,note,wave_id,closure_id,corrects_id,inventory_id)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, m.id, m.seq, m.lotId, m.type, m.direction, m.quantity, m.effectiveDate, m.recordedAt, m.note,
-  m.waveId, m.closureId, m.correctsId, m.inventoryId);
-}
-
-async function saveLink(db: SqlConnection, link: ProductionLink) {
-  await db.runAsync(`INSERT INTO stock_production_links(wave_id,lot_id,state,closure_id,quantity,updated_at) VALUES (?,?,?,?,?,?)
-    ON CONFLICT(wave_id) DO UPDATE SET lot_id=excluded.lot_id,state=excluded.state,closure_id=excluded.closure_id,
-    quantity=excluded.quantity,updated_at=excluded.updated_at`, link.waveId, link.lotId, link.state, link.closureId, link.quantity, link.updatedAt);
-}
-
-async function insertInventory(db: SqlConnection, entry: StockInventory) {
-  await db.runAsync(`INSERT INTO stock_inventories(id,species_id,lot_id,counted_on,recorded_at,theoretical,observed,note) VALUES (?,?,?,?,?,?,?,?)`,
-    entry.id, entry.speciesId, entry.lotId, entry.countedOn, entry.recordedAt, entry.theoretical, entry.observed, entry.note);
 }
 
 async function nextSeq(db: SqlConnection): Promise<number> {
@@ -108,6 +62,31 @@ async function productionLot(db: SqlConnection, waveId: string) {
   return db.getFirstAsync<StockLot>(`${LOT} WHERE wave_id = ? AND origin = 'incubation'`, waveId);
 }
 
+async function findInventory(db: SqlConnection, id: string): Promise<StockInventory> {
+  const inventory = await db.getFirstAsync<StockInventory>(`${INVENTORY} WHERE i.id = ?`, id);
+  if (!inventory) throw new StockError('Cet inventaire n’existe plus.');
+  return inventory;
+}
+
+/** Ajustements d’un inventaire et leurs corrections (pour l’écart restant). */
+async function inventoryMovements(db: SqlConnection, id: string): Promise<StockMovement[]> {
+  return db.getAllAsync<StockMovement>(`${MOVEMENT} WHERE inventory_id = ? OR corrects_id IN (SELECT id FROM stock_movements WHERE inventory_id = ?) ORDER BY seq`, id, id);
+}
+
+/** Fin réelle de la dernière clôture d’une vague (référence de la période après clôture). */
+async function waveEndOf(db: SqlConnection, waveId: string): Promise<string | null> {
+  const row = await db.getFirstAsync<{ actualEnd: string; endCorrection: string | null }>(
+    'SELECT actual_end AS actualEnd, end_correction AS endCorrection FROM wave_closures WHERE wave_id = ? ORDER BY position DESC LIMIT 1', waveId);
+  return row ? (row.endCorrection ? (JSON.parse(row.endCorrection) as { actualEnd: string }).actualEnd : row.actualEnd) : null;
+}
+
+/** Premier jour d’un mouvement actif hors production dans un lot (`null` s’il n’y en a pas). */
+async function firstStockDay(db: SqlConnection, lotId: string, types?: string[]): Promise<string | null> {
+  const filter = types ? `m.type IN (${marks(types)})` : "m.type NOT IN ('production','production_adjust','correction')";
+  return (await db.getFirstAsync<{ day: string | null }>(`SELECT min(m.effective_date) AS day FROM stock_movements m
+    WHERE m.lot_id = ? AND ${filter} AND NOT EXISTS(SELECT 1 FROM stock_movements c WHERE c.corrects_id = m.id)`, lotId, ...(types ?? [])))?.day ?? null;
+}
+
 /** Totaux de tous les lots en une requête (les écritures annulées par une correction sont exclues des flux). */
 const TOTALS = `SELECT m.lot_id AS lotId,
   sum(m.direction * m.quantity) AS balance,
@@ -120,11 +99,19 @@ const TOTALS = `SELECT m.lot_id AS lotId,
   max(m.effective_date) AS lastDate
   FROM stock_movements m LEFT JOIN stock_movements c ON c.corrects_id = m.id`;
 
+/** Écart restant de chaque inventaire non annulé : écart constaté moins ses ajustements encore actifs. */
+const OPEN_INVENTORIES = `SELECT * FROM (SELECT i.id AS inventoryId, i.species_id AS speciesId, i.lot_id AS lotId, i.counted_on AS countedOn,
+  i.observed - i.theoretical - coalesce((SELECT sum(m.direction * m.quantity) FROM stock_movements m WHERE m.inventory_id = i.id
+    AND NOT EXISTS(SELECT 1 FROM stock_movements c WHERE c.corrects_id = m.id)), 0) AS remaining
+  FROM stock_inventories i WHERE NOT EXISTS(SELECT 1 FROM stock_inventory_voids v WHERE v.inventory_id = i.id)) WHERE remaining <> 0`;
+
 export type LotSummary = StockLot & LotTotals & { lastDate: string };
 export type StockAlert =
   | { kind: 'pending'; waveId: string; lotId: string | null; quantity: number; speciesId: string; j0: string }
   | { kind: 'decision'; waveId: string; speciesId: string; j0: string; end: string | null; alive: number | null }
-  | { kind: 'inventory'; inventoryId: string; speciesId: string; countedOn: string; remaining: number };
+  | { kind: 'inventory'; inventoryId: string; speciesId: string; lotId: string | null; countedOn: string; remaining: number }
+  | { kind: 'notice'; id: string; notice: NoticeKind; lotId: string | null; movementId: string | null; inventoryId: string | null; detail: string | null;
+      speciesId: string; lotLabel: string | null; effectiveDate: string | null; quantity: number | null; type: StockMovement['type'] | null };
 export type JournalEntry = StockMovement & { speciesId: string; lotLabel: string | null; origin: StockLot['origin']; lotOriginDate: string; corrected: boolean };
 
 async function readSummaries(db: SqlConnection): Promise<LotSummary[]> {
@@ -140,15 +127,17 @@ async function readSummaries(db: SqlConnection): Promise<LotSummary[]> {
 }
 
 async function readAlerts(db: SqlConnection): Promise<StockAlert[]> {
-  const [links, inventories, adjustments] = await Promise.all([
+  const [links, inventories, notices] = await Promise.all([
     db.getAllAsync<ProductionLink & { speciesId: string; j0: string }>(`SELECT l.wave_id AS waveId, l.lot_id AS lotId, l.state, l.closure_id AS closureId,
       l.quantity, l.updated_at AS updatedAt, w.species_id AS speciesId, w.j0 FROM stock_production_links l JOIN incubation_waves w ON w.id = l.wave_id
       WHERE l.state IN ('pending','decision') ORDER BY w.j0, w.id`),
-    db.getAllAsync<StockInventory>(`${INVENTORY} WHERE lot_id IS NULL AND observed <> theoretical ORDER BY counted_on, id`),
-    db.getAllAsync<{ inventoryId: string; total: number }>(`SELECT inventory_id AS inventoryId, sum(direction * quantity) AS total
-      FROM stock_movements WHERE inventory_id IS NOT NULL GROUP BY inventory_id`),
+    db.getAllAsync<Extract<StockAlert, { kind: 'inventory' }>>(`${OPEN_INVENTORIES} ORDER BY countedOn, inventoryId`),
+    db.getAllAsync<StockNotice & { speciesId: string; lotLabel: string | null; effectiveDate: string | null; quantity: number | null; type: StockMovement['type'] | null }>(
+      `SELECT n.id, n.kind, n.lot_id AS lotId, n.movement_id AS movementId, n.inventory_id AS inventoryId, n.detail, n.acknowledged_at AS acknowledgedAt,
+      coalesce(l.species_id, i.species_id) AS speciesId, l.label AS lotLabel, m.effective_date AS effectiveDate, m.quantity, m.type
+      FROM stock_notices n LEFT JOIN stock_lots l ON l.id = n.lot_id LEFT JOIN stock_movements m ON m.id = n.movement_id
+      LEFT JOIN stock_inventories i ON i.id = n.inventory_id WHERE n.acknowledged_at IS NULL ORDER BY n.id`),
   ]);
-  const settled = new Map(adjustments.map((row) => [row.inventoryId, row.total]));
   const alerts: StockAlert[] = [];
   for (const link of links) {
     if (link.state === 'pending') alerts.push({ kind: 'pending', waveId: link.waveId, lotId: link.lotId, quantity: link.quantity ?? 0, speciesId: link.speciesId, j0: link.j0 });
@@ -160,10 +149,8 @@ async function readAlerts(db: SqlConnection): Promise<StockAlert[]> {
       alerts.push({ kind: 'decision', waveId: link.waveId, speciesId: link.speciesId, j0: link.j0, end, alive });
     }
   }
-  for (const entry of inventories) {
-    const remaining = entry.observed - entry.theoretical - (settled.get(entry.id) ?? 0);
-    if (remaining) alerts.push({ kind: 'inventory', inventoryId: entry.id, speciesId: entry.speciesId, countedOn: entry.countedOn, remaining });
-  }
+  for (const entry of inventories) alerts.push({ ...entry, kind: 'inventory' });
+  for (const { kind, acknowledgedAt: _acknowledged, ...notice } of notices) alerts.push({ ...notice, kind: 'notice', notice: kind });
   return alerts;
 }
 
@@ -177,25 +164,147 @@ export type InventoryInput = {
   allocations: { lotId: string; quantity: number }[];
 };
 export type LotInfoInput = { lotId: string; label: string | null; note: string | null; hatchDate: string | null; archived: boolean };
+/** Lots archivés qu’une écriture a de nouveau remplis : réactivés dans la même transaction. */
+export type Reactivated = { reactivated: string[] };
+
+/** Données touchées par une écriture, contrôlées avant validation de la transaction. */
+type Scope = { lots: Set<string>; inventories: Set<string>; waves: Set<string>; full: boolean };
+const newScope = (): Scope => ({ lots: new Set(), inventories: new Set(), waves: new Set(), full: false });
 
 const SPECIES_IDS = new Set(SPECIES.map(({ id }) => id));
 
 export function createStockRepository(db: SqlConnection, checkGrowth: () => Promise<void>) {
-  /** Écritures d’ajustement : vérifiées lot par lot sur leurs soldes de fin de journée. */
+  let scope: Scope | null = null;
+
+  async function insertLot(lot: StockLot) {
+    scope?.lots.add(lot.id);
+    if (lot.waveId) scope?.waves.add(lot.waveId);
+    await db.runAsync(`INSERT INTO stock_lots(id,species_id,origin,wave_id,origin_date,hatch_date,label,note,created_at,archived_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`, lot.id, lot.speciesId, lot.origin, lot.waveId, lot.originDate, lot.hatchDate, lot.label, lot.note, lot.createdAt, lot.archivedAt);
+  }
+
+  async function saveLot(lot: StockLot) {
+    scope?.lots.add(lot.id);
+    await db.runAsync('UPDATE stock_lots SET hatch_date=?, label=?, note=?, archived_at=? WHERE id=?', lot.hatchDate, lot.label, lot.note, lot.archivedAt, lot.id);
+  }
+
+  async function insertMovement(m: StockMovement) {
+    scope?.lots.add(m.lotId);
+    if (m.inventoryId) scope?.inventories.add(m.inventoryId);
+    await db.runAsync(`INSERT INTO stock_movements(id,seq,lot_id,type,direction,quantity,effective_date,recorded_at,note,wave_id,closure_id,corrects_id,inventory_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, m.id, m.seq, m.lotId, m.type, m.direction, m.quantity, m.effectiveDate, m.recordedAt, m.note,
+    m.waveId, m.closureId, m.correctsId, m.inventoryId);
+  }
+
+  async function saveLink(link: ProductionLink) {
+    scope?.waves.add(link.waveId);
+    await db.runAsync(`INSERT INTO stock_production_links(wave_id,lot_id,state,closure_id,quantity,updated_at) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(wave_id) DO UPDATE SET lot_id=excluded.lot_id,state=excluded.state,closure_id=excluded.closure_id,
+      quantity=excluded.quantity,updated_at=excluded.updated_at`, link.waveId, link.lotId, link.state, link.closureId, link.quantity, link.updatedAt);
+  }
+
+  async function insertInventory(entry: StockInventory) {
+    scope?.inventories.add(entry.id);
+    if (entry.lotId) scope?.lots.add(entry.lotId);
+    await db.runAsync(`INSERT INTO stock_inventories(id,species_id,lot_id,counted_on,recorded_at,theoretical,observed,note) VALUES (?,?,?,?,?,?,?,?)`,
+      entry.id, entry.speciesId, entry.lotId, entry.countedOn, entry.recordedAt, entry.theoretical, entry.observed, entry.note);
+    if (entry.voidedAt) await db.runAsync('INSERT INTO stock_inventory_voids(inventory_id,voided_at,reason) VALUES (?,?,?)', entry.id, entry.voidedAt, entry.voidReason);
+  }
+
+  /** Écritures vérifiées lot par lot sur leurs soldes de fin de journée. */
   async function adjust(lot: StockLot, entries: Omit<StockMovement, 'seq' | 'lotId'>[], seq: number): Promise<number> {
     const list = await lotMovements(db, lot.id);
     const added = entries.map((entry, index) => ({ ...entry, lotId: lot.id, seq: seq + index }));
     checkTimeline([...list, ...added], lot);
-    for (const movement of added) await insertMovement(db, movement);
+    for (const movement of added) await insertMovement(movement);
     return seq + added.length;
   }
 
-  async function write<T>(work: (today: string) => Promise<T>, now = new Date()): Promise<T> {
+  /**
+   * Contrôle d’une écriture avant sa validation (M5R, section H) : les lots, inventaires
+   * et vagues touchés sont relus avec tout ce dont dépendent leurs règles, puis vérifiés
+   * par le validateur de l’export. Une incohérence annule toute la transaction.
+   */
+  async function verify(touched: Scope, today: string) {
+    const meta = await readMeta(db);
+    if (touched.full) {
+      validateStock(await readStock(db), await readStockWaves(db, null), today);
+      return;
+    }
+    if (!meta || (!touched.lots.size && !touched.inventories.size && !touched.waves.size)) return;
+    const lots = new Set(touched.lots);
+    const waves = new Set(touched.waves);
+    const ids = (set: Set<string>) => [...set] as BindValue[];
+    if (touched.inventories.size) {
+      const list = ids(touched.inventories);
+      for (const row of await db.getAllAsync<{ lotId: string | null }>(`SELECT DISTINCT lot_id AS lotId FROM stock_movements WHERE inventory_id IN (${marks(list)})
+        UNION SELECT lot_id FROM stock_inventories WHERE id IN (${marks(list)})`, ...list, ...list)) if (row.lotId) lots.add(row.lotId);
+    }
+    // Lot de production ↔ vague : chacun a besoin de l’autre pour être vérifié.
+    for (let size = -1; size !== lots.size + waves.size;) {
+      size = lots.size + waves.size;
+      for (const row of await db.getAllAsync<{ waveId: string }>(`SELECT DISTINCT wave_id AS waveId FROM stock_lots WHERE wave_id IS NOT NULL AND id IN (${marks([...lots])})`, ...ids(lots))) waves.add(row.waveId);
+      for (const row of await db.getAllAsync<{ id: string }>(`SELECT id FROM stock_lots WHERE wave_id IN (${marks([...waves])})`, ...ids(waves))) lots.add(row.id);
+    }
+    const lotList = ids(lots);
+    const movements = await db.getAllAsync<StockMovement>(`${MOVEMENT} WHERE lot_id IN (${marks(lotList)}) ORDER BY seq`, ...lotList);
+    const inventoryIds = [...new Set([...touched.inventories, ...movements.flatMap((m) => m.inventoryId ? [m.inventoryId] : [])])];
+    const [lotRows, inventories, links, notices, waveRows] = await Promise.all([
+      db.getAllAsync<StockLot>(`${LOT} WHERE id IN (${marks(lotList)})`, ...lotList),
+      db.getAllAsync<StockInventory>(`${INVENTORY} WHERE i.id IN (${marks(inventoryIds)})`, ...inventoryIds),
+      db.getAllAsync<ProductionLink>(`${LINK} WHERE wave_id IN (${marks([...waves])})`, ...ids(waves)),
+      db.getAllAsync<StockNotice>(`${NOTICE} WHERE lot_id IN (${marks(lotList)}) OR inventory_id IN (${marks(inventoryIds)})`, ...lotList, ...inventoryIds),
+      readStockWaves(db, [...waves]),
+    ]);
+    validateStock({ meta, lots: lotRows, movements, links, inventories, notices }, waveRows, today, touched.inventories);
+  }
+
+  /** Règle M5R (section F) : une écriture qui remplit de nouveau un lot archivé le réactive. */
+  async function reactivate(lotIds: Set<string>): Promise<string[]> {
+    if (!lotIds.size) return [];
+    const list = [...lotIds];
+    const rows = await db.getAllAsync<StockLot & { balance: number }>(`SELECT l.id, l.label, l.origin, l.origin_date AS originDate,
+      (SELECT coalesce(sum(m.direction * m.quantity), 0) FROM stock_movements m WHERE m.lot_id = l.id) AS balance
+      FROM stock_lots l WHERE l.archived_at IS NOT NULL AND l.id IN (${marks(list)})`, ...list);
+    const names: string[] = [];
+    for (const row of rows) {
+      if (row.balance <= 0) continue;
+      await db.runAsync('UPDATE stock_lots SET archived_at = NULL WHERE id = ?', row.id);
+      names.push(lotName(row));
+    }
+    return names;
+  }
+
+  async function write<T>(work: (today: string) => Promise<T>, now = new Date()): Promise<{ result: T; reactivated: string[] }> {
     return inTransaction(db, async () => {
-      const result = await work(trackingToday(now));
-      await checkGrowth();
-      return result;
+      const touched = newScope();
+      scope = touched;
+      try {
+        const today = trackingToday(now);
+        const result = await work(today);
+        const reactivated = await reactivate(touched.lots);
+        await verify(touched, today);
+        await checkGrowth();
+        return { result, reactivated };
+      } finally {
+        scope = null;
+      }
     });
+  }
+  const run = async <T>(work: (today: string) => Promise<T>, now?: Date) => (await write(work, now)).result;
+  const outcome = async (work: (today: string) => Promise<void>, now?: Date): Promise<Reactivated> => ({ reactivated: (await write(work, now)).reactivated });
+
+  /**
+   * Premier jour admis pour un mouvement du lot : son entrée et, pour un lot de production,
+   * la fin réelle de l’incubation (avant elle, un décès relève de la vague, pas du stock).
+   */
+  async function checkLotDay(lot: StockLot, value: string, label: string, today: string): Promise<string> {
+    const day = checkDay(value, label, { from: lot.originDate, today });
+    const end = lot.origin === 'incubation' && lot.waveId ? await waveEndOf(db, lot.waveId) : null;
+    if (end && day < end) {
+      throw new StockError(`${label} ne peut pas précéder la fin réelle de l’incubation (${frenchDay(end)}) : avant cette date, un décès ou une perte relève de la vague.`);
+    }
+    return day;
   }
 
   async function planFor(waveId: string, cycle: HatchCycle, now: string): Promise<ClosurePlanInput | null> {
@@ -212,11 +321,11 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
 
   async function apply(plan: ClosurePlan) {
     if (plan.lot) {
-      if (await db.getFirstAsync('SELECT 1 FROM stock_lots WHERE id = ?', plan.lot.id)) await updateLot(db, plan.lot);
-      else await insertLot(db, plan.lot);
+      if (await db.getFirstAsync('SELECT 1 FROM stock_lots WHERE id = ?', plan.lot.id)) await saveLot(plan.lot);
+      else await insertLot(plan.lot);
     }
-    if (plan.movement) await insertMovement(db, plan.movement);
-    if (plan.link) await saveLink(db, plan.link);
+    if (plan.movement) await insertMovement(plan.movement);
+    if (plan.link) await saveLink(plan.link);
   }
 
   /** Quantité théorique d’un lot ou d’une espèce en fin de journée `day` (inventaire). */
@@ -228,6 +337,46 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
     const byLot = new Map(rows.map((row) => [row.lotId, row]));
     const list = lots.map((lot) => ({ lot, atDay: byLot.get(lot.id)?.atDay ?? 0, current: byLot.get(lot.id)?.current ?? 0 }));
     return { lots: list, total: list.reduce((sum, item) => sum + item.atDay, 0), meta: await readMeta(db) };
+  }
+
+  async function allocate(inventory: StockInventory, allocations: { lotId: string; quantity: number }[], gap: number, lots: StockLot[], stamp: string, today: string, strict = false) {
+    const total = allocations.reduce((sum, entry) => sum + entry.quantity, 0);
+    if (strict && !allocations.length) throw new StockError('Répartissez l’écart entre les lots.');
+    if (allocations.length && total !== gap) {
+      throw new StockError(`La répartition (${total > 0 ? '+' : ''}${total}) doit être égale à l’écart constaté (${gap > 0 ? '+' : ''}${gap}).`);
+    }
+    const ids = new Set<string>();
+    let seq = await nextSeq(db);
+    for (const entry of allocations) {
+      const lot = lots.find((item) => item.id === entry.lotId);
+      if (!lot || ids.has(entry.lotId)) throw new StockError('Choisissez des lots distincts de cette espèce.');
+      ids.add(entry.lotId);
+      if (Math.sign(entry.quantity) !== Math.sign(gap)) throw new StockError('Chaque ajustement doit aller dans le sens de l’écart constaté.');
+      checkQuantity(Math.abs(entry.quantity), 'L’ajustement');
+      if (inventory.countedOn < lot.originDate) throw new StockError('L’inventaire précède l’entrée de ce lot.');
+      await checkLotDay(lot, inventory.countedOn, `L’inventaire du ${frenchDay(inventory.countedOn)}`, today);
+      seq = await adjust(lot, [{
+        id: newStockId('m'), type: entry.quantity > 0 ? 'adjust_in' : 'adjust_out', direction: entry.quantity > 0 ? 1 : -1,
+        quantity: Math.abs(entry.quantity), effectiveDate: inventory.countedOn, recordedAt: stamp,
+        note: inventory.note ?? 'Inventaire', waveId: lot.waveId, closureId: null, correctsId: null, inventoryId: inventory.id,
+      }], seq);
+    }
+  }
+
+  async function readCycle(waveId: string): Promise<HatchCycle> {
+    // Lecture minimale : seule la clôture active compte pour l’intégration.
+    const rows = await db.getAllAsync<{ id: string; actualEnd: string; closedAt: string; reopenedAt: string | null; snapshot: string | null; endCorrection: string | null }>(
+      `SELECT id, actual_end AS actualEnd, closed_at AS closedAt, reopened_at AS reopenedAt, snapshot, end_correction AS endCorrection
+       FROM wave_closures WHERE wave_id = ? ORDER BY position`, waveId);
+    const events = await db.getAllAsync<{ occurredAt: string }>('SELECT occurred_at AS occurredAt FROM wave_hatch_events WHERE wave_id = ? ORDER BY occurred_at', waveId);
+    return {
+      transfer: null, mortalities: [], events: events as HatchCycle['events'],
+      closures: rows.map((row) => ({
+        id: row.id, actualEnd: row.actualEnd, closedAt: row.closedAt, reopenedAt: row.reopenedAt, reopenNote: null, note: null,
+        zeroConfirmed: false, nonHatched: null, completeness: 'complete',
+        snapshot: row.snapshot ? JSON.parse(row.snapshot) : null, endCorrection: row.endCorrection ? JSON.parse(row.endCorrection) : null,
+      })),
+    };
   }
 
   return {
@@ -248,20 +397,24 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
 
     alerts: () => readAlerts(db),
 
-    /** Inventaire d’espèce dont l’écart reste à répartir, avec les lots de l’espèce. */
+    /** Inventaire dont l’écart reste à traiter, ses ajustements et les lots où le répartir. */
     async inventory(id: string) {
-      const inventory = await db.getFirstAsync<StockInventory>(`${INVENTORY} WHERE id = ?`, id);
-      if (!inventory) throw new StockError('Cet inventaire n’existe plus.');
-      const done = await db.getAllAsync<StockMovement>(`${MOVEMENT} WHERE inventory_id = ?`, id);
-      const context = await theoretical(inventory.speciesId, null, inventory.countedOn);
-      return { inventory, remaining: inventoryRemaining(inventory, done), lots: context.lots };
+      const inventory = await findInventory(db, id);
+      const movements = await inventoryMovements(db, id);
+      const context = await theoretical(inventory.speciesId, inventory.lotId, inventory.countedOn);
+      const corrected = new Set(movements.flatMap((m) => m.correctsId ? [m.correctsId] : []));
+      return {
+        inventory, remaining: inventoryRemaining(inventory, movements), lots: context.lots,
+        adjustments: movements.filter((m) => m.inventoryId === id).map((m) => ({ ...m, corrected: corrected.has(m.id) })),
+      };
     },
 
     async movement(id: string) {
       const movement = await db.getFirstAsync<StockMovement>(`${MOVEMENT} WHERE id = ?`, id);
       if (!movement) throw new StockError('Ce mouvement n’existe plus.');
       const corrected = !!(await db.getFirstAsync('SELECT 1 FROM stock_movements WHERE corrects_id = ?', id));
-      return { movement, lot: await findLot(db, movement.lotId), corrected, meta: await readMeta(db) };
+      const inventory = movement.inventoryId ? await findInventory(db, movement.inventoryId) : null;
+      return { movement, lot: await findLot(db, movement.lotId), corrected, meta: await readMeta(db), inventory };
     },
 
     async lot(lotId: string) {
@@ -345,10 +498,11 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
       };
     },
 
-    initialize: (lots: OpeningLotInput[], confirmZero: boolean, now = new Date()) => write(async (today) => {
+    initialize: (lots: OpeningLotInput[], confirmZero: boolean, now = new Date()) => run(async (today) => {
       if (await readMeta(db)) throw new StockError('Le stock est déjà initialisé.');
       if (!lots.length && !confirmZero) throw new StockError('Déclarez au moins un lot, ou confirmez explicitement qu’aucun poussin n’est présent.');
       if (lots.length && confirmZero) throw new StockError('Un stock initial nul ne peut pas contenir de lot.');
+      scope!.full = true;
       const stamp = now.toISOString();
       const waves = await db.getAllAsync<{ id: string; speciesId: string; closures: number }>(`SELECT w.id, w.species_id AS speciesId,
         (SELECT count(*) FROM wave_closures c WHERE c.wave_id = w.id) AS closures FROM incubation_waves w`);
@@ -370,8 +524,8 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
           hatchDate: input.hatchDate === null ? null : checkDay(input.hatchDate, 'La date d’éclosion', { today }),
           label: checkLabel(input.label), note: checkNote(input.note, false), createdAt: stamp, archivedAt: null,
         };
-        await insertLot(db, lot);
-        await insertMovement(db, {
+        await insertLot(lot);
+        await insertMovement({
           id: newStockId('m'), seq: seq++, lotId: lot.id, type: 'opening', direction: 1, quantity, effectiveDate: today, recordedAt: stamp,
           note: null, waveId: input.waveId, closureId: null, correctsId: null, inventoryId: null,
         });
@@ -380,12 +534,12 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
       // Toute production antérieure reçoit un traitement historique explicite : jamais d’entrée automatique.
       for (const wave of waves) {
         const lotId = attached.get(wave.id);
-        if (lotId) await saveLink(db, { waveId: wave.id, lotId, state: 'opening', closureId: null, quantity: null, updatedAt: stamp });
-        else if (wave.closures) await saveLink(db, { waveId: wave.id, lotId: null, state: 'historical', closureId: null, quantity: null, updatedAt: stamp });
+        if (lotId) await saveLink({ waveId: wave.id, lotId, state: 'opening', closureId: null, quantity: null, updatedAt: stamp });
+        else if (wave.closures) await saveLink({ waveId: wave.id, lotId: null, state: 'historical', closureId: null, quantity: null, updatedAt: stamp });
       }
     }, now),
 
-    recordEntry: (input: EntryInput, now = new Date()) => write(async (today) => {
+    recordEntry: (input: EntryInput, now = new Date()) => run(async (today) => {
       const meta = await requireMeta(db);
       if (!SPECIES_IDS.has(input.speciesId)) throw new StockError('Choisissez une espèce.');
       const spec = MOVEMENT_TYPES[input.type];
@@ -399,30 +553,33 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
         label: checkLabel(input.label), note: null, createdAt: stamp, archivedAt: null,
       };
       if (lot.hatchDate && lot.hatchDate > day) throw new StockError('La date d’éclosion ne peut pas suivre l’entrée en stock.');
-      await insertLot(db, lot);
-      await insertMovement(db, {
+      await insertLot(lot);
+      await insertMovement({
         id: newStockId('m'), seq: await nextSeq(db), lotId: lot.id, type: input.type, direction: 1, quantity, effectiveDate: day, recordedAt: stamp,
         note: checkNote(input.note, spec.note), waveId: null, closureId: null, correctsId: null, inventoryId: null,
       });
       return lot.id;
     }, now),
 
-    recordExit: (input: ExitInput, now = new Date()) => write(async (today) => {
+    recordExit: (input: ExitInput, now = new Date()) => run(async (today) => {
       await requireMeta(db);
       const spec = MOVEMENT_TYPES[input.type];
       if (!spec || !(EXIT_TYPES as readonly string[]).includes(input.type)) throw new StockError('Type de sortie invalide.');
       const lot = await findLot(db, input.lotId);
       if (lot.archivedAt) throw new StockError('Ce lot est archivé. Réactivez-le avant d’y enregistrer une sortie.');
       const quantity = checkQuantity(input.quantity);
-      const day = checkDay(input.effectiveDate, 'La date de sortie', { from: lot.originDate, today });
+      const day = await checkLotDay(lot, input.effectiveDate, 'La date de sortie', today);
       await adjust(lot, [{
         id: newStockId('m'), type: input.type, direction: -1, quantity, effectiveDate: day, recordedAt: now.toISOString(),
         note: checkNote(input.note, spec.note), waveId: lot.waveId, closureId: null, correctsId: null, inventoryId: null,
       }], await nextSeq(db));
     }, now),
 
-    /** Annule un mouvement par une écriture compensatoire motivée, et enregistre éventuellement la valeur juste. */
-    correct: (input: CorrectionInput, now = new Date()) => write(async (today) => {
+    /**
+     * Annule un mouvement par une écriture compensatoire motivée, et enregistre éventuellement
+     * la valeur juste. Le remplacement d’une entrée fondatrice ou d’un ajustement garde sa date.
+     */
+    correct: (input: CorrectionInput, now = new Date()) => outcome(async (today) => {
       await requireMeta(db);
       const target = await db.getFirstAsync<StockMovement>(`${MOVEMENT} WHERE id = ?`, input.movementId);
       if (!target) throw new StockError('Ce mouvement n’existe plus.');
@@ -437,10 +594,22 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
         recordedAt: stamp, note: reason, waveId: target.waveId, closureId: null, correctsId: target.id, inventoryId: null,
       }];
       if (input.replacement) {
+        const quantity = checkQuantity(input.replacement.quantity);
         if (target.type === 'opening' && input.replacement.effectiveDate !== target.effectiveDate) throw new StockError('L’inventaire initial reste daté du jour d’activation.');
+        if (target.inventoryId) {
+          const inventory = await findInventory(db, target.inventoryId);
+          if (input.replacement.effectiveDate !== target.effectiveDate) throw new StockError('Un ajustement d’inventaire reste daté du jour de l’inventaire.');
+          const others = activeMovements(await inventoryMovements(db, inventory.id)).filter((m) => m.id !== target.id && m.inventoryId === inventory.id);
+          const total = others.reduce((sum, m) => sum + signed(m), 0) + target.direction * quantity;
+          const gap = inventory.observed - inventory.theoretical;
+          if (Math.abs(total) > Math.abs(gap)) {
+            throw new StockError(`Les ajustements de l’inventaire du ${frenchDay(inventory.countedOn)} atteindraient ${total > 0 ? '+' : ''}${total}, au-delà de l’écart constaté (${gap > 0 ? '+' : ''}${gap}). ` +
+              'Si le comptage était faux, annulez ce constat et enregistrez un nouvel inventaire.');
+          }
+        }
         entries.push({
-          ...target, id: newStockId('m'), quantity: checkQuantity(input.replacement.quantity),
-          effectiveDate: checkDay(input.replacement.effectiveDate, 'La date', { from: lot.originDate, today }), recordedAt: stamp,
+          ...target, id: newStockId('m'), quantity,
+          effectiveDate: await checkLotDay(lot, input.replacement.effectiveDate, 'La date', today), recordedAt: stamp,
           note: target.note ?? (MOVEMENT_TYPES[target.type].note ? reason : null),
         });
       }
@@ -456,42 +625,67 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
         ? [await findLot(db, input.lotId)]
         : await db.getAllAsync<StockLot>(`${LOT} WHERE species_id = ? ORDER BY origin_date, id`, input.speciesId);
       if (input.lotId && lots[0].speciesId !== input.speciesId) throw new StockError('Ce lot n’est pas de cette espèce.');
-      const movementsByLot = new Map<string, StockMovement[]>();
+      if (input.lotId) await checkLotDay(lots[0], countedOn, 'La date de l’inventaire', today);
       let theoretical = 0;
-      for (const lot of lots) {
-        const list = await lotMovements(db, lot.id);
-        movementsByLot.set(lot.id, list);
-        theoretical += balanceAt(list, countedOn);
-      }
+      for (const lot of lots) theoretical += balanceAt(await lotMovements(db, lot.id), countedOn);
       const gap = input.observed - theoretical;
       const stamp = now.toISOString();
       const inventory: StockInventory = {
         id: newStockId('i'), speciesId: input.speciesId, lotId: input.lotId, countedOn, recordedAt: stamp, theoretical, observed: input.observed,
-        note: checkNote(input.note, gap !== 0, 'le motif de l’écart'),
+        note: checkNote(input.note, gap !== 0, 'le motif de l’écart'), voidedAt: null, voidReason: null,
       };
-      await insertInventory(db, inventory);
+      await insertInventory(inventory);
       const allocations = input.lotId ? (gap ? [{ lotId: input.lotId, quantity: gap }] : []) : input.allocations.filter((entry) => entry.quantity !== 0);
-      await allocate(inventory, allocations, gap, lots, stamp);
+      await allocate(inventory, allocations, gap, lots, stamp, today);
       return { id: inventory.id, theoretical, gap };
+    }, now).then(({ result, reactivated }) => ({ ...result, reactivated })),
+
+    /** Répartit l’écart restant d’un inventaire entre des lots choisis explicitement. */
+    resolveInventory: (inventoryId: string, allocations: { lotId: string; quantity: number }[], now = new Date()) => outcome(async (today) => {
+      const inventory = await findInventory(db, inventoryId);
+      if (inventory.voidedAt) throw new StockError('Cet inventaire a été annulé.');
+      const remaining = inventoryRemaining(inventory, await inventoryMovements(db, inventoryId));
+      if (!remaining) throw new StockError('Cet inventaire n’a plus d’écart à répartir.');
+      const lots = inventory.lotId ? [await findLot(db, inventory.lotId)] : await db.getAllAsync<StockLot>(`${LOT} WHERE species_id = ?`, inventory.speciesId);
+      await allocate(inventory, allocations.filter((entry) => entry.quantity !== 0), remaining, lots, now.toISOString(), today, true);
     }, now),
 
-    /** Répartit l’écart restant d’un inventaire d’espèce entre des lots choisis explicitement. */
-    resolveInventory: (inventoryId: string, allocations: { lotId: string; quantity: number }[], now = new Date()) => write(async () => {
-      const inventory = await db.getFirstAsync<StockInventory>(`${INVENTORY} WHERE id = ?`, inventoryId);
-      if (!inventory) throw new StockError('Cet inventaire n’existe plus.');
-      const done = await db.getAllAsync<StockMovement>(`${MOVEMENT} WHERE inventory_id = ?`, inventoryId);
-      const remaining = inventoryRemaining(inventory, done);
-      const lots = await db.getAllAsync<StockLot>(`${LOT} WHERE species_id = ?`, inventory.speciesId);
-      await allocate(inventory, allocations.filter((entry) => entry.quantity !== 0), remaining, lots, now.toISOString(), true);
+    /**
+     * Annule explicitement un constat d’inventaire erroné (M5R, section C) : le constat reste
+     * dans l’historique, l’annulation est motivée et ses ajustements actifs sont compensés.
+     */
+    voidInventory: (inventoryId: string, reason: string, now = new Date()) => outcome(async () => {
+      const inventory = await findInventory(db, inventoryId);
+      if (inventory.voidedAt) throw new StockError('Cet inventaire est déjà annulé.');
+      const note = checkNote(reason, true, 'le motif de l’annulation')!;
+      const stamp = now.toISOString();
+      const active = activeMovements(await inventoryMovements(db, inventoryId)).filter((m) => m.inventoryId === inventoryId);
+      let seq = await nextSeq(db);
+      for (const lotId of [...new Set(active.map((m) => m.lotId))]) {
+        seq = await adjust(await findLot(db, lotId), active.filter((m) => m.lotId === lotId).map((m) => ({
+          id: newStockId('m'), type: 'correction', direction: m.direction === 1 ? -1 : 1, quantity: m.quantity, effectiveDate: m.effectiveDate,
+          recordedAt: stamp, note: `Inventaire annulé : ${note}`, waveId: m.waveId, closureId: null, correctsId: m.id, inventoryId: null,
+        })), seq);
+      }
+      scope!.inventories.add(inventoryId);
+      await db.runAsync('INSERT INTO stock_inventory_voids(inventory_id,voided_at,reason) VALUES (?,?,?)', inventoryId, stamp, note);
+    }, now),
+
+    /** Le propriétaire a examiné un signalement hérité : il reste dans l’historique, marqué comme vérifié. */
+    acknowledgeNotice: (id: string, now = new Date()) => run(async () => {
+      const notice = await db.getFirstAsync<StockNotice>(`${NOTICE} WHERE id = ?`, id);
+      if (!notice) throw new StockError('Ce signalement n’existe plus.');
+      if (notice.acknowledgedAt) throw new StockError('Ce signalement est déjà vérifié.');
+      await db.runAsync('UPDATE stock_notices SET acknowledged_at = ? WHERE id = ?', now.toISOString(), id);
     }, now),
 
     /** Production dont la fin réelle précède l’activation : intégrer ou laisser hors stock. */
-    resolveDecision: (waveId: string, choice: 'integrate' | 'historical', now = new Date()) => write(async () => {
+    resolveDecision: (waveId: string, choice: 'integrate' | 'historical', now = new Date()) => run(async () => {
       const link = await readLink(db, waveId);
       if (link?.state !== 'decision') throw new StockError('Cette vague n’attend plus de décision.');
       const stamp = now.toISOString();
       if (choice === 'historical') {
-        await saveLink(db, { ...link, state: 'historical', closureId: null, updatedAt: stamp });
+        await saveLink({ ...link, state: 'historical', closureId: null, updatedAt: stamp });
         return;
       }
       const cycle = await readCycle(waveId);
@@ -500,13 +694,13 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
       await apply(integrate({ ...input, link: null }, input.closure.snapshot?.alive ?? null));
     }, now),
 
-    updateLot: (input: LotInfoInput, now = new Date()) => write(async (today) => {
+    updateLot: (input: LotInfoInput, now = new Date()) => run(async (today) => {
       const lot = await findLot(db, input.lotId);
-      const balance = lotTotals(await lotMovements(db, lot.id)).balance;
+      const balance = lotBalance(await lotMovements(db, lot.id));
       if (input.archived && !lot.archivedAt && balance !== 0) throw new StockError(`Ce lot contient encore ${balance} poussin(s). Seul un lot épuisé peut être archivé.`);
       const hatchDate = input.hatchDate === null ? null : checkDay(input.hatchDate, 'La date d’éclosion', { today });
       if (hatchDate && hatchDate > lot.originDate) throw new StockError('La date d’éclosion ne peut pas suivre l’entrée en stock.');
-      await updateLot(db, {
+      await saveLot({
         ...lot, label: checkLabel(input.label), note: checkNote(input.note, false), hatchDate,
         archivedAt: input.archived ? lot.archivedAt ?? now.toISOString() : null,
       });
@@ -514,30 +708,46 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
 
     /**
      * Appelé dans la transaction d’un changement du suivi des éclosions : la clôture, le
-     * lot, le mouvement et la liaison sont validés ou annulés ensemble.
+     * lot, le mouvement et la liaison sont validés ou annulés ensemble. Les garanties
+     * chronologiques s’appliquent à tous les chemins qui fixent la fin réelle.
      */
     async onHatchChange(waveId: string, change: HatchChange, after: HatchCycle, now: string) {
       const lot = await productionLot(db, waveId);
       if (change.kind === 'mortality' && lot) {
-        const first = await db.getFirstAsync<{ day: string | null }>(`SELECT min(m.effective_date) AS day FROM stock_movements m
-          WHERE m.lot_id = ? AND m.type = 'mortality' AND NOT EXISTS(SELECT 1 FROM stock_movements c WHERE c.corrects_id = m.id)`, lot.id);
-        if (first?.day && change.value.occurredAt >= first.day) {
-          throw new StockError(`Des décès après clôture de ce lot sont déjà enregistrés dans le stock à partir du ${first.day.split('-').reverse().join('/')}. ` +
+        const first = await firstStockDay(db, lot.id, ['mortality']);
+        if (first && change.value.occurredAt >= first) {
+          throw new StockError(`Des décès après clôture de ce lot sont déjà enregistrés dans le stock à partir du ${frenchDay(first)}. ` +
             'Un décès de cette date ne peut plus être rattaché à l’incubation : il serait compté deux fois. Si un décès a été saisi au mauvais endroit, corrigez d’abord le mouvement de stock.');
         }
       }
-      if (change.kind === 'correctEnd' && lot) {
-        const first = await db.getFirstAsync<{ day: string | null }>(`SELECT min(m.effective_date) AS day FROM stock_movements m
-          WHERE m.lot_id = ? AND m.type NOT IN ('production','production_adjust','correction')
-          AND NOT EXISTS(SELECT 1 FROM stock_movements c WHERE c.corrects_id = m.id)`, lot.id);
-        if (first?.day && change.actualEnd > first.day) {
-          throw new StockError(`Des mouvements de stock de ce lot sont datés du ${first.day.split('-').reverse().join('/')}. ` +
+      if ((change.kind === 'correctEnd' || change.kind === 'close') && lot) {
+        const end = change.kind === 'correctEnd' ? change.actualEnd : effectiveEnd(activeClosure(after)!);
+        const first = await firstStockDay(db, lot.id);
+        if (first && end > first && change.kind === 'correctEnd') {
+          throw new StockError(`Des mouvements de stock de ce lot sont datés du ${frenchDay(first)}. ` +
             'La fin réelle ne peut pas leur être postérieure. Ils ne sont jamais déplacés automatiquement : corrigez-les d’abord dans le stock.');
         }
+        if (first && end > first) {
+          throw new StockError(`Des mouvements de stock de ce lot sont datés à partir du ${frenchDay(first)}, avant la fin réelle indiquée (${frenchDay(end)}). ` +
+            'Ils relèvent de la période après clôture et ne sont jamais déplacés automatiquement : ' +
+            `indiquez une fin réelle au plus tard le ${frenchDay(first)}, ou corrigez d’abord ces mouvements dans le stock.`);
+        }
       }
-      if (change.kind !== 'close') return;
-      const input = await planFor(waveId, after, now);
-      if (input) await apply(planClosure(input));
+      if (change.kind !== 'close' && change.kind !== 'reopen' && change.kind !== 'correctEnd') return;
+      const meta = await readMeta(db);
+      if (!meta) return;
+      const touched = newScope();
+      touched.waves.add(waveId);
+      scope = touched;
+      try {
+        if (change.kind === 'close') {
+          const input = await planFor(waveId, after, now);
+          if (input) await apply(planClosure(input));
+        }
+        await verify(touched, trackingToday(new Date(now)));
+      } finally {
+        scope = null;
+      }
     },
 
     /** Remplacement intégral (restauration) : l’appelant détient la transaction et a validé `data`. */
@@ -546,10 +756,14 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
       await deleteAllStock(db);
       await db.runAsync('UPDATE app_metadata SET stock_activated_at = ?, stock_activation_day = ? WHERE singleton = 1',
         data.meta?.activatedAt ?? null, data.meta?.activationDay ?? null);
-      for (const lot of data.lots) await insertLot(db, lot);
-      for (const entry of data.inventories) await insertInventory(db, entry);
-      for (const movement of [...data.movements].sort((a, b) => a.seq - b.seq)) await insertMovement(db, movement);
-      for (const link of data.links) await saveLink(db, link);
+      for (const lot of data.lots) await insertLot(lot);
+      for (const entry of data.inventories) await insertInventory(entry);
+      for (const movement of [...data.movements].sort((a, b) => a.seq - b.seq)) await insertMovement(movement);
+      for (const notice of data.notices) {
+        await db.runAsync('INSERT INTO stock_notices(id,kind,lot_id,movement_id,inventory_id,detail,acknowledged_at) VALUES (?,?,?,?,?,?,?)',
+          notice.id, notice.kind, notice.lotId, notice.movementId, notice.inventoryId, notice.detail, notice.acknowledgedAt);
+      }
+      for (const link of data.links) await saveLink(link);
       await db.runAsync('UPDATE app_metadata SET stock_replacing = 0 WHERE singleton = 1');
     },
 
@@ -562,45 +776,6 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
 
     validate: (data: StockData, waves: StockWave[], today: string) => validateStock(data, waves, today),
   };
-
-  async function allocate(inventory: StockInventory, allocations: { lotId: string; quantity: number }[], gap: number, lots: StockLot[], stamp: string, strict = false) {
-    const total = allocations.reduce((sum, entry) => sum + entry.quantity, 0);
-    if (strict && !allocations.length) throw new StockError('Répartissez l’écart entre les lots.');
-    if (allocations.length && total !== gap) {
-      throw new StockError(`La répartition (${total > 0 ? '+' : ''}${total}) doit être égale à l’écart constaté (${gap > 0 ? '+' : ''}${gap}).`);
-    }
-    const ids = new Set<string>();
-    let seq = await nextSeq(db);
-    for (const entry of allocations) {
-      const lot = lots.find((item) => item.id === entry.lotId);
-      if (!lot || ids.has(entry.lotId)) throw new StockError('Choisissez des lots distincts de cette espèce.');
-      ids.add(entry.lotId);
-      if (Math.sign(entry.quantity) !== Math.sign(gap)) throw new StockError('Chaque ajustement doit aller dans le sens de l’écart constaté.');
-      checkQuantity(Math.abs(entry.quantity), 'L’ajustement');
-      if (inventory.countedOn < lot.originDate) throw new StockError('L’inventaire précède l’entrée de ce lot.');
-      seq = await adjust(lot, [{
-        id: newStockId('m'), type: entry.quantity > 0 ? 'adjust_in' : 'adjust_out', direction: entry.quantity > 0 ? 1 : -1,
-        quantity: Math.abs(entry.quantity), effectiveDate: inventory.countedOn, recordedAt: stamp,
-        note: inventory.note ?? 'Inventaire', waveId: lot.waveId, closureId: null, correctsId: null, inventoryId: inventory.id,
-      }], seq);
-    }
-  }
-
-  async function readCycle(waveId: string): Promise<HatchCycle> {
-    // Lecture minimale : seule la clôture active compte pour l’intégration.
-    const rows = await db.getAllAsync<{ id: string; actualEnd: string; closedAt: string; reopenedAt: string | null; snapshot: string | null; endCorrection: string | null }>(
-      `SELECT id, actual_end AS actualEnd, closed_at AS closedAt, reopened_at AS reopenedAt, snapshot, end_correction AS endCorrection
-       FROM wave_closures WHERE wave_id = ? ORDER BY position`, waveId);
-    const events = await db.getAllAsync<{ occurredAt: string }>('SELECT occurred_at AS occurredAt FROM wave_hatch_events WHERE wave_id = ? ORDER BY occurred_at', waveId);
-    return {
-      transfer: null, mortalities: [], events: events as HatchCycle['events'],
-      closures: rows.map((row) => ({
-        id: row.id, actualEnd: row.actualEnd, closedAt: row.closedAt, reopenedAt: row.reopenedAt, reopenNote: null, note: null,
-        zeroConfirmed: false, nonHatched: null, completeness: 'complete',
-        snapshot: row.snapshot ? JSON.parse(row.snapshot) : null, endCorrection: row.endCorrection ? JSON.parse(row.endCorrection) : null,
-      })),
-    };
-  }
 }
 
 export type StockRepository = ReturnType<typeof createStockRepository>;

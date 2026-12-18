@@ -5,7 +5,7 @@ import type { KeyValueStore } from './persistenceCore';
 import { recetteDelay, recetteFault } from './recetteFaults';
 import { trackingToday } from './tracking';
 
-export type StockAttention = { pending: number; decisions: number; inventories: number };
+export type StockAttention = { pending: number; decisions: number; inventories: number; notices: number };
 
 /**
  * Lit vagues, suivi et éclosions dans une seule opération de stockage (sans écriture), puis
@@ -25,6 +25,7 @@ export async function readDailyActions(store: KeyValueStore, today: string) {
     pending: alerts.filter((alert) => alert.kind === 'pending').length,
     decisions: alerts.filter((alert) => alert.kind === 'decision').length,
     inventories: alerts.filter((alert) => alert.kind === 'inventory').length,
+    notices: alerts.filter((alert) => alert.kind === 'notice').length,
   };
   return { board, stock, history: data.waves, readMs: read - started, computeMs: Date.now() - read, waves: data.waves.length };
 }

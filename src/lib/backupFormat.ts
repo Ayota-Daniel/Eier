@@ -4,14 +4,14 @@ import { MAX_BACKUP_BYTES, utf8Size } from './backupSize';
 import {
   emptyHatching, markInheritedHatchTiming, validateHatching, type ClosureSnapshot, type EndCorrection, type HatchCycle, type HatchTransfer, type NonHatchedCategory,
 } from './hatching';
-import { stockFromPortable, stockToPortable, StockError, type PortableStock } from './stock';
+import { stockFromPortable, stockToPortable, StockError, upgradePortableStock6, type PortableStock, type StockWave } from './stock';
 import { emptyTracking, trackingToday, validateTracking, type Assessment, type Discard, type Observation, type Tracking } from './tracking';
 
 export { MAX_BACKUP_BYTES } from './backupSize';
 
 export const BACKUP_FORMAT = 'app.eier.backup';
 export const BACKUP_VERSION = 2;
-export const DATA_MODEL_VERSION = 6;
+export const DATA_MODEL_VERSION = 7;
 
 export type ThemePref = 'system' | 'light' | 'dark';
 export type PortablePreferences = {
@@ -271,12 +271,14 @@ export function migrateBackup(value: unknown): Record<string, unknown> {
   }
   const versioned = value as { backupVersion?: unknown; dataModelVersion?: unknown };
   if ((versioned.backupVersion !== 1 && versioned.backupVersion !== BACKUP_VERSION) ||
-      (![1, 2, 3, 4, 5, DATA_MODEL_VERSION].includes(versioned.dataModelVersion as number)) ||
+      (![1, 2, 3, 4, 5, 6, DATA_MODEL_VERSION].includes(versioned.dataModelVersion as number)) ||
       (versioned.backupVersion === 1 && versioned.dataModelVersion !== 1)) {
     throw new BackupError('Cette version de sauvegarde est incompatible avec cette version d’Eier.');
   }
   const root = object(value, ['format', 'backupVersion', 'dataModelVersion', 'appVersion', 'createdAt', 'data'], 'en-tête');
   if (root.dataModelVersion === DATA_MODEL_VERSION) return root;
+  // Modèle 6 (M5) : son stock est repris par validateBackup, une fois les vagues vérifiées.
+  if (root.dataModelVersion === 6) return { ...root, dataModelVersion: DATA_MODEL_VERSION, stockModel: 6 };
   const data = object(root.data, ['waves', 'preferences'], 'contenu');
   // Une sauvegarde antérieure au stock (M5) ne contient aucun stock : il ne sera pas inventé.
   if (root.dataModelVersion === 5) return { ...root, dataModelVersion: DATA_MODEL_VERSION, data: { ...data, stock: null } };
@@ -310,7 +312,7 @@ export function migrateBackup(value: unknown): Record<string, unknown> {
 }
 
 export function validateBackup(value: unknown): Backup {
-  const root = migrateBackup(value);
+  const { stockModel, ...root } = migrateBackup(value);
   const data = object(root.data, ['waves', 'preferences', 'stock'], 'contenu');
   if (!Array.isArray(data.waves) || !Object.hasOwn(data, 'stock')) invalid('liste des vagues ou stock');
   const ids = new Set<string>();
@@ -339,13 +341,15 @@ export function validateBackup(value: unknown): Backup {
     dataModelVersion: DATA_MODEL_VERSION,
     appVersion: pattern(root.appVersion, /^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/, 'version de l’application'),
     createdAt: timestamp(root.createdAt, 'date de création'),
-    data: { waves, preferences: preferences(data.preferences), stock: portableStock(data.stock, waves, today) },
+    data: { waves, preferences: preferences(data.preferences), stock: portableStock(data.stock, waves, today, stockModel === 6) },
   };
 }
 
-function portableStock(value: unknown, waves: PortableWave[], today: string): PortableStock | null {
+function portableStock(value: unknown, waves: PortableWave[], today: string, model6: boolean): PortableStock | null {
   try {
-    return stockToPortable(stockFromPortable(value, waves.map((w) => ({ id: w.id, speciesId: w.speciesId, closures: w.hatching.closures })), today));
+    const stockWaves: StockWave[] = waves.map((w) => ({ id: w.id, speciesId: w.speciesId, closures: w.hatching.closures }));
+    // Sauvegarde M5 : reprise de l’historique comme pour une base M5, puis validation M5R complète.
+    return stockToPortable(stockFromPortable(model6 ? upgradePortableStock6(value, stockWaves) : value, stockWaves, today));
   } catch (error) {
     if (error instanceof StockError) throw new BackupError(error.message);
     throw error;

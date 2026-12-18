@@ -9,7 +9,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { loadStockOverview, resolveDecision } from '../lib/stockService';
+import { acknowledgeNotice, loadStockOverview, resolveDecision } from '../lib/stockService';
 import type { StockAlert } from '../lib/sqlite/stock';
 import { themedStyles, useTheme } from '../theme';
 import { useApp } from './AppProvider';
@@ -55,6 +55,7 @@ export function StockScreen() {
   const onAlert = async (alert: StockAlert) => {
     if (alert.kind === 'pending') return openWave(alert.waveId, { section: 'hatching' });
     if (alert.kind === 'inventory') return router.push({ pathname: '/stock/inventory', params: { resolve: alert.inventoryId } });
+    if (alert.kind === 'notice') return onNotice(alert);
     const alive = alert.alive;
     const choice = await dialog({
       title: 'Production antérieure à l’activation',
@@ -71,6 +72,29 @@ export function StockScreen() {
     if (choice !== 'integrate' && choice !== 'historical') return;
     try {
       await resolveDecision(alert.waveId, choice);
+      app.dataChanged();
+    } catch (error) {
+      app.showStorageError(error);
+    }
+  };
+
+  /** Écriture héritée de M5 : expliquée, jamais réécrite ; le propriétaire la régularise ou la marque comme vérifiée. */
+  const onNotice = async (alert: Extract<StockAlert, { kind: 'notice' }>) => {
+    if (alert.notice === 'inventory_excess' && alert.inventoryId) return router.push({ pathname: '/stock/inventory', params: { resolve: alert.inventoryId } });
+    const choice = await dialog({
+      title: 'Écriture héritée à vérifier',
+      variant: 'confirmation',
+      message: noticeText(alert) + '\n\nRien n’a été modifié. Vous pouvez la corriger depuis le lot, ou la marquer comme vérifiée si elle est juste.',
+      actions: [
+        { key: 'cancel', label: 'Plus tard', tone: 'secondary' },
+        ...(alert.lotId ? [{ key: 'lot', label: 'Ouvrir le lot', tone: 'secondary' as const }] : []),
+        { key: 'ack', label: 'Marquer comme vérifiée' },
+      ],
+    });
+    if (choice === 'lot' && alert.lotId) return router.push({ pathname: '/stock/lot/[id]', params: { id: alert.lotId } });
+    if (choice !== 'ack') return;
+    try {
+      await acknowledgeNotice(alert.id);
       app.dataChanged();
     } catch (error) {
       app.showStorageError(error);
@@ -149,7 +173,19 @@ export function StockScreen() {
 }
 
 function alertKey(alert: StockAlert) {
-  return alert.kind === 'inventory' ? `i-${alert.inventoryId}` : `${alert.kind}-${alert.waveId}`;
+  return alert.kind === 'inventory' ? `i-${alert.inventoryId}` : alert.kind === 'notice' ? `n-${alert.id}` : `${alert.kind}-${alert.waveId}`;
+}
+
+function noticeText(alert: Extract<StockAlert, { kind: 'notice' }>): string {
+  const lot = alert.lotLabel ? `« ${alert.lotLabel} »` : 'de ce lot';
+  const movement = alert.effectiveDate ? `du ${frenchDay(alert.effectiveDate)}${alert.quantity ? ` (${num(alert.quantity)})` : ''}` : '';
+  switch (alert.notice) {
+    case 'production_before_origin': return `Un ajustement de production ${movement} du lot ${lot} est daté avant l’entrée du lot. Il a été enregistré par une version précédente et reste inchangé.`;
+    case 'movement_before_end': return `Un mouvement ${movement} du lot ${lot} précède la fin réelle de l’incubation${alert.detail ? ` (${frenchDay(alert.detail)})` : ''}. ` +
+      'S’il s’agit d’un décès pendant l’incubation, corrigez-le dans le stock et saisissez-le dans la vague ; sinon, vérifiez la fin réelle.';
+    case 'archived_with_stock': return `Le lot ${lot} était archivé alors qu’il contenait encore des poussins. Il a été réactivé ; sa date d’archivage est conservée dans ce signalement.`;
+    default: return 'Les ajustements d’un inventaire dépassent l’écart constaté.';
+  }
 }
 
 function AlertRow({ alert, onPress }: { alert: StockAlert; onPress: () => void }) {
@@ -161,8 +197,11 @@ function AlertRow({ alert, onPress }: { alert: StockAlert; onPress: () => void }
     : alert.kind === 'decision'
       ? ['calendar-question', `${speciesText(alert.speciesId)} · J0 ${frenchDay(alert.j0)}`,
         `Fin réelle antérieure à l’activation du stock${alert.alive !== null ? ` · ${num(alert.alive)} vivant(s)` : ''}. Intégrer ou laisser hors stock ?`] as const
-      : ['scale-unbalanced', `Inventaire du ${frenchDay(alert.countedOn)} · ${speciesText(alert.speciesId)}`,
-        `Écart de ${signedNum(alert.remaining)} non réparti entre les lots. Aucune attribution n’a été inventée.`] as const;
+      : alert.kind === 'inventory'
+        ? ['scale-unbalanced', `Inventaire du ${frenchDay(alert.countedOn)} · ${speciesText(alert.speciesId)}`,
+          alert.lotId ? `Écart de ${signedNum(alert.remaining)} non régularisé dans ce lot. Ajustez-le ou annulez le constat s’il était faux.`
+            : `Écart de ${signedNum(alert.remaining)} non réparti entre les lots. Aucune attribution n’a été inventée.`] as const
+        : ['history', `À vérifier · ${speciesText(alert.speciesId)}`, noticeText(alert)] as const;
   return <Pressable onPress={onPress} style={({ pressed }) => [k.linkRow, { backgroundColor: c.warnBg }, pressed && k.pressed]} accessibilityRole="button">
     <Icon name={icon} size={24} color={c.warnText} />
     <View style={{ flex: 1, paddingVertical: 10 }}>

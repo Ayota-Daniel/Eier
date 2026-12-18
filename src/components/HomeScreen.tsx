@@ -79,7 +79,7 @@ export function HomeScreen() {
   const urgent = dashboard?.attention.filter((action) => action.tone === 'urgent').length ?? 0;
   // M5 : section distincte des tâches d’incubation, seulement quand le stock demande une intervention.
   const attentionStock = status === 'error' ? null : app.stockAttention;
-  const stock = attentionStock ? attentionStock.pending + attentionStock.decisions + attentionStock.inventories : 0;
+  const stock = attentionStock ? attentionStock.pending + attentionStock.decisions + attentionStock.inventories + attentionStock.notices : 0;
   const header = (
     <View>
       {dashboard && <View style={[s.summary, dim]}>
@@ -200,11 +200,12 @@ export function HomeScreen() {
   );
 }
 
-function stockDetail({ pending, decisions, inventories }: { pending: number; decisions: number; inventories: number }) {
+function stockDetail({ pending, decisions, inventories, notices }: { pending: number; decisions: number; inventories: number; notices: number }) {
   return [
     pending ? `${pending} bilan(s) sans nombre de vivants` : '',
     decisions ? `${decisions} production(s) antérieure(s) à l’activation` : '',
-    inventories ? `${inventories} écart(s) d’inventaire à répartir` : '',
+    inventories ? `${inventories} écart(s) d’inventaire à traiter` : '',
+    notices ? `${notices} écriture(s) héritée(s) à vérifier` : '',
   ].filter(Boolean).join(' · ');
 }
 
