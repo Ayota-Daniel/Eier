@@ -45,7 +45,10 @@ export function HomeScreen() {
   // données et la date actuelles. Pendant une mise à jour, les précédentes restent visibles
   // mais grisées, inactives et signalées ; après une erreur, elles ne sont plus affichées.
   const dashboard = status === 'error' ? null : app.dashboard;
+  // Seules les anciennes lignes sont grisées pendant une mise à jour : l’en-tête, le bouton
+  // Nouvelle incubation et un éventuel message d’erreur restent pleinement lisibles.
   const stale = status !== 'ready';
+  const dim = stale ? { opacity: 0.45 } : null;
   const [collapsed, setCollapsed] = useDraft<Record<SectionKey, boolean>>('view/home/collapsed', { attention: false, today: false, upcoming: false });
   const [allChecks, setAllChecks] = useDraft('view/home/allChecks', false);
   const todayIso = dayKey(today);
@@ -76,7 +79,7 @@ export function HomeScreen() {
   const urgent = dashboard?.attention.filter((action) => action.tone === 'urgent').length ?? 0;
   const header = (
     <View>
-      {dashboard && <View style={s.summary}>
+      {dashboard && <View style={[s.summary, dim]}>
         <Summary icon="egg-outline" value={dashboard.open} label={dashboard.open > 1 ? 'vagues en cours' : 'vague en cours'} />
         <Summary icon="calendar-check-outline" value={dashboard.todayActions.length} label="aujourd’hui" />
         {urgent > 0 && <Summary icon="alert-circle-outline" value={urgent} label="en retard" warn />}
@@ -138,7 +141,6 @@ export function HomeScreen() {
       <ScreenHeader title="Eier" subtitle={capitalize(formatDayLong(today))} leading={<Text style={s.logo}>🥚</Text>}
         actions={[{ icon: 'cog-outline', label: 'Réglages : agenda, rappels, sauvegarde, apparence', onPress: app.openSettings }]} />
       <SectionList
-        style={stale && { opacity: 0.45 }}
         sections={app.history.length || !dashboard ? sections : []}
         keyExtractor={(row) => row.key}
         stickySectionHeadersEnabled={false}
@@ -148,7 +150,7 @@ export function HomeScreen() {
         windowSize={5}
         ListHeaderComponent={header}
         renderSectionHeader={({ section }) => (
-          <Pressable onPress={() => setCollapsed({ ...collapsed, [section.key]: !collapsed[section.key] })} style={s.sectionHead}
+          <Pressable disabled={stale} onPress={() => setCollapsed({ ...collapsed, [section.key]: !collapsed[section.key] })} style={[s.sectionHead, dim]}
             accessibilityRole="button" accessibilityState={{ expanded: !collapsed[section.key] }}
             accessibilityLabel={`${section.title}, ${section.count}. ${collapsed[section.key] ? 'Afficher' : 'Masquer'}`}>
             <Text style={[s.sectionTitle, section.key === 'attention' && urgent > 0 && { color: c.warnText }]}>{section.title}</Text>
@@ -158,10 +160,10 @@ export function HomeScreen() {
           </Pressable>
         )}
         renderItem={({ item }) => {
-          if (item.type === 'action') return <TaskRow action={item.action} today={todayIso} disabled={stale} />;
-          if (item.type === 'upcoming') return <UpcomingRow step={item.step} disabled={stale} />;
+          if (item.type === 'action') return <View style={dim}><TaskRow action={item.action} today={todayIso} disabled={stale} /></View>;
+          if (item.type === 'upcoming') return <View style={dim}><UpcomingRow step={item.step} disabled={stale} /></View>;
           if (item.type === 'more') {
-            return <Pressable onPress={() => setAllChecks(!allChecks)} style={[s.task, s.group]} accessibilityRole="button" accessibilityState={{ expanded: allChecks }}>
+            return <Pressable disabled={stale} onPress={() => setAllChecks(!allChecks)} style={[s.task, s.group, dim]} accessibilityRole="button" accessibilityState={{ expanded: allChecks }}>
               <Icon name="history" size={24} color={c.muted} style={{ width: 42, textAlign: 'center' }} />
               <View style={{ flex: 1 }}>
                 <Text style={s.taskTitle}>{allChecks ? 'Masquer les vérifications historiques' : item.info > 0
@@ -171,7 +173,7 @@ export function HomeScreen() {
               <Icon name={allChecks ? 'chevron-up' : 'chevron-down'} size={24} color={c.muted} />
             </Pressable>;
           }
-          return <View style={[s.card, s.calm]}>
+          return <View style={[s.card, s.calm, dim]}>
             <Icon name="check-circle-outline" size={28} color={c.success} />
             <View style={{ flex: 1 }}>
               <Text style={s.calmTitle}>Aucune action prévue aujourd’hui</Text>

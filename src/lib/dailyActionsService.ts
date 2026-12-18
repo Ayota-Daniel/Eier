@@ -2,7 +2,7 @@ import { readProductionData } from './analytics';
 import { dailyDashboard } from './dailyActions';
 import { withStorage } from './persistence';
 import type { KeyValueStore } from './persistenceCore';
-import { recetteFault } from './recetteFaults';
+import { recetteDelay, recetteFault } from './recetteFaults';
 import { trackingToday } from './tracking';
 
 /**
@@ -20,6 +20,7 @@ export async function readDailyActions(store: KeyValueStore, today: string) {
 }
 
 export async function loadDailyActions(today: string = trackingToday()) {
+  await recetteDelay();
   recetteFault('actions');
   const result = await withStorage((store) => readDailyActions(store, today));
   // Mesure de recette (logcat, balise ReactNativeJS) : lecture SQLite et calcul des tâches.
