@@ -8,10 +8,10 @@ Eier exporte un fichier `Eier-sauvegarde-<date>.json`, encodé en UTF-8 et de ty
 |---|---|
 | `format` | Identifiant fixe `app.eier.backup` |
 | `backupVersion` | Version du format de fichier. La version actuelle est `2`. Eier lit les versions `1` et `2`. |
-| `dataModelVersion` | Version du modèle métier transporté. La version actuelle est `5`. Eier lit les modèles `1` à `5`. |
+| `dataModelVersion` | Version du modèle métier transporté. La version actuelle est `6` (M5). Eier lit les modèles `1` à `6`. |
 | `appVersion` | Version d’Eier qui a produit le fichier, par exemple `1.4.3` |
 | `createdAt` | Horodatage UTC ISO 8601 de la capture des données |
-| `data` | Objet avec `waves` et `preferences` |
+| `data` | Objet avec `waves`, `preferences` et, depuis le modèle 6, `stock` |
 
 Le modèle portable est indépendant du stockage SQLite. Le schéma de la base évolue selon ses propres versions.
 
@@ -60,6 +60,21 @@ Les transferts, éclosions et mortalités utilisent un jour civil `occurredAt`, 
 
 Dans le modèle 5, `snapshot` comporte `version` (1), `kind` (`production` pour la première clôture d’une vague, `correction` ensuite), `replaces` (identifiant de la clôture précédente ou `null`), `initial`, `excluded`, `transferMode`, `transferred`, `hatched`, `alive`, `dead`, `nonHatched` et `completeness`. Les quantités de résultat valent `null` si aucune éclosion n’a été observée ni confirmée nulle. Ce bilan sert à la traçabilité : le bilan courant reste calculé à partir des événements. Pour la clôture active, il doit correspondre au calcul. `endCorrection` comporte `actualEnd`, `reason` et `correctedAt`. Elle n’existe que sur une clôture rouverte. Une sauvegarde du modèle 4 se lit avec `snapshot` et `endCorrection` à `null` : le bilan historique n’est pas reconstruit. Dans une sauvegarde du modèle 4, un mirage ou un retrait rattaché aux mirages daté après la première éclosion reçoit `legacyTiming: true` : M3 acceptait cette contradiction, qui reste signalée jusqu’à correction. Au modèle 5, la même contradiction sans ce marquage est refusée. [Rapport M3R](reports/M3R-consolidation.md)
 
+## Stock de poussins (modèle 6)
+
+`data.stock` vaut `null` lorsque le stock n’est pas initialisé. Les sauvegardes des modèles 1 à 5 se lisent avec `stock: null` : aucun stock n’est déduit des anciennes vagues. Sinon, l’objet contient :
+
+| Champ de `stock` | Valeur ou rôle |
+|---|---|
+| `activatedAt`, `activationDay` | Horodatage UTC et jour civil de l’initialisation du suivi du stock |
+| `columns` | Noms des colonnes de chaque table, dans l’ordre. Ils doivent être exactement ceux attendus. |
+| `lots` | Lignes `id`, `speciesId`, `origin` (`incubation`, `purchase`, `donation`, `opening`, `other`), `waveId`, `originDate`, `hatchDate`, `label`, `note`, `createdAt`, `archivedAt`, `balance` |
+| `movements` | Journal : `id`, `seq` (ordre d’enregistrement), `lotId`, `type`, `direction` (`1` ou `-1`), `quantity` (entier de 1 à 1 000 000), `effectiveDate`, `recordedAt`, `note`, `waveId`, `closureId`, `correctsId`, `inventoryId` |
+| `links` | Liaisons production-stock : `waveId`, `lotId`, `state` (`integrated`, `pending`, `opening`, `historical`, `decision`), `closureId`, `quantity` (total intégré), `updatedAt` |
+| `inventories` | Inventaires physiques : `id`, `speciesId`, `lotId` (ou `null` pour toute l’espèce), `countedOn`, `recordedAt`, `theoretical`, `observed`, `note` |
+
+Chaque table est une liste de lignes (tableaux) dans l’ordre de `columns`, pour limiter la taille : 10 050 mouvements occupent environ 1,3 Mo avec leurs lots. Avant toute écriture, Eier vérifie les types, l’unicité des identifiants et des numéros d’ordre, les références (lot, vague, clôture, mouvement corrigé, inventaire), le sens imposé par chaque type, les motifs obligatoires, l’absence de solde négatif en fin de journée pour chaque lot, la quantité intégrée de chaque liaison et le solde `balance` enregistré de chaque lot. Un fichier incohérent est refusé entièrement. [Rapport M5](reports/M5-stock-management.md)
+
 ## Préférences portables
 
 | Champ de `preferences` | Valeur ou rôle |
@@ -68,13 +83,13 @@ Dans le modèle 5, `snapshot` comporte `version` (1), `kind` (`production` pour 
 | `defaultReminderMinutes` | Minute locale proposée pour les nouvelles vagues, de `0` à `1439` |
 | `lastSpeciesId` | Dernière espèce sélectionnée ou `null` |
 
-Les comptes, calendriers, événements, notifications, permissions et options de veille propres au téléphone sont exclus du fichier. La restauration remplace les vagues et les trois préférences portables. Eier conserve la destination configurée sur le téléphone. Les vagues importées commencent en mode local, avec leurs propres rappels. Après le bilan ou depuis les réglages, un transfert facultatif peut relier leurs étapes du jour et des jours suivants au calendrier sélectionné. Les événements déjà présents dans le calendrier restent en place.
+Les comptes, calendriers, événements, notifications, permissions et options de veille propres au téléphone sont exclus du fichier. La restauration remplace les vagues, le stock et les trois préférences portables. Restaurer un fichier sans stock remet le stock à l’état non initialisé, après avertissement. Eier conserve la destination configurée sur le téléphone. Les vagues importées commencent en mode local, avec leurs propres rappels. Après le bilan ou depuis les réglages, un transfert facultatif peut relier leurs étapes du jour et des jours suivants au calendrier sélectionné. Les événements déjà présents dans le calendrier restent en place.
 
 ## Versions, validation et limites
 
 La version pilote `1` acceptait une vague sans `reminderMinutes`. Son import applique alors `defaultReminderMinutes` de ce même fichier. Les heures individuelles présentes, les jours et les fenêtres restent inchangés. Le format `2` exige une heure explicite pour chaque vague. La version `1` est un contrat de test de migration. La version publique 1.4.2 ne produisait aucun fichier de sauvegarde Eier.
 
-Pour un modèle 1, Eier ajoute une quantité initiale `null` et trois listes vides. Pour un modèle 2, les dates historiques de mirage et d’exclusion sont signalées, les chevauchements restent `null` et la catégorie historique `unfertilized` est conservée. Les vagues, identifiants, dates et réglages portables conservent leurs valeurs. Les exports M3 utilisent le format 2 et le modèle 4. Les exports M3R utilisent le format 2 et le modèle 5.
+Pour un modèle 1, Eier ajoute une quantité initiale `null` et trois listes vides. Pour un modèle 2, les dates historiques de mirage et d’exclusion sont signalées, les chevauchements restent `null` et la catégorie historique `unfertilized` est conservée. Les vagues, identifiants, dates et réglages portables conservent leurs valeurs. Les exports M3 utilisent le format 2 et le modèle 4. Les exports M3R à M4UXR utilisent le format 2 et le modèle 5. Les exports M5 utilisent le format 2 et le modèle 6.
 
 La taille maximale est de **4 Mio (4 194 304 octets)**. L’application vérifie la taille annoncée et lit par blocs, jusqu’à un octet au-delà de la limite pour détecter les fichiers excessifs. Les réglages avertissent à partir de **3 Mio**. Les ajouts sont contrôlés avec une marge générale de 64 Kio et une réserve de 8 Kio par suivi d’éclosion ouvert. La clôture peut utiliser cette réserve et la marge générale, en gardant 1 Kio disponible. Les dates, espèces, fenêtres, heures, identifiants et champs obligatoires sont vérifiés avant l’aperçu. Les versions inconnues, champs étrangers, structures incorrectes et identifiants dupliqués sont rejetés. Le fichier est une sauvegarde de données en clair sans signature ni chiffrement. Un fichier syntaxiquement et sémantiquement valable peut contenir des données qui ont été modifiées hors d’Eier.
 

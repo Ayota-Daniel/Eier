@@ -159,7 +159,7 @@ du jour J au premier lancement.
 
 ### Navigation
 
-Une barre en bas de l’écran mène aux trois écrans principaux : **Accueil** (les actions du jour), **Vagues** (toutes vos vagues) et **Statistiques**. Les **Réglages ⚙** restent en haut à droite. La touche retour d’Android ferme la page ouverte, puis revient à l’Accueil, puis quitte l’appli.
+Une barre en bas de l’écran mène aux quatre écrans principaux : **Accueil** (les actions du jour), **Vagues** (toutes vos vagues), **Stock** (les poussins disponibles) et **Statistiques**. Les **Réglages ⚙** restent en haut à droite. La touche retour d’Android ferme la page ouverte, puis revient à l’Accueil, puis quitte l’appli.
 
 ### Accueil : les actions du jour
 
@@ -233,14 +233,14 @@ dans l'agenda où elles ont été écrites.
 
 1. Dans **Réglages** → **Sauvegarde et restauration**, touchez **Créer une sauvegarde**. Choisissez un dossier sur le téléphone. Si Android refuse l’accès au dossier téléchargements, choisissez **Documents** ou créez un sous-dossier. Attendez la confirmation et la mise à jour de la date du dernier export.
 2. Copiez le fichier `.json` en lieu sûr. Il contient vos vagues et les réglages portables **en clair**. Vous pouvez le transférer par câble ou avec une clé USB. Le fichier `.ics` reste destiné à l’agenda.
-3. Pour recharger le fichier, touchez **Restaurer une sauvegarde**. Lisez la date, la version d’Eier et le nombre de vagues. Touchez ensuite **Remplacer** pour remplacer les vagues actuelles et restaurer l’apparence, la dernière espèce et l’heure de rappel par défaut.
+3. Pour recharger le fichier, touchez **Restaurer une sauvegarde**. Lisez la date, la version d’Eier, le nombre de vagues et celui des lots et mouvements du stock. Touchez ensuite **Remplacer** pour remplacer les vagues et le stock actuels et restaurer l’apparence, la dernière espèce et l’heure de rappel par défaut. Une sauvegarde antérieure au stock (M5) ne contient pas de stock : l’aperçu avertit alors que le stock actuel sera retiré et remis à l’état non initialisé ; le point de récupération le conserve.
 4. **Exporter le point de récupération** permet de sauvegarder séparément l’état datant d’avant le dernier remplacement. Réimporter un fichier identique conserve ce point de récupération. Vous pouvez ensuite restaurer ce fichier comme une sauvegarde normale. Le point local suit l’installation d’Eier, donc exportez-le avant de désinstaller l’application.
 
 Les vagues restaurées apparaissent **Dans l’appli**. Eier conserve le calendrier choisi dans les réglages et reprogramme ses rappels futurs avec l’heure de chaque vague. En cas d’erreur ou d’autorisation refusée, utilisez **Relancer les rappels** dans cette même section. Si les vagues ou les préférences ont changé pendant l’aperçu, rouvrez la sauvegarde pour voir un aperçu à jour.
 
 Après la restauration ou plus tard dans **Sauvegarde et restauration**, touchez **Synchroniser avec mon calendrier** pour transférer les étapes du jour et des jours suivants. L’aperçu affiche le calendrier sélectionné, le nombre de vagues et le nombre maximal d’événements à créer. Des événements issus d’une ancienne installation peuvent encore exister. Vérifiez le calendrier avant de confirmer en cas de doute. Si un transfert est interrompu, relancez-le depuis la même section pour retrouver les événements déjà créés. Pour une étape incertaine, Eier demande une vérification manuelle avant d’autoriser une nouvelle création. Une vague dont le transfert est engagé reste liée au calendrier choisi pour cette opération.
 
-Le fichier peut contenir jusqu’à **4 Mio**. Les réglages affichent un avertissement à partir de **3 Mio**. Les ajouts qui laisseraient trop peu de place pour exporter sont bloqués. Consultez le [format de sauvegarde](docs/format-sauvegarde.md) et un [exemple fictif](docs/exemple-sauvegarde.eier.json).
+Le fichier peut contenir jusqu’à **4 Mio**. Depuis M5, le stock y est écrit en lignes compactes : un historique de 1 009 vagues et 10 050 mouvements occupe 2,4 Mo. Les réglages affichent un avertissement à partir de **3 Mio**. Les ajouts qui laisseraient trop peu de place pour exporter sont bloqués. Consultez le [format de sauvegarde](docs/format-sauvegarde.md) et un [exemple fictif](docs/exemple-sauvegarde.eier.json).
 
 Après l’installation du build **M1**, la première ouverture transfère automatiquement les données locales vers SQLite. Les vagues, le calendrier choisi et les réglages restent disponibles. Si Eier affiche une erreur de stockage, fermez puis rouvrez l’application. Si elle persiste, gardez l’application installée pour préserver les données de récupération. Les fichiers de sauvegarde des versions précédentes restent utilisables. [Rapport technique M1](docs/reports/M1-sqlite-migration.md)
 
@@ -411,7 +411,20 @@ Chaque clôture fige son bilan (quantité initiale, exclusions, transfert, éclo
 
 ### Statistiques
 
-L’onglet **Statistiques** (barre du bas) affiche le tableau de bord de production : vagues clôturées et en cours, œufs, éclosions, poussins vivants à la clôture, puis les taux avec leur population de référence. Filtrez par mois, année, tout l’historique, période personnalisée et espèce. Une vague compte dans la production terminée à sa **date de fin réelle**. Une vague rouverte revient « en cours » jusqu’à sa nouvelle clôture. Les taux globaux additionnent numérateurs et dénominateurs : 9/10 et 50/100 donnent 59/110, soit 53,6 %. Les résultats partiels restent à part et une donnée inconnue n’est jamais comptée comme zéro. Touchez une vague de la liste pour ouvrir sa page : la liste est virtualisée, même avec un long historique, et vous la retrouvez à la même position au retour. [Rapport M4](docs/reports/M4-production-analytics.md)
+L’onglet **Statistiques** (barre du bas) a deux parties, **Production** et **Stock**. La partie Production affiche le tableau de bord de production : vagues clôturées et en cours, œufs, éclosions, poussins vivants à la clôture, puis les taux avec leur population de référence. Filtrez par mois, année, tout l’historique, période personnalisée et espèce. Une vague compte dans la production terminée à sa **date de fin réelle**. Une vague rouverte revient « en cours » jusqu’à sa nouvelle clôture. Les taux globaux additionnent numérateurs et dénominateurs : 9/10 et 50/100 donnent 59/110, soit 53,6 %. Les résultats partiels restent à part et une donnée inconnue n’est jamais comptée comme zéro. Touchez une vague de la liste pour ouvrir sa page : la liste est virtualisée, même avec un long historique, et vous la retrouvez à la même position au retour. [Rapport M4](docs/reports/M4-production-analytics.md)
+
+### Stock de poussins
+
+L’onglet **Stock** suit les poussins réellement disponibles, par espèce et par lot. C’est une gestion de quantités : ni prix, ni clients, ni comptabilité. [Rapport M5](docs/reports/M5-stock-management.md)
+
+- **Production et stock restent séparés.** La production d’une vague est son bilan à la clôture (poussins vivants à la clôture). Le stock, lui, résulte des mouvements enregistrés. Exemple : 70 vivants à la clôture, puis 5 décès et 20 ventes : la production de la vague reste 70, le lot en compte 45. Les sorties et décès après la clôture ne modifient jamais les statistiques de production.
+- **Initialisation.** Après la mise à jour, le stock est **non initialisé** (ce n’est pas un stock de zéro) : les anciennes incubations ne sont jamais converties en stock, car leurs poussins ont pu être vendus, donnés ou être morts. Touchez **Initialiser le stock** et déclarez les poussins présents par espèce et par lot (date d’éclosion et libellé facultatifs), ou confirmez qu’il n’y en a aucun. Un lot déclaré peut être rattaché à une ancienne vague : elle ne créera alors jamais de seconde entrée.
+- **Entrée automatique à la clôture.** Une fois le stock initialisé, chaque clôture crée le lot de la vague avec ses poussins vivants à la clôture, une seule fois. Zéro vivant connu : aucun lot. Nombre inconnu : rien n’est inventé, un rapprochement est signalé. Une vague dont la fin réelle précède l’activation du stock attend votre choix : l’intégrer, ou la laisser hors stock.
+- **Réouverture et correction.** Rouvrir une vague ne retire aucun poussin du stock. À la nouvelle clôture, seul l’écart est enregistré (70 → 68 : ajustement de −2). Si cet écart rendrait le lot négatif parce que des sorties sont déjà enregistrées, la clôture est refusée avec une explication : corrigez d’abord les sorties erronées.
+- **Entrée, Sortie, Mortalité, Inventaire.** Chaque saisie a sa page. Une sortie se rattache toujours à un lot choisi, avec sa quantité disponible ; le stock d’un lot ne peut pas devenir négatif. Les décès avant la clôture se saisissent dans la vague, ceux d’après la clôture dans le stock (ou depuis la vague, bouton **Décès après clôture**, qui enregistre le même mouvement).
+- **Inventaire physique.** Comparez la quantité théorique et la quantité comptée. L’écart devient un ajustement motivé ; l’historique des inventaires est conservé. Si vous ne savez pas répartir un écart entre plusieurs lots, il reste signalé jusqu’à sa répartition.
+- **Corrections.** Un mouvement enregistré n’est jamais modifié ni supprimé : **Corriger** ajoute une écriture inverse motivée et, si besoin, la valeur juste. Le journal complet garde tout.
+- **Vague liée.** Une vague dont un lot existe ne peut pas être supprimée (le journal du lot serait perdu). Un lot épuisé peut être archivé ; il reste consultable.
 
 ## 8. Dépannage
 
@@ -432,7 +445,7 @@ L’onglet **Statistiques** (barre du bas) affiche le tableau de bord de product
 ### Stack
 
 - **Expo SDK 58** (React Native 0.88, React 19.3), **TypeScript**
-- **Expo Router** : routes dans `src/app/` (onglets Accueil, Vagues, Statistiques ; pages `wave/[id]` et `new`). Il apporte `react-native-screens` et, comme dépendances qu’il impose, `react-native-reanimated`, `react-native-gesture-handler` et `react-native-worklets`
+- **Expo Router** : routes dans `src/app/` (onglets Accueil, Vagues, Stock, Statistiques ; pages `wave/[id]`, `new` et `stock/…`). Il apporte `react-native-screens` et, comme dépendances qu’il impose, `react-native-reanimated`, `react-native-gesture-handler` et `react-native-worklets`
 - `expo-calendar` : nouvelle API objet (`getCalendars`, `ExpoCalendar.get(id).createEvent`,
   `ExpoCalendarEvent.get(id).delete`), qui écrit via `CalendarContract` d'Android
 - `expo-notifications` : rappels du jour J (canal *rappels*) et notification de synchro (canal *synchro*)
@@ -593,7 +606,7 @@ eier/
 │   ├── android/src/main/java/app/eier/sync/BootReceiver.kt      # Relance après redémarrage / mise à jour
 │   └── index.ts
 ├── src/
-│   ├── app/                      # Routes Expo Router : _layout (pile), (tabs)/index|waves|stats, wave/[id], new
+│   ├── app/                      # Routes Expo Router : _layout (pile), (tabs)/index|waves|stock|stats, wave/[id], new, stock/…
 │   ├── theme.ts                  # Palettes clair/sombre, Nunito, choix du thème mémorisé
 │   ├── components/
 │   │   ├── AppProvider.tsx       # État partagé : vagues, agenda, rappels, synchro, actions du jour
@@ -601,7 +614,9 @@ eier/
 │   │   ├── WavesScreen.tsx       # Mes vagues : filtres, recherche, liste virtualisée
 │   │   ├── WaveDetailScreen.tsx  # Page d'une vague : Résumé, Incubation, Éclosion, Historique
 │   │   ├── NewWaveScreen.tsx     # Nouvelle incubation
-│   │   ├── StatsScreen.tsx       # Statistiques de production (M4)
+│   │   ├── StatsScreen.tsx       # Statistiques : production (M4) et stock (M5)
+│   │   ├── StockScreen.tsx       # Onglet Stock (M5)
+│   │   ├── stock/                # Lots, détail d'un lot, journal, saisies, inventaire, initialisation (M5)
 │   │   ├── AddedSheet.tsx        # Feuille de confirmation après l'ajout d'une vague
 │   │   ├── SettingsSheet.tsx     # Réglages : agenda, heure de la notification, apparence, export
 │   │   ├── SpeciesIcon.tsx       # Icône SVG d'une espèce (react-native-svg)
@@ -611,6 +626,8 @@ eier/
 │   │   └── ui.tsx                # Text / TextInput en Nunito
 │   └── lib/
 │       ├── dailyActions.ts       # Moteur des actions quotidiennes (pur, testé)
+│       ├── stock.ts              # Règles du stock : journal, soldes, rapprochement, contrôle, format portable (M5)
+│       ├── sqlite/stock.ts       # Dépôt SQLite du stock, transactions et rapprochement des clôtures (M5)
 │       ├── waveFilters.ts        # Filtres, recherche et tri de Mes vagues
 │       ├── species.ts            # Catalogue des 25 espèces et de leurs jours clés
 │       ├── settings.ts           # Réglages mémorisés (heure de la notification)
@@ -702,6 +719,7 @@ fond déclenchée naturellement par Android après 15 min.
 
 ## 13. Historique des versions
 
+- **1.4.3 (M5)** : stock de poussins par espèce et par lot, journal des mouvements (entrées, sorties, mortalité, inventaires, corrections), entrée automatique et idempotente à la clôture, rapprochement des réouvertures, initialisation explicite sans stock fictif, onglet Stock et statistiques du stock distinctes de la production. Schéma SQLite 7 et modèle de sauvegarde 6 (les modèles 1 à 5 restent lisibles). [Rapport M5](docs/reports/M5-stock-management.md)
 - **1.4.3 (M4UXR)** : bilan de clôture prioritaire sept jours (y compris tous œufs comptés et vague rouverte), données partagées relues en une seule lecture après chaque modification, cache de recherche invalidé, états de chargement et d’erreur avec nouvelle tentative, liste des statistiques virtualisée. Sans migration. [Rapport M4UXR](docs/reports/M4UXR-corrections.md)
 - **1.4.3 (M4UX)** : navigation en trois onglets (Accueil, Vagues, Statistiques) avec Expo Router, accueil organisé autour des actions du jour, page détaillée de chaque vague en quatre sections, liste des vagues filtrable et recherchable, création dans une page dédiée. Sans migration : schéma SQLite 6 et modèle de sauvegarde 5. [Rapport M4UX](docs/reports/M4UX-daily-operations.md)
 - **1.4.3 (M4R)** : écran principal en liste virtualisée (plus de plantage `TransactionTooLargeException` en arrière-plan au-delà d’environ 300 vagues), navigation vers une vague non affichée, saisies en cours conservées, liste paginée des statistiques. [Rapport M4R](docs/reports/M4R-scalability.md)

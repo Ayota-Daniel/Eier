@@ -35,12 +35,21 @@ export const loadInventoryContext = (speciesId: string, lotId: string | null, da
   withStorage((store) => repository(store).theoretical(speciesId, lotId, day));
 export const loadSetupContext = () => withStorage((store) => repository(store).setupContext());
 
-export const initializeStock = (lots: OpeningLotInput[], confirmZero: boolean) => withStorage((store) => repository(store).initialize(lots, confirmZero));
-export const recordEntry = (input: EntryInput) => withStorage((store) => repository(store).recordEntry(input));
-export const recordExit = (input: ExitInput) => withStorage((store) => repository(store).recordExit(input));
-export const correctMovement = (input: CorrectionInput) => withStorage((store) => repository(store).correct(input));
-export const recordInventory = (input: InventoryInput) => withStorage((store) => repository(store).recordInventory(input));
-export const resolveInventory = (id: string, allocations: { lotId: string; quantity: number }[]) =>
-  withStorage((store) => repository(store).resolveInventory(id, allocations));
-export const resolveDecision = (waveId: string, choice: 'integrate' | 'historical') => withStorage((store) => repository(store).resolveDecision(waveId, choice));
-export const updateLotInfo = (input: LotInfoInput) => withStorage((store) => repository(store).updateLot(input));
+/** Écriture mesurée (logcat, balise ReactNativeJS) : transaction, contrôles et taille de sauvegarde compris. */
+function write<T>(label: string, work: (stock: StockRepository) => Promise<T>): Promise<T> {
+  return withStorage(async (store) => {
+    const started = Date.now();
+    const result = await work(repository(store));
+    console.log(`[EierPerf] stock ${label} ${Date.now() - started} ms`);
+    return result;
+  });
+}
+
+export const initializeStock = (lots: OpeningLotInput[], confirmZero: boolean) => write('initialisation', (stock) => stock.initialize(lots, confirmZero));
+export const recordEntry = (input: EntryInput) => write('entrée', (stock) => stock.recordEntry(input));
+export const recordExit = (input: ExitInput) => write('sortie', (stock) => stock.recordExit(input));
+export const correctMovement = (input: CorrectionInput) => write('correction', (stock) => stock.correct(input));
+export const recordInventory = (input: InventoryInput) => write('inventaire', (stock) => stock.recordInventory(input));
+export const resolveInventory = (id: string, allocations: { lotId: string; quantity: number }[]) => write('répartition', (stock) => stock.resolveInventory(id, allocations));
+export const resolveDecision = (waveId: string, choice: 'integrate' | 'historical') => write('décision', (stock) => stock.resolveDecision(waveId, choice));
+export const updateLotInfo = (input: LotInfoInput) => write('lot', (stock) => stock.updateLot(input));
