@@ -119,7 +119,8 @@ async function writeCycle(db: SqlConnection, id: string, before: HatchCycle, aft
   }
 }
 
-export function createHatchingRepository(db: SqlConnection, loadTracking: (id: string) => Promise<Tracking>, checkGrowth: (closing?: boolean) => Promise<void>) {
+export function createHatchingRepository(db: SqlConnection, loadTracking: (id: string) => Promise<Tracking>, checkGrowth: (closing?: boolean) => Promise<void>,
+  onChange: (id: string, change: HatchChange, next: HatchCycle, now: string) => Promise<void> = async () => undefined) {
   async function load(id: string) {
     const wave = await db.getFirstAsync<{ j0: string }>('SELECT j0 FROM incubation_waves WHERE id = ?', id);
     if (!wave) throw new Error('Cette vague n’existe plus.');
@@ -134,6 +135,8 @@ export function createHatchingRepository(db: SqlConnection, loadTracking: (id: s
       const { cycle, tracking, j0 } = await load(id);
       const next = applyHatchChange(cycle, tracking, change, entryId, now, { j0, today: trackingToday(new Date(now)) });
       await writeCycle(db, id, cycle, next);
+      // Même transaction : une clôture refusée par le stock n’est pas enregistrée.
+      await onChange(id, change, next, now);
       if (change.kind === 'close' || change.kind === 'reopen' || utf8Size(JSON.stringify(next)) > utf8Size(JSON.stringify(cycle))) {
         await checkGrowth(change.kind === 'close');
       }

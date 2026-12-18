@@ -79,10 +79,10 @@ const quail = {
   ...hen, id: 'm0-caille-1', speciesId: 'caille-japonaise', reminderMinutes: 0,
   days: { mirage1: 6, mirage2: 11, eclosoir: 14, eclosion: 17 }, until: { mirage1: 7, eclosion: 18 },
 };
-const data = { waves: [hen, quail], preferences: prefs };
+const data = { waves: [hen, quail], preferences: prefs, stock: null }; // M5 : modèle 6, stock non initialisé
 const source = serializeBackup(data, '1.4.3', date);
 const backup = deserializeBackup(source);
-const existing = fromBackupData({ waves: [quail], preferences: { ...prefs, appearance: 'light' } }, null);
+const existing = fromBackupData({ waves: [quail], preferences: { ...prefs, appearance: 'light' }, stock: null }, null);
 const proposed = fromBackupData(data, null);
 
 function inputFile(contents) {
@@ -109,7 +109,7 @@ test('export vide, aller-retour et préservation exacte des champs métier', () 
   assert.deepEqual(deserializeBackup(serializeBackup(empty, '1.4.3', date)).data, empty);
   assert.deepEqual(backup.data, data);
   assert.equal(backup.backupVersion, BACKUP_VERSION);
-  assert.equal(backup.dataModelVersion, 5);
+  assert.equal(backup.dataModelVersion, 8); // M5R : modèle 8
   assert.equal(backup.appVersion, '1.4.3');
   assert.equal(backup.createdAt, date);
   const example = fs.readFileSync(require.resolve('../docs/exemple-sauvegarde.eier.json'), 'utf8');
@@ -120,6 +120,7 @@ test('migrations du format et des vagues locales anciennes', () => {
   const v1 = JSON.parse(source);
   v1.backupVersion = 1;
   v1.dataModelVersion = 1;
+  delete v1.data.stock; // fichier antérieur à M5
   v1.data.waves = v1.data.waves.map(({ initialEggCount, assessments, discards, observations, hatching, ...legacy }) => legacy);
   delete v1.data.waves[1].reminderMinutes;
   assert.deepEqual(deserializeBackup(JSON.stringify(v1)), backup);

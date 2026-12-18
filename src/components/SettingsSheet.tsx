@@ -59,10 +59,21 @@ const localDateTime = (iso: string) => new Date(iso).toLocaleString('fr-FR');
 
 const CANCEL = { key: 'cancel', label: 'Annuler', tone: 'secondary' } as const;
 
-function replacementMessage({ backup, currentCount }: RestorePreview) {
+function stockText({ stockReset, currentStock, backupStock }: RestorePreview) {
+  // M5 : le remplacement est intégral, stock compris.
+  if (stockReset && currentStock) {
+    return `\n\nAttention : cette sauvegarde ne contient pas de stock de poussins (sauvegarde antérieure au stock ou stock non initialisé). ` +
+      `Le stock actuel (${currentStock.lots} lot(s), ${currentStock.movements} mouvement(s)) sera retiré et remis à l’état « non initialisé ». Le point de récupération le conserve.`;
+  }
+  if (backupStock) return `\nStock : ${backupStock.lots} lot(s) et ${backupStock.movements} mouvement(s) dans le fichier${currentStock ? ` · ${currentStock.lots} lot(s) actuellement` : ''}`;
+  return '';
+}
+
+function replacementMessage(preview: RestorePreview) {
+  const { backup, currentCount } = preview;
   return `Sauvegarde du ${localDateTime(backup.createdAt)} · Eier ${backup.appVersion}\n` +
-    `${backup.data.waves.length} vague(s) dans le fichier · ${currentCount} actuellement\n\n` +
-    'Les vagues et les préférences portables seront remplacées. Un point de récupération sera conservé sur ce téléphone. ' +
+    `${backup.data.waves.length} vague(s) dans le fichier · ${currentCount} actuellement${stockText(preview)}\n\n` +
+    'Les vagues, le stock et les préférences portables seront remplacés. Un point de récupération sera conservé sur ce téléphone. ' +
     'Les vagues restaurées seront locales et leurs rappels Eier seront reprogrammés. Les anciens événements peuvent toujours exister dans votre calendrier.';
 }
 
@@ -187,7 +198,7 @@ export function SettingsSheet(p: Props) {
     const choice = await dialog({
       title: preview.identical ? 'Sauvegarde identique' : 'Remplacer les données d’Eier ?',
       variant: preview.identical ? 'info' : 'destructive',
-      message: preview.identical ? 'Les vagues et les préférences correspondent déjà à la sauvegarde. Le point de récupération est conservé.' : replacementMessage(preview),
+      message: preview.identical ? 'Les vagues, le stock et les préférences correspondent déjà à la sauvegarde. Le point de récupération est conservé.' : replacementMessage(preview),
       actions: preview.identical ? undefined : [CANCEL, { key: 'replace', label: 'Remplacer', tone: 'destructive' }],
     });
     if (!preview.identical && choice !== 'replace') return 'Restauration annulée.';

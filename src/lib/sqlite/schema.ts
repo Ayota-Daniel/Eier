@@ -1,3 +1,4 @@
+import { adoptLegacyStockStep } from './stockLegacy';
 export type BindValue = string | number | null;
 
 /** Surface SQLite commune à Expo et au moteur utilisé par les tests Node. */
@@ -203,7 +204,156 @@ export const MIGRATIONS = [`
   UPDATE egg_discard_events SET legacy_timing = 1 WHERE legacy_timing = 0
     AND stage_key IN ('before_mirage1','mirage1','between_mirages','mirage2')
     AND occurred_at > (SELECT min(e.occurred_at) FROM wave_hatch_events e WHERE e.wave_id = egg_discard_events.wave_id);
+`, `
+  -- M5 : stock de poussins. La migration n’ajoute que des tables vides : aucune vague
+  -- existante n’est convertie en stock et le stock reste « non initialisé ».
+  ALTER TABLE app_metadata ADD COLUMN stock_activated_at TEXT;
+  ALTER TABLE app_metadata ADD COLUMN stock_activation_day TEXT;
+  ALTER TABLE app_metadata ADD COLUMN stock_replacing INTEGER NOT NULL DEFAULT 0 CHECK(stock_replacing IN (0,1));
+  CREATE TABLE stock_lots (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    species_id TEXT NOT NULL CHECK(length(species_id) > 0),
+    origin TEXT NOT NULL CHECK(origin IN ('incubation','purchase','donation','opening','other')),
+    wave_id TEXT REFERENCES incubation_waves(id) ON DELETE RESTRICT,
+    origin_date TEXT NOT NULL,
+    hatch_date TEXT,
+    label TEXT CHECK(label IS NULL OR length(trim(label)) > 0),
+    note TEXT,
+    created_at TEXT NOT NULL,
+    archived_at TEXT,
+    CHECK(origin <> 'incubation' OR wave_id IS NOT NULL),
+    CHECK(wave_id IS NULL OR origin IN ('incubation','opening'))
+  );
+  CREATE UNIQUE INDEX stock_lot_production ON stock_lots(wave_id) WHERE origin = 'incubation';
+  CREATE INDEX stock_lots_species ON stock_lots(species_id, origin_date);
+  CREATE TABLE stock_inventories (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    species_id TEXT NOT NULL CHECK(length(species_id) > 0),
+    lot_id TEXT REFERENCES stock_lots(id) ON DELETE RESTRICT,
+    counted_on TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    theoretical INTEGER NOT NULL CHECK(typeof(theoretical) = 'integer' AND theoretical >= 0),
+    observed INTEGER NOT NULL CHECK(typeof(observed) = 'integer' AND observed >= 0),
+    note TEXT CHECK(observed = theoretical OR (note IS NOT NULL AND length(trim(note)) > 0))
+  );
+  CREATE TABLE stock_movements (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    seq INTEGER NOT NULL UNIQUE CHECK(typeof(seq) = 'integer' AND seq > 0),
+    lot_id TEXT NOT NULL REFERENCES stock_lots(id) ON DELETE RESTRICT,
+    type TEXT NOT NULL CHECK(type IN ('opening','production','purchase','donation_in','other_in','adjust_in',
+      'sale','donation_out','mortality','transfer_out','other_out','adjust_out','production_adjust','correction')),
+    direction INTEGER NOT NULL CHECK(direction IN (1,-1)),
+    quantity INTEGER NOT NULL CHECK(typeof(quantity) = 'integer' AND quantity BETWEEN 1 AND 1000000),
+    effective_date TEXT NOT NULL CHECK(effective_date GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'),
+    recorded_at TEXT NOT NULL,
+    note TEXT,
+    wave_id TEXT REFERENCES incubation_waves(id) ON DELETE RESTRICT,
+    closure_id TEXT REFERENCES wave_closures(id) ON DELETE RESTRICT,
+    corrects_id TEXT UNIQUE REFERENCES stock_movements(id) ON DELETE RESTRICT,
+    inventory_id TEXT REFERENCES stock_inventories(id) ON DELETE RESTRICT,
+    CHECK((type IN ('opening','production','purchase','donation_in','other_in','adjust_in') AND direction = 1)
+      OR (type IN ('sale','donation_out','mortality','transfer_out','other_out','adjust_out') AND direction = -1)
+      OR type IN ('production_adjust','correction')),
+    CHECK(type NOT IN ('other_in','other_out','adjust_in','adjust_out','correction') OR (note IS NOT NULL AND length(trim(note)) > 0)),
+    CHECK((type IN ('production','production_adjust')) = (closure_id IS NOT NULL)),
+    CHECK((type = 'correction') = (corrects_id IS NOT NULL)),
+    CHECK((type IN ('adjust_in','adjust_out')) = (inventory_id IS NOT NULL))
+  );
+  CREATE INDEX stock_movements_lot ON stock_movements(lot_id, effective_date, seq);
+  CREATE INDEX stock_movements_journal ON stock_movements(effective_date, seq);
+  CREATE INDEX stock_movements_inventory ON stock_movements(inventory_id) WHERE inventory_id IS NOT NULL;
+  CREATE TABLE stock_production_links (
+    wave_id TEXT NOT NULL PRIMARY KEY REFERENCES incubation_waves(id) ON DELETE CASCADE,
+    lot_id TEXT REFERENCES stock_lots(id) ON DELETE RESTRICT,
+    state TEXT NOT NULL CHECK(state IN ('integrated','pending','opening','historical','decision')),
+    closure_id TEXT,
+    quantity INTEGER CHECK(quantity IS NULL OR (typeof(quantity) = 'integer' AND quantity >= 0)),
+    updated_at TEXT NOT NULL,
+    CHECK((state IN ('integrated','pending')) = (quantity IS NOT NULL))
+  );
+  -- Le journal est la source de vérité : rien ne le modifie ni ne le supprime, sauf le
+  -- remplacement intégral d’une restauration, dans sa propre transaction.
+  CREATE TRIGGER stock_movement_frozen BEFORE UPDATE ON stock_movements
+  BEGIN SELECT RAISE(ABORT, 'Un mouvement de stock validé ne peut pas être modifié. Enregistrez une correction.'); END;
+  CREATE TRIGGER stock_movement_kept BEFORE DELETE ON stock_movements
+  WHEN (SELECT stock_replacing FROM app_metadata WHERE singleton = 1) = 0
+  BEGIN SELECT RAISE(ABORT, 'Un mouvement de stock validé ne peut pas être supprimé. Enregistrez une correction.'); END;
+  CREATE TRIGGER stock_inventory_frozen BEFORE UPDATE ON stock_inventories
+  BEGIN SELECT RAISE(ABORT, 'Un inventaire enregistré ne peut pas être modifié.'); END;
+  CREATE TRIGGER stock_inventory_kept BEFORE DELETE ON stock_inventories
+  WHEN (SELECT stock_replacing FROM app_metadata WHERE singleton = 1) = 0
+  BEGIN SELECT RAISE(ABORT, 'Un inventaire enregistré ne peut pas être supprimé.'); END;
+  CREATE TRIGGER stock_lot_kept BEFORE DELETE ON stock_lots
+  WHEN (SELECT stock_replacing FROM app_metadata WHERE singleton = 1) = 0
+  BEGIN SELECT RAISE(ABORT, 'Un lot de stock ne peut pas être supprimé. Archivez-le.'); END;
+`, `
+  -- M5R : annulation explicite et historisée d’un inventaire erroné (le constat reste figé)
+  -- et signalements des écritures M5 que les règles M5R refuseraient. Les mouvements,
+  -- identifiants, dates et motifs existants ne sont jamais réécrits.
+  CREATE TABLE stock_inventory_voids (
+    inventory_id TEXT NOT NULL PRIMARY KEY REFERENCES stock_inventories(id) ON DELETE RESTRICT,
+    voided_at TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK(length(trim(reason)) > 0)
+  );
+  CREATE TABLE stock_notices (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    kind TEXT NOT NULL CHECK(kind IN ('production_before_origin','movement_before_end','archived_with_stock','inventory_excess')),
+    lot_id TEXT REFERENCES stock_lots(id) ON DELETE RESTRICT,
+    movement_id TEXT REFERENCES stock_movements(id) ON DELETE RESTRICT,
+    inventory_id TEXT REFERENCES stock_inventories(id) ON DELETE RESTRICT,
+    detail TEXT,
+    acknowledged_at TEXT,
+    CHECK((kind = 'inventory_excess') = (inventory_id IS NOT NULL AND lot_id IS NULL)),
+    CHECK((kind IN ('production_before_origin','movement_before_end')) = (movement_id IS NOT NULL))
+  );
+  CREATE TRIGGER stock_inventory_void_frozen BEFORE UPDATE ON stock_inventory_voids
+  BEGIN SELECT RAISE(ABORT, 'L’annulation d’un inventaire ne peut pas être modifiée.'); END;
+  CREATE TRIGGER stock_inventory_void_kept BEFORE DELETE ON stock_inventory_voids
+  WHEN (SELECT stock_replacing FROM app_metadata WHERE singleton = 1) = 0
+  BEGIN SELECT RAISE(ABORT, 'L’annulation d’un inventaire ne peut pas être supprimée.'); END;
+  CREATE TRIGGER stock_notice_frozen BEFORE UPDATE ON stock_notices
+  WHEN OLD.acknowledged_at IS NOT NULL OR NEW.acknowledged_at IS NULL OR NEW.id IS NOT OLD.id OR NEW.kind IS NOT OLD.kind
+    OR NEW.lot_id IS NOT OLD.lot_id OR NEW.movement_id IS NOT OLD.movement_id OR NEW.inventory_id IS NOT OLD.inventory_id OR NEW.detail IS NOT OLD.detail
+  BEGIN SELECT RAISE(ABORT, 'Un signalement ne peut être que marqué comme vérifié.'); END;
+  CREATE TRIGGER stock_notice_kept BEFORE DELETE ON stock_notices
+  WHEN (SELECT stock_replacing FROM app_metadata WHERE singleton = 1) = 0
+  BEGIN SELECT RAISE(ABORT, 'Un signalement ne peut pas être supprimé.'); END;
+`, `
+  -- Version 9 (M5R, versionCode 23) : signalement « adjustment_date », un ajustement
+  -- d’inventaire hérité daté autrement que son inventaire. SQLite ne modifie pas une
+  -- contrainte CHECK : la table est reconstruite à l’identique, lignes conservées.
+  CREATE TABLE stock_notices_v9 (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    kind TEXT NOT NULL CHECK(kind IN ('production_before_origin','movement_before_end','archived_with_stock','inventory_excess','adjustment_date')),
+    lot_id TEXT REFERENCES stock_lots(id) ON DELETE RESTRICT,
+    movement_id TEXT REFERENCES stock_movements(id) ON DELETE RESTRICT,
+    inventory_id TEXT REFERENCES stock_inventories(id) ON DELETE RESTRICT,
+    detail TEXT,
+    acknowledged_at TEXT,
+    CHECK((kind = 'inventory_excess') = (inventory_id IS NOT NULL AND lot_id IS NULL)),
+    CHECK((kind IN ('production_before_origin','movement_before_end','adjustment_date')) = (movement_id IS NOT NULL)),
+    CHECK(kind <> 'adjustment_date' OR (lot_id IS NOT NULL AND inventory_id IS NOT NULL))
+  );
+  INSERT INTO stock_notices_v9(id,kind,lot_id,movement_id,inventory_id,detail,acknowledged_at)
+    SELECT id,kind,lot_id,movement_id,inventory_id,detail,acknowledged_at FROM stock_notices;
+  DROP TRIGGER stock_notice_frozen;
+  DROP TRIGGER stock_notice_kept;
+  DROP TABLE stock_notices;
+  ALTER TABLE stock_notices_v9 RENAME TO stock_notices;
+  CREATE TRIGGER stock_notice_frozen BEFORE UPDATE ON stock_notices
+  WHEN OLD.acknowledged_at IS NOT NULL OR NEW.acknowledged_at IS NULL OR NEW.id IS NOT OLD.id OR NEW.kind IS NOT OLD.kind
+    OR NEW.lot_id IS NOT OLD.lot_id OR NEW.movement_id IS NOT OLD.movement_id OR NEW.inventory_id IS NOT OLD.inventory_id OR NEW.detail IS NOT OLD.detail
+  BEGIN SELECT RAISE(ABORT, 'Un signalement ne peut être que marqué comme vérifié.'); END;
+  CREATE TRIGGER stock_notice_kept BEFORE DELETE ON stock_notices
+  WHEN (SELECT stock_replacing FROM app_metadata WHERE singleton = 1) = 0
+  BEGIN SELECT RAISE(ABORT, 'Un signalement ne peut pas être supprimé.'); END;
 `];
+
+/** Étapes de reprise exécutées après le SQL d’une migration (clé : version atteinte). */
+// La reprise d’un historique M5 a lieu à la version 9 seulement : c’est là que la table des
+// signalements admet tous leurs types. Idempotente, elle complète aussi une base déjà
+// migrée en 8 par le versionCode 22 (ajustements datés autrement que leur inventaire).
+const AFTER_MIGRATION: Record<number, (db: SqlConnection) => Promise<void>> = { 9: adoptLegacyStockStep };
 
 export async function migrateSchema(db: SqlConnection): Promise<void> {
   await inTransaction(db, async () => {
@@ -213,6 +363,8 @@ export async function migrateSchema(db: SqlConnection): Promise<void> {
     }
     for (let i = version; i < MIGRATIONS.length; i++) {
       await db.execAsync(MIGRATIONS[i]);
+      // Étape en JavaScript dans la même transaction que le DDL de la migration.
+      await AFTER_MIGRATION[i + 1]?.(db);
       await db.execAsync(`PRAGMA user_version = ${i + 1}`);
     }
   });

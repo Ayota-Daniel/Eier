@@ -1,4 +1,4 @@
-/** Barre de navigation inférieure persistante : Accueil, Vagues, Statistiques. */
+/** Barre de navigation inférieure persistante : Accueil, Vagues, Stock, Statistiques. */
 import { Pressable, View } from 'react-native';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
@@ -9,6 +9,7 @@ import { Text } from './ui';
 const TABS: Record<string, { label: string; icon: keyof typeof Icon.glyphMap; active: keyof typeof Icon.glyphMap }> = {
   index: { label: 'Accueil', icon: 'home-outline', active: 'home' },
   waves: { label: 'Vagues', icon: 'egg-outline', active: 'egg' },
+  stock: { label: 'Stock', icon: 'package-variant', active: 'package-variant-closed' },
   stats: { label: 'Statistiques', icon: 'chart-box-outline', active: 'chart-box' },
 };
 

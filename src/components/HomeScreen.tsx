@@ -77,6 +77,9 @@ export function HomeScreen() {
   }, [dashboard, collapsed, allChecks]);
 
   const urgent = dashboard?.attention.filter((action) => action.tone === 'urgent').length ?? 0;
+  // M5 : section distincte des tâches d’incubation, seulement quand le stock demande une intervention.
+  const attentionStock = status === 'error' ? null : app.stockAttention;
+  const stock = attentionStock ? attentionStock.pending + attentionStock.decisions + attentionStock.inventories + attentionStock.notices : 0;
   const header = (
     <View>
       {dashboard && <View style={[s.summary, dim]}>
@@ -129,6 +132,15 @@ export function HomeScreen() {
           <Text style={s.retryText}>Réessayer</Text>
         </Pressable>
       </View>}
+      {stock > 0 && dashboard && <Pressable disabled={stale} onPress={() => router.navigate('/stock')} style={[s.task, s.stock, dim]} accessibilityRole="button"
+        accessibilityLabel={`Stock : ${stock} rapprochement(s) à faire. Ouvrir le stock.`}>
+        <Icon name="package-variant" size={28} color={c.warnText} style={{ width: 42, textAlign: 'center' }} />
+        <View style={{ flex: 1 }}>
+          <Text style={s.taskTitle}>Stock · {stock} rapprochement{stock > 1 ? 's' : ''} à faire</Text>
+          <Text style={s.taskDetail} numberOfLines={2}>{stockDetail(app.stockAttention!)}</Text>
+        </View>
+        <Icon name="chevron-right" size={24} color={c.warnText} />
+      </Pressable>}
       {status === 'ready' && app.history.length === 0 && <View style={s.card}>
         <Text style={s.emptyTitle}>Aucune incubation pour l’instant</Text>
         <Text style={s.muted}>Ajoutez une première vague : Eier calcule ses mirages, sa mise en éclosoir et son éclosion.</Text>
@@ -186,6 +198,15 @@ export function HomeScreen() {
       />
     </SafeAreaView>
   );
+}
+
+function stockDetail({ pending, decisions, inventories, notices }: { pending: number; decisions: number; inventories: number; notices: number }) {
+  return [
+    pending ? `${pending} bilan(s) sans nombre de vivants` : '',
+    decisions ? `${decisions} production(s) antérieure(s) à l’activation` : '',
+    inventories ? `${inventories} écart(s) d’inventaire à traiter` : '',
+    notices ? `${notices} écriture(s) héritée(s) à vérifier` : '',
+  ].filter(Boolean).join(' · ');
 }
 
 function capitalize(text: string) {
@@ -269,6 +290,7 @@ const useStyles = themedStyles((c) => ({
   taskLot: { fontSize: 14, color: c.soft, fontWeight: '600', marginTop: 1 },
   taskDetail: { fontSize: 13, color: c.text, marginTop: 3 },
   upcoming: { minHeight: 60 },
+  stock: { backgroundColor: c.warnBg, marginTop: 14, marginBottom: 0 },
   upcomingEmoji: { fontSize: 24, width: 42, textAlign: 'center' },
   upcomingWhen: { fontSize: 15, fontWeight: '800', color: c.link },
   group: { minHeight: 60, backgroundColor: c.neutralBg },

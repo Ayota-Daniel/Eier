@@ -8,6 +8,8 @@
  * M4UXR : l’écran est une liste virtualisée. Le tableau de bord en est l’en-tête et chaque
  * vague de la sélection une ligne : seules les lignes proches de l’écran sont montées, quel
  * que soit le nombre de vagues (au lieu d’une pagination cumulative non bornée).
+ *
+ * M5 : une partie Stock distincte (StockStats) ; la production n’est jamais calculée à partir du stock.
  */
 import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Platform, Pressable, ScrollView, View } from 'react-native';
@@ -28,6 +30,8 @@ import { ScreenHeader } from './ScreenHeader';
 import { BreakdownChart, ProductionChart, QualityChart, RatesChart, SpeciesChart } from './StatsCharts';
 import { dayKey } from '../lib/stages';
 import { Text } from './ui';
+import { useDraft } from './useDraft';
+import { StockStats } from './stock/StockStats';
 
 type Loaded = Awaited<ReturnType<typeof loadProductionResults>>;
 type Chart = 'production' | 'species' | 'breakdown' | 'rates' | 'quality';
@@ -47,6 +51,7 @@ const RATE_LABELS: Record<RateKey, string> = {
   survivalAtClosure: 'Survie à la clôture', liveYield: 'Rendement en poussins vivants',
 };
 const KEY_RATES: RateKey[] = ['hatchingOnInitial', 'liveYield', 'fertility'];
+const PARTS = [['production', 'Production'], ['stock', 'Stock']] as const;
 
 function countText(total: CountTotal) {
   if (total.waves === 0) return total.unknown ? 'Inconnu' : '—';
@@ -68,6 +73,8 @@ export function StatsScreen() {
   const [list, setList] = useState(false);
   const [width, setWidth] = useState(0);
   const [attempt, setAttempt] = useState(0);
+  // M5 : partie Stock distincte ; la partie Production et ses formules sont inchangées.
+  const [part, setPart] = useDraft<'production' | 'stock'>('view/stats/part', 'production');
   // Seul un résultat calculé sur les données et la date actuelles est affiché : jamais
   // d’anciens chiffres, ni de « Ce mois » resté sur le mois précédent après minuit.
   const key = `${app.revision}/${dayKey(app.today)}`;
@@ -76,7 +83,7 @@ export function StatsScreen() {
   const failed = error && error.key === `${key}#${attempt}` ? error.message : null;
 
   useFocusEffect(useCallback(() => {
-    if (loaded || !app.initialized) return;
+    if (loaded || !app.initialized || part !== 'production') return;
     let live = true;
     loadProductionResults().then((value) => {
       if (!live) return;
@@ -87,7 +94,7 @@ export function StatsScreen() {
         if (live) setError({ key: `${key}#${attempt}`, message: failure instanceof Error ? failure.message : 'Lecture des données impossible.' });
       });
     return () => { live = false; };
-  }, [loaded, app.initialized, key, attempt]));
+  }, [loaded, app.initialized, key, attempt, part]));
 
   const today = loaded?.today ?? iso(new Date());
   const range = period === 'custom' ? custom ?? periodRange('month', today) as { from: string; to: string } : null;
@@ -112,8 +119,12 @@ export function StatsScreen() {
 
   return (
     <SafeAreaView style={s.safe} edges={['top', 'left', 'right']}>
-      <ScreenHeader title="Statistiques" subtitle="Production terminée et vagues en cours"
+      <ScreenHeader title="Statistiques" subtitle={part === 'stock' ? 'Stock de poussins et mouvements' : 'Production terminée et vagues en cours'}
         actions={[{ icon: 'cog-outline', label: 'Réglages', onPress: app.openSettings }]} />
+      <View style={[s.chips, s.parts]} accessibilityRole="tablist">
+        {PARTS.map(([key, label]) => <Chip key={key} label={label} on={part === key} onPress={() => setPart(key)} />)}
+      </View>
+      {part === 'stock' ? <ScrollView contentContainerStyle={[s.body, { paddingBottom: 32 }]}><StockStats /></ScrollView> :
           <FlatList
             data={list && view ? rows : []}
             keyExtractor={(wave) => wave.waveId}
@@ -218,7 +229,7 @@ export function StatsScreen() {
             renderItem={({ item, index }) => <WaveRow wave={item} first={index === 0} last={index === rows.length - 1}
               onPress={() => openWave(item.waveId, { section: 'summary' })} />}
             ListFooterComponent={loaded && view ? <Text style={s.footer}>Calculé hors connexion sur {num(loaded.results.length)} vague(s) en {num(loaded.elapsedMs)} ms.</Text> : undefined}
-          />
+          />}
     </SafeAreaView>
   );
 }
@@ -294,6 +305,7 @@ function WaveRow({ wave, onPress, first, last }: { wave: ProductionResult; onPre
 const useStyles = themedStyles((c) => ({
   safe: { flex: 1, backgroundColor: c.bg },
   body: { paddingHorizontal: 20 },
+  parts: { paddingHorizontal: 20, marginTop: 0, marginBottom: 4 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: 14, borderRadius: 20, backgroundColor: c.card, borderWidth: 1, borderColor: c.border },
   chipOn: { backgroundColor: c.primary, borderColor: c.primary },

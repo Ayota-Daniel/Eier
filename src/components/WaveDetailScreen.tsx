@@ -28,6 +28,7 @@ import { Text } from './ui';
 import { useDraft } from './useDraft';
 import { WaveHatchingPanel, type HatchingFocus } from './WaveHatchingPanel';
 import { WaveTimeline } from './WaveTimeline';
+import { WaveStockCard } from './stock/WaveStockCard';
 import { WaveTrackingPanel } from './WaveTrackingPanel';
 
 const SECTIONS: [WaveSection, string][] = [['summary', 'Résumé'], ['incubation', 'Incubation'], ['hatching', 'Éclosion'], ['history', 'Historique']];
@@ -258,6 +259,7 @@ function Summary({ wave, ops, opsReady, loaded, loadError, onRetry, priority, to
       <Text style={s.cardTitle}>Fin réelle {closure.actualEnd.split('-').reverse().join('/')}</Text>
       <Text style={s.text}>Bilan {closure.completeness === 'complete' ? 'complet' : 'incomplet'} · rappels Eier arrêtés</Text>
     </View>}
+    <WaveStockCard waveId={wave.id} closed={!!wave.closed} />
 
     <Text style={s.group}>Étapes prévues et résultats</Text>
     <View style={s.card}>

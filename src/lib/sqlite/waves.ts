@@ -40,11 +40,20 @@ export async function writeWaves(db: SqlConnection, waves: Wave[], replaceInitia
   const desired = new Set(waves.map((wave) => wave.id));
   if (desired.size !== waves.length) throw new Error('Deux vagues partagent le même identifiant.');
   for (const { id } of old) {
-    if (!desired.has(id)) await db.runAsync('DELETE FROM incubation_waves WHERE id = ?', id);
+    if (desired.has(id)) continue;
+    // Le journal du stock n’est jamais supprimé en cascade avec une vague.
+    if (await db.getFirstAsync('SELECT 1 FROM stock_lots WHERE wave_id = ?', id)) {
+      throw new Error('Cette vague est liée à un lot de poussins du stock. Elle ne peut pas être supprimée : son historique de stock serait perdu.');
+    }
+    await db.runAsync('DELETE FROM incubation_waves WHERE id = ?', id);
   }
   for (const [position, wave] of waves.entries()) {
     const previous = byId.get(wave.id);
     if (previous?.position === position && JSON.stringify(previous.wave) === JSON.stringify(wave)) continue;
+    // Un lot du stock garde l’espèce de sa vague (M5R : tout état validé reste exportable).
+    if (previous && previous.wave.speciesId !== wave.speciesId && await db.getFirstAsync('SELECT 1 FROM stock_lots WHERE wave_id = ?', wave.id)) {
+      throw new Error('Cette vague est liée à un lot de poussins du stock : son espèce ne peut plus changer.');
+    }
     await db.runAsync(`INSERT INTO incubation_waves (
       id,j0,species_id,days,until_days,added_at,destination,calendar_id,calendar_title,calendar_account,
       events,notification_ids,reminder_hour,reminder_minutes,calendar_reminder_minutes,sync_state,synced_at,restored,exported_at,position,initial_egg_count

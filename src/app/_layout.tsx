@@ -1,6 +1,6 @@
 /**
  * Racine de l’appli (Expo Router, M4UX) : thème Eier, dialogues, état partagé, puis une pile
- * native : onglets principaux, page d’une vague et nouvelle incubation, avec le retour Android.
+ * native : onglets principaux, page d’une vague, nouvelle incubation et pages du stock (M5), avec le retour Android.
  */
 import { Stack, ThemeProvider as NavigationTheme, DarkTheme, DefaultTheme, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -34,6 +34,13 @@ function Navigation() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="wave/[id]" />
         <Stack.Screen name="new" options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="stock/lots" />
+        <Stack.Screen name="stock/lot/[id]" />
+        <Stack.Screen name="stock/journal" />
+        <Stack.Screen name="stock/movement" options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="stock/inventory" options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="stock/correct" options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="stock/setup" options={{ animation: 'slide_from_bottom' }} />
       </Stack>
     </NavigationTheme>
   );

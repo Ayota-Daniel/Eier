@@ -17,7 +17,7 @@ export function recetteDelay(): Promise<void> {
   return ms ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
 }
 
-export function recetteFault(name: 'actions' | 'stats' | 'wave'): void {
+export function recetteFault(name: 'actions' | 'stats' | 'wave' | 'stock'): void {
   const target = plan.get(name);
   if (target === undefined) return;
   const call = (calls.get(name) ?? 0) + 1;
