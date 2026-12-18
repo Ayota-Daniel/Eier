@@ -281,7 +281,7 @@ export const useStockStyles = themedStyles((c) => ({
   rowLast: { borderBottomLeftRadius: 20, borderBottomRightRadius: 20, paddingBottom: 14 },
   sep: { borderBottomWidth: 1, borderBottomColor: c.border },
   rowTitle: { fontSize: 15, fontWeight: '700', color: c.text },
-  amount: { fontSize: 18, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  amount: { fontSize: 18, fontWeight: '800', color: c.text, fontVariant: ['tabular-nums'] },
   struck: { textDecorationLine: 'line-through', opacity: 0.6 },
   dim: { opacity: 0.45 },
   empty: { fontSize: 15, color: c.muted, textAlign: 'center', paddingVertical: 24 },
