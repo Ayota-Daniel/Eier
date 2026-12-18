@@ -6,7 +6,27 @@
 - Schéma SQLite **6 → 7** ; modèle de sauvegarde **5 → 6** (les modèles 1 à 5 restent lisibles).
 - M6 n’est pas commencé. Aucun prix, aucune facture, aucun client, aucun serveur.
 
-<!-- RESUME -->
+## Résumé
+
+- **Stock séparé de la production.** Un journal de mouvements immuable (entrées, sorties, mortalité, inventaires, corrections) donne le stock par espèce et par lot. La production des vagues reste celle de leurs bilans de clôture et n’est jamais recalculée à partir du stock.
+- **Entrée automatique à la clôture**, dans la même transaction SQLite que la clôture, une seule fois par vague ; réouverture et nouvelle clôture n’enregistrent que l’écart (70 → 68 : −2).
+- **Migration sans stock fictif** : après la mise à jour, le stock est « non initialisé » ; le propriétaire déclare ses poussins présents ou confirme zéro.
+- **Sauvegarde modèle 6** dans la limite de 4 Mio inchangée : 1 009 vagues et 10 050 mouvements tiennent en 2,4 Mo.
+- **Écrans** : onglet Stock, lots, détail d’un lot, journal, entrée, sortie, mortalité, inventaire, initialisation, partie Stock des statistiques ; listes virtualisées ou bornées.
+- **111 tests** passent (94 + 17). Recette Android sur émulateur avec l’APK final, scénario de référence refait de bout en bout. Deux défauts trouvés en recette ont été corrigés avant l’APK final (restauration par-dessus des corrections ; listes de lots non bornées dans les formulaires), plus un défaut de couleur en thème sombre.
+
+### APK
+
+| | |
+| --- | --- |
+| Fichier | `dist/Eier-1.4.3-M5-463bc88.apk` (non versionné) |
+| Construit depuis | `463bc88` |
+| Version | 1.4.3, `versionCode` 21 |
+| Certificat (SHA-256) | `ee021c8961e1116d71b0f20fecdce8dcb382ab8ba3cb28636ea447a4d9c6e55f` (inchangé depuis M0R) |
+| SHA-256 de l’APK | `cec01ec2752e2322476d5bb33c75bf735e7b30448efe7161e30b837db370d00e` |
+| Taille | 111 727 489 octets |
+| Diagnostics | aucune classe `EierState` ; erreurs simulées de recette inactives (variable non définie au build) |
+
 
 ## Architecture
 
@@ -199,7 +219,16 @@ La liaison `stock_production_links` (une ligne par vague) mémorise le lot, la d
 
 **Décision.** La limite de 4 Mio est **conservée**. Le stock est écrit en lignes compactes précédées de leurs colonnes (environ 129 octets par mouvement, lots compris), ce qui fait tenir l’objectif de 1 000 vagues et 10 000 mouvements avec une marge mesurée. Relever la limite aurait multiplié la mémoire de l’import (chaîne UTF-16, objets, aperçu, point de récupération) sans nécessité démontrée. Le contrôle de croissance existant s’applique aussi à chaque écriture de stock : un ajout qui empêcherait l’export est refusé, comme pour les vagues.
 
-<!-- MESURES-SAUVEGARDE -->
+**Mesures Android (APK final, historique de 1 009 vagues et 10 050 mouvements).**
+
+| Opération | Résultat |
+| --- | --- |
+| Aperçu de restauration (lecture, validation complète) | environ 1,9 s, PSS 142 Mo |
+| Restauration confirmée (point de récupération, remplacement, vérification, rappels) | 7,4 à 7,8 s ; pic PSS 171 à 183 Mo ; aucune erreur |
+| Export (lecture, sérialisation, écriture, relecture de vérification) | 1,6 à 1,8 s ; 2 401 674 octets |
+| Réexport comparé au fichier source | vagues, stock (10 050 mouvements) et préférences identiques ; seul `createdAt` diffère |
+| Réimport du fichier exporté | « Sauvegarde identique », point de récupération conservé |
+
 
 ### Format portable (modèle 6)
 
@@ -214,4 +243,142 @@ Décrit dans [format-sauvegarde.md](../format-sauvegarde.md). `data.stock` vaut 
 - **Ancienne sauvegarde sans stock** : l’aperçu avertit que le stock actuel (lots et mouvements comptés) sera retiré et remis à l’état non initialisé. Le point de récupération conserve le stock ; l’exporter puis le restaurer le rétablit intégralement (test « M5-23/27 »).
 - Pas d’export partiel par période : la sauvegarde reste complète.
 
-<!-- SUITE -->
+## Tests automatisés
+
+`npm test` : **111 tests, 111 réussis** (94 existants + 17 nouveaux dans [tests/stock.test.cjs](../../tests/stock.test.cjs), sur de vrais fichiers SQLite). TypeScript et ESLint (`--max-warnings 0`) sans erreur ; icônes d’espèces inchangées (contrôle de la CI).
+
+**Adaptations des tests existants**, toutes mécaniques et imposées par le nouveau schéma, sans assertion affaiblie :
+- liste des tables attendues : quatre tables de stock en plus (1 test) ;
+- version du point de récupération : 5 au lieu de 4 (2 tests) ;
+- version du modèle exporté : 6 au lieu de 5 (3 tests) ;
+- fichiers des modèles 1 à 5 fabriqués à partir d’un export courant : le champ `stock`, inconnu de ces modèles, en est retiré, comme dans un vrai fichier ancien (6 tests) ; objet de test `BackupData` complété par `stock: null` (2 lignes).
+
+| Cas demandé | Test |
+| --- | --- |
+| 1, 2. Migration depuis M4UXR, interruption, aucun stock automatique | M5-1/2 |
+| 3. Initialisation positive, nulle explicite, rattachement | M5-3 |
+| 4, 9, 11, 26, 28. Scénario de référence, entrées et sorties, mortalité après clôture, cohérence Stock/Vagues/Statistiques, production historique inchangée | M5-4/9/11/26/28 |
+| 5, 6, 20. Vivants inconnus, zéro connu, quantité devenue inconnue | M5-5/6/20 |
+| 7, 8. Idempotence (répétition, redémarrage, restauration), vagues identiques distinctes | M5-7/8 |
+| 9, 13, 14. Saisies manuelles, refus du négatif, rétroactivité incohérente, ordre déterministe, contraintes SQLite directes | M5-9/13/14 |
+| 10, 11, 12. Mortalité avant et après clôture, aucun double comptage | M5-10/11/12 |
+| 15. Inventaire, motif obligatoire, écart d’espèce non attribué puis réparti | M5-15 |
+| 16. Correction historisée, atomique, triggers anti-modification | M5-16 |
+| 17, 18, 19. Réouverture sans perte, corrections −2 et +3, correction incompatible refusée puis acceptée après régularisation | M5-17/18/19 |
+| 21. Correction de la fin réelle | M5-21 |
+| 22. Suppression d’une vague liée bloquée | M5-22 |
+| 23, 27. Ancienne sauvegarde, avertissement, point de récupération conservé et restauré, ancien point v4 lisible | M5-23/27 |
+| 24, 25. Export et restauration complets, réexport identique, refus de 10 fichiers altérés | M5-24/25 |
+| Clôtures antérieures à l’activation, décision, vague historique rouverte | M5 historique |
+| Échecs simulés sur le lot, le mouvement, la liaison ou la clôture ; panne pendant une restauration | M5 échecs simulés |
+| Restauration par-dessus un stock contenant des corrections (défaut trouvé en recette) | M5 restauration |
+
+## Mesures de performance
+
+Conditions : émulateur Pixel 4 XL, Android 11, x86_64 ; **APK release** sauf mention « diag » (build de diagnostic `EIER_STATE_DIAG=1`, seul capable de compter l’état sauvegardé). Historique fictif : 1 009 vagues, 1 056 lots, 10 050 mouvements, 100 inventaires, 200 corrections. Les mesures M4UXR sont reprises de son rapport (mêmes conditions, sans stock).
+
+| Mesure | M4UXR (sans stock) | M5 |
+| --- | --- | --- |
+| Démarrage à froid, `TotalTime` (APK final, 3 essais, machine au repos) | 318–400 ms (diag) ; 376–1 221 ms (final, bruité) | 493–662 ms |
+| Premier lancement après mise à jour (migration 6 → 7 comprise) | — | 646 ms |
+| Lecture / calcul des actions du jour (1 009 vagues) | 51–78 / 52–96 ms | 52–84 / 68–82 ms |
+| Vues montées sur l’Accueil · PSS au démarrage | 213 · 108–109 Mo | 113 · 106 Mo |
+| Ouverture de l’onglet Stock (vue d’ensemble SQL) | — | 160 ms la première fois, puis 30–39 ms ; 122 vues |
+| Liste des 1 056 lots parcourue jusqu’au bout | — | 82 vues ; PSS 266 Mo ; images saccadées 30 %, p90 18 ms, p99 22 ms |
+| Journal parcouru sur 1 860 mouvements (pages de 60) | — | 66 vues ; PSS 247 Mo ; saccadées 34 %, p90 19 ms, p99 22 ms |
+| Formulaire de sortie, espèce à 232 lots | — | 104 vues (983 avant la correction de recette) |
+| Écriture d’une sortie (transaction, contrôles, contrôle de taille de sauvegarde) | — | 11–15 ms sur 15 vagues ; **417–445 ms** sur 1 009 vagues et 10 050 mouvements |
+| Initialisation du stock sur 1 009 vagues (902 liaisons historiques) | — | 561 ms (diag) |
+| État sauvegardé Android (diag, liste des lots ouverte) | 3,6 Ko | 3,7 Ko (7 états de vue) ; aucune `TransactionTooLargeException` |
+| Liste des vagues / statistiques de production | inchangées | inchangées (aucune modification de ces écrans hors sélecteur Production/Stock) |
+
+Mesures Node (mêmes requêtes, SQLite de Node, 1 009 vagues et 10 050 mouvements) : validation du fichier 155 ms, restauration complète 920 ms, relecture complète 32 ms, vue d’ensemble du stock 15 ms, page de journal 1 ms, flux d’une année 7 ms, détail d’un lot < 1 ms, sortie avec contrôle de taille 89 ms.
+
+**Lecture.** Les listes restent bornées (66 à 122 vues) quel que soit le volume. Le coût d’une écriture à très gros volume vient du contrôle de taille de sauvegarde (relecture et sérialisation de tout l’historique), déjà appliqué aux saisies de suivi depuis M1 ; voir les limites.
+
+
+## Recette Android
+
+Données fictives uniquement, sur émulateur. Aucun téléphone physique n’a été utilisé.
+
+APK final `463bc88` (`versionCode` 21), sauf mention. Jeux fictifs générés avec le code d’Eier : 1 009 vagues M4UXR (modèle 5) ; « petit » (15 vagues, 14 lots, 62 mouvements) ; « 1009 » (1 009 vagues, 1 056 lots, 10 050 mouvements).
+
+| Vérification | Résultat |
+| --- | --- |
+| Mise à jour signée M4UXR (vc 20, 1 009 vagues) → M5 (vc 21) sans désinstallation | ✅ 1 009 vagues, 107 en cours, réglages conservés ; onglet Stock « non initialisé » |
+| Initialisation (build de diagnostic, sur les 1 009 vagues) | ✅ lot de 40 rattaché à une vague du 25/09 ; 902 vagues clôturées laissées hors stock, annoncées avant confirmation |
+| Scénario de référence : 100 œufs, 72 éclos, 2 décès le 17/12, clôture (28 non éclos) | ✅ lot « Incubation du 17/12/2026 » créé automatiquement avec **70** |
+| 5 décès après clôture depuis la page de la vague (**Décès après clôture**) | ✅ même formulaire et même service que l’onglet Stock ; la vague affiche aussitôt 65 |
+| Vente de 100 | ✅ refusée : « Ce lot ne contient que 65 poussin(s) » |
+| Vente de 20, achat externe de 10 (« Couvoir voisin ») | ✅ lots à **45** et **10** (55 pour le scénario) ; production de la vague toujours 70 |
+| Réouverture depuis le lot (lien « Incubation source ») | ✅ lot et mouvements conservés ; bandeau « Production en cours de correction » |
+| Décès d’incubation daté du 18/12 (après la fin réelle) | ✅ refusé : il relève du stock |
+| 2 décès oubliés le 17/12, nouvelle clôture à 68 vivants | ✅ « Ajustement de production −2 », lot à **43**, 10 dans le lot externe (53) |
+| Inventaire physique : théorique 43, observé 41 | ✅ écart −2, motif obligatoire, ajustement enregistré |
+| Mode avion (inventaire, sortie, restauration) | ✅ aucune dépendance réseau |
+| Arrière-plan ×3, arrêt forcé, redémarrage complet de l’appareil | ✅ données intactes, aucune `TransactionTooLargeException` ni plantage |
+| Bouton Retour : formulaire → lot → lots → onglet Stock (position conservée) → Accueil → sortie | ✅ |
+| Consultation d’un ancien lot (1 056 lots, bas de la liste) et retour à la même position (diag) | ✅ |
+| Restauration d’une sauvegarde M4UXR (sans stock) par-dessus un stock | ✅ avertissement explicite (lots et mouvements comptés) ; annulée pour la suite |
+| Restauration de l’historique volumineux, export, réexport identique, réimport identique | ✅ voir mesures |
+| Thèmes clair et sombre | ✅ après correction de la couleur des quantités (défaut trouvé sur l’APK `1e28224`) |
+
+**Défauts trouvés pendant la recette et corrigés avant l’APK final.**
+1. Restaurer une sauvegarde par-dessus un stock contenant des **corrections** échouait (« FOREIGN KEY constraint failed ») : une clé `RESTRICT` se vérifie ligne par ligne pendant la suppression. Rien n’était perdu (restauration annulée entièrement). Les corrections sont maintenant supprimées avant les mouvements qu’elles corrigent ; test de non-régression ajouté.
+2. Le formulaire de sortie montait **tous les lots** de l’espèce (983 vues pour 232 lots). Les choix de lot (sortie, inventaire, répartition) sont bornés à 12 avec une recherche ; les rapprochements dépliés à 30.
+3. En **thème sombre**, les quantités des statistiques du stock étaient sombres sur fond sombre.
+
+Le scénario de référence complet, la mise à jour, l’avertissement de restauration et les mesures ont été refaits sur l’APK final après ces corrections. Les captures du stock non initialisé (build de diagnostic), du refus de vente, de l’inventaire et de l’avertissement de restauration (APK `1e28224`) proviennent de la même branche avant les corrections 2 et 3, qui ne changent pas ces écrans ; ces étapes ont été refaites sur l’APK final.
+
+
+## Captures
+
+Écrans principaux en thème clair : onglet Stock, lots, détail d’un lot, sortie, journal, statistiques du stock.
+
+![Écrans du stock, thème clair](m5-ecrans-clair.png)
+
+Thème sombre : onglet Stock, lots, détail d’un lot, sortie, statistiques du stock, page de la vague avec son lot.
+
+![Écrans du stock, thème sombre](m5-ecrans-sombre.png)
+
+Recette : stock non initialisé après la mise à jour, entrée automatique de 70 à la clôture, historique du lot après la correction 70 → 68, vente refusée, inventaire 43 → 41, avertissement de restauration d’une sauvegarde sans stock.
+
+![Étapes de la recette](m5-recette.png)
+
+
+## Limites identifiées
+
+- **Recette sur émulateur seulement.** L’émulateur s’est arrêté trois fois sur des erreurs graphiques de l’ordinateur hôte, deux fois pendant une compilation en parallèle ; Eier n’a enregistré aucune erreur. Les temps mesurés pendant une compilation ont été écartés.
+- **Contrôle de taille de sauvegarde** : chaque écriture de stock relit l’historique complet pour vérifier qu’il reste exportable (comme les saisies de suivi depuis M1). Mesuré à 89 ms sur Node et 417 à 445 ms sur l’émulateur à 10 050 mouvements. Une estimation incrémentale serait possible plus tard, avec ses propres risques de divergence.
+- **Capacité** : la marge mesurée après l’objectif (1 009 vagues, 10 050 mouvements) est d’environ 6 000 à 7 000 mouvements. Au-delà, les ajouts sont refusés avec un message, jamais tronqués ; il faudra alors étudier un format de sauvegarde par fichiers multiples ou une limite plus haute, mesures mémoire à l’appui.
+- **Nom des lots de production** : « Incubation du JJ/MM/AAAA » (date d’entrée). Le libellé est modifiable dans le détail du lot.
+- **Correction de la fin réelle** : l’entrée de production garde sa date d’origine ; seul l’ajustement éventuel est daté de la nouvelle fin. C’est voulu (aucun déplacement silencieux) ; le journal montre les deux dates.
+- **Inventaire d’espèce** : la quantité théorique est figée au moment de la saisie ; un mouvement rétroactif enregistré ensuite ne la recalcule pas (l’écart reste celui constaté ce jour-là).
+- **Écarts d’inventaire et rapprochements nombreux** : l’onglet Stock en affiche 5, puis 30 au plus une fois dépliés.
+- **Journal** : après toute relecture des données (saisie, restauration, retour au premier plan), il repart des mouvements les plus récents ; les pages lues avant ne sont jamais présentées comme à jour. La liste des lots, elle, garde sa position.
+- **Écriture à très gros volume** : 417 à 445 ms par saisie de stock à 1 009 vagues et 10 050 mouvements sur l’émulateur, à cause du contrôle de taille de sauvegarde. Acceptable pour une saisie ponctuelle (bouton en attente), mais à surveiller sur téléphone.
+
+## Décisions et justifications
+
+| Décision | Justification |
+| --- | --- |
+| Journal immuable + soldes calculés, sans cache | Une seule vérité ; requêtes indexées de 15 à 40 ms à 10 050 mouvements. |
+| Rapprochement dans la transaction de `hatching.change` | Clôture, lot, mouvement et liaison cohérents par construction ; pas de file de rattrapage à surveiller. |
+| Quantité reprise du bilan figé `snapshot.alive` | Contrat M3R/M4 existant ; aucune formule concurrente. |
+| Solde contrôlé en fin de journée | Les heures réelles sont inconnues : refuser une vente saisie avant l’achat du même jour serait arbitraire. |
+| Stock « non initialisé » distinct de zéro | Exigence produit : jamais de stock fictif à partir d’anciennes vagues. |
+| Fin réelle antérieure à l’activation → décision explicite | Évite le double comptage avec l’inventaire initial sans perdre la possibilité d’intégrer. |
+| Décès d’incubation refusé à partir du premier décès de stock du lot | Garantit qu’un même décès n’est jamais compté deux fois, tout en gardant la frontière M3R de la fin réelle. |
+| Limite de 4 Mio conservée, stock en lignes compactes | Objectif tenu avec une marge mesurée ; pas d’augmentation mémoire non mesurée. |
+| Entrée manuelle = nouveau lot | Pas de fusion automatique ; la provenance reste traçable. |
+| Choix des lots borné à 12 avec recherche | Même règle que M4R : pas de centaines de lignes montées dans une page. |
+| Aucune dépendance ajoutée | Tout repose sur expo-sqlite, Expo Router et les composants existants. |
+
+## Points à vérifier sur téléphone physique
+
+- Mise à jour signée depuis l’APK M4UXR installé avec les vraies données : migration, conservation des vagues, des réglages et des rappels, stock « non initialisé ».
+- Initialisation réelle du stock (lots, rattachements), puis une clôture et son entrée automatique.
+- Durée d’une écriture de stock et de l’ouverture de l’onglet Stock sur l’appareil, avec l’historique réel.
+- Sélecteur de fichiers (export et restauration) et passage en arrière-plan, sans `TransactionTooLargeException`.
+- Lisibilité en thème clair et sombre en extérieur, et bouton Retour.
+
