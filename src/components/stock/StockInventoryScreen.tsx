@@ -9,7 +9,7 @@ import { Keyboard, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams } from 'expo-router';
 import { getSpecies, shortName } from '../../lib/species';
-import { loadInventory, loadInventoryContext, loadStockOverview, recordInventory, resolveInventory, voidInventory } from '../../lib/stockService';
+import { correctMovement, loadInventory, loadInventoryContext, loadStockOverview, recordInventory, resolveInventory, voidInventory } from '../../lib/stockService';
 import { dayKey } from '../../lib/stages';
 import { useApp } from '../AppProvider';
 import { useDialog } from '../AppDialog';
@@ -220,7 +220,32 @@ function ResolveInventory({ id }: { id: string }) {
       setBusy(false);
     }
   };
+  /** Ajustement hérité daté autrement que l’inventaire : corrigé, puis remplacé au jour compté (historisé). */
+  const redate = async (m: NonNullable<typeof view>['adjustments'][number]) => {
+    if (!view || busy) return;
+    const day = frenchDay(view.inventory.countedOn);
+    const choice = await dialog({
+      title: 'Redater cet ajustement ?', variant: 'confirmation',
+      message: `L’ajustement de ${signedNum(m.direction * m.quantity)} du ${frenchDay(m.effectiveDate)} reste dans l’historique, annulé par une correction. ` +
+        `Le même ajustement est enregistré au ${day}, jour de l’inventaire.`,
+      actions: [{ key: 'cancel', label: 'Plus tard', tone: 'secondary' }, { key: 'redate', label: `Dater du ${day}` }],
+    });
+    if (choice !== 'redate') return;
+    setBusy(true);
+    try {
+      const { reactivated } = await correctMovement({
+        movementId: m.id, reason: `Ajustement redaté au jour de l’inventaire (${day})`,
+        replacement: { quantity: m.quantity, effectiveDate: view.inventory.countedOn },
+      });
+      done(reactivated, 'Ajustement redaté', `L’ajustement de ${signedNum(m.direction * m.quantity)} est désormais daté du ${day}.`);
+    } catch (error) {
+      void dialog({ title: 'Régularisation refusée', variant: 'error', message: error instanceof Error ? error.message : 'Enregistrement impossible.' });
+    } finally {
+      setBusy(false);
+    }
+  };
   const inventory = view?.inventory;
+  const misdated = view?.adjustments.filter((m) => m.misdated) ?? [];
   const scope = inventory?.lotId ? view?.lots.find((item) => item.lot.id === inventory.lotId)?.lot : null;
   return (
     <SafeAreaView style={k.safe} edges={['top', 'left', 'right', 'bottom']}>
@@ -233,14 +258,21 @@ function ResolveInventory({ id }: { id: string }) {
             <Text style={k.cardTitle}>Inventaire du {frenchDay(inventory.countedOn)} · {speciesText(inventory.speciesId)}{scope ? ` · ${lotName(scope)}` : ''}</Text>
             <Text style={k.body}>Théorique {num(inventory.theoretical)} · observé {num(inventory.observed)} · écart {signedNum(inventory.observed - inventory.theoretical)}{inventory.note ? `\n${inventory.note}` : ''}</Text>
             {view.adjustments.map((m) => <Text key={m.id} style={[k.muted, m.corrected && { textDecorationLine: 'line-through' }]}>
-              {movementLabel(m)} {signedNum(m.direction * m.quantity)}{m.corrected ? ' · annulé' : ''}
+              {movementLabel(m)} {signedNum(m.direction * m.quantity)}{m.corrected ? ' · annulé' : m.misdated ? ` · daté du ${frenchDay(m.effectiveDate)}` : ''}
             </Text>)}
             {!inventory.voidedAt && <Text style={[k.body, { fontWeight: '800' }]}>Reste à traiter : {signedNum(view.remaining)}</Text>}
           </View>
           {inventory.voidedAt ? <Banner tone="info" icon="close-circle-outline">
             Constat annulé le {frenchDay(inventory.voidedAt.slice(0, 10))} : {inventory.voidReason}
           </Banner> : <>
-            {view.remaining === 0 ? <Banner tone="info" icon="check">Cet écart est entièrement régularisé.</Banner> : <>
+            {misdated.map((m) => <View key={m.id}>
+              <Banner tone="warn" icon="calendar-alert">
+                L’ajustement de {signedNum(m.direction * m.quantity)} est daté du {frenchDay(m.effectiveDate)}, pas du jour de l’inventaire : le solde du {frenchDay(inventory.countedOn)} ne reflète pas le comptage.
+                Enregistré par une version précédente, il est resté inchangé.
+              </Banner>
+              <PrimaryButton label={`Dater du ${frenchDay(inventory.countedOn)}`} icon="calendar-check" busy={busy} onPress={() => void redate(m)} />
+            </View>)}
+            {view.remaining === 0 ? !misdated.length && <Banner tone="info" icon="check">Cet écart est entièrement régularisé.</Banner> : <>
               <AllocationEditor lots={view.lots} gap={view.remaining} split={split} onSplit={setSplit} mode="now" onMode={() => undefined} fixed />
               <PrimaryButton label="Enregistrer l’ajustement" icon="check" busy={busy} onPress={() => void save()} />
             </>}

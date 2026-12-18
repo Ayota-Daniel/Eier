@@ -48,7 +48,8 @@ export function StockCorrectScreen() {
     try {
       const { reactivated } = await correctMovement({
         movementId: view.movement.id, reason,
-        replacement: mode === 'replace' ? { quantity: amount, effectiveDate: date ?? view.movement.effectiveDate } : null,
+        // Un ajustement est toujours remplacé au jour de son inventaire (régularise aussi une date héritée).
+        replacement: mode === 'replace' ? { quantity: amount, effectiveDate: view.inventory?.countedOn ?? date ?? view.movement.effectiveDate } : null,
       });
       app.dataChanged();
       if (reactivated.length) void dialog({ title: 'Lot réactivé', variant: 'success', message: reactivatedText(reactivated) });
@@ -85,6 +86,10 @@ export function StockCorrectScreen() {
                 Cet ajustement régularise l’inventaire du {frenchDay(view.inventory.countedOn)} (écart constaté {signedNum(view.inventory.observed - view.inventory.theoretical)}).
                 Annulé, l’écart redevient à traiter. Si le comptage lui-même était faux, annulez plutôt le constat.
               </Banner>
+              {m.effectiveDate !== view.inventory.countedOn && <Banner tone="warn" icon="calendar-alert">
+                Cet ajustement hérité est daté du {frenchDay(m.effectiveDate)}, pas du jour de l’inventaire : le solde du {frenchDay(view.inventory.countedOn)} ne reflète pas le comptage.
+                Remplacé, il sera daté du {frenchDay(view.inventory.countedOn)}.
+              </Banner>}
               <Pressable onPress={() => router.push({ pathname: '/stock/inventory', params: { resolve: view.inventory!.id } })} style={k.secondary} accessibilityRole="button">
                 <Text style={k.secondaryText}>Ouvrir l’inventaire</Text>
               </Pressable>

@@ -81,7 +81,10 @@ export function StockScreen() {
 
   /** Écriture héritée de M5 : expliquée, jamais réécrite ; le propriétaire la régularise ou la marque comme vérifiée. */
   const onNotice = async (alert: Extract<StockAlert, { kind: 'notice' }>) => {
-    if (alert.notice === 'inventory_excess' && alert.inventoryId) return router.push({ pathname: '/stock/inventory', params: { resolve: alert.inventoryId } });
+    // Écart d’inventaire non traité : il se régularise depuis l’inventaire, il ne se valide pas tel quel.
+    if ((alert.notice === 'inventory_excess' || alert.notice === 'adjustment_date') && alert.inventoryId) {
+      return router.push({ pathname: '/stock/inventory', params: { resolve: alert.inventoryId } });
+    }
     const choice = await dialog({
       title: 'Écriture héritée à vérifier',
       variant: 'confirmation',
@@ -185,6 +188,8 @@ function noticeText(alert: Extract<StockAlert, { kind: 'notice' }>): string {
     case 'production_before_origin': return `${movement} est daté avant l’entrée du lot. Il a été enregistré par une version précédente et reste inchangé.`;
     case 'movement_before_end': return `${movement} précède la fin réelle de l’incubation${alert.detail ? ` (${frenchDay(alert.detail)})` : ''}. ` +
       'S’il s’agit d’un décès pendant l’incubation, corrigez-le dans le stock et saisissez-le dans la vague ; sinon, vérifiez la fin réelle.';
+    case 'adjustment_date': return `${movement} régularise l’inventaire du ${alert.detail ? frenchDay(alert.detail) : '?'} mais n’est pas daté de ce jour : ` +
+      'le solde du jour compté ne reflète pas le comptage. Redatez-le ou annulez le constat.';
     case 'archived_with_stock': return `Le lot ${lot} était archivé alors qu’il contenait encore des poussins. Il a été réactivé ; sa date d’archivage est conservée dans ce signalement.`;
     default: return 'Les ajustements d’un inventaire dépassent l’écart constaté.';
   }

@@ -3,9 +3,10 @@ import type { SqlConnection } from './schema';
 import { readStock, readStockWaves } from './stockRead';
 
 /**
- * Migration 8 (M5R) : reprise d’une base M5. Les écritures que les règles M5R refuseraient
- * sont signalées, jamais réécrites ; un lot archivé qui contient des poussins est réactivé.
- * Exécutée dans la transaction de la migration : tout ou rien.
+ * Migration 9 (M5R) : reprise d’une base M5, ou d’une base déjà reprise en version 8 par le
+ * versionCode 22 (seuls les signalements absents sont ajoutés). Les écritures que les règles
+ * M5R refuseraient sont signalées, jamais réécrites ; un lot archivé qui contient des
+ * poussins est réactivé. Exécutée dans la transaction de la migration : tout ou rien.
  */
 export async function adoptLegacyStockStep(db: SqlConnection): Promise<void> {
   const data = await readStock(db);

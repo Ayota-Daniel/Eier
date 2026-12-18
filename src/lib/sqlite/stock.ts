@@ -224,6 +224,17 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
   }
 
   /**
+   * Un ajustement daté autrement que son inventaire est régularisé dès qu’il est corrigé ou
+   * que son constat est annulé (de même pour des ajustements excédentaires dont le constat est
+   * annulé) : le signalement reste, marqué comme vérifié à la date de la régularisation.
+   */
+  async function settleNotices(stamp: string) {
+    await db.runAsync(`UPDATE stock_notices SET acknowledged_at = ? WHERE acknowledged_at IS NULL AND (
+      (kind = 'adjustment_date' AND EXISTS(SELECT 1 FROM stock_movements c WHERE c.corrects_id = stock_notices.movement_id))
+      OR (kind IN ('adjustment_date','inventory_excess') AND EXISTS(SELECT 1 FROM stock_inventory_voids v WHERE v.inventory_id = stock_notices.inventory_id)))`, stamp);
+  }
+
+  /**
    * Contrôle d’une écriture avant sa validation (M5R, section H) : les lots, inventaires
    * et vagues touchés sont relus avec tout ce dont dépendent leurs règles, puis vérifiés
    * par le validateur de l’export. Une incohérence annule toute la transaction.
@@ -408,7 +419,10 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
       const corrected = new Set(movements.flatMap((m) => m.correctsId ? [m.correctsId] : []));
       return {
         inventory, remaining: inventoryRemaining(inventory, movements), lots: context.lots,
-        adjustments: movements.filter((m) => m.inventoryId === id).map((m) => ({ ...m, corrected: corrected.has(m.id) })),
+        // `misdated` : ajustement actif hérité, daté autrement que l’inventaire (à redater).
+        adjustments: movements.filter((m) => m.inventoryId === id).map((m) => ({
+          ...m, corrected: corrected.has(m.id), misdated: !corrected.has(m.id) && m.effectiveDate !== inventory.countedOn,
+        })),
       };
     },
 
@@ -580,7 +594,9 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
 
     /**
      * Annule un mouvement par une écriture compensatoire motivée, et enregistre éventuellement
-     * la valeur juste. Le remplacement d’une entrée fondatrice ou d’un ajustement garde sa date.
+     * la valeur juste. Le remplacement d’une entrée fondatrice garde sa date ; celui d’un
+     * ajustement est daté du jour de son inventaire, ce qui régularise un ajustement hérité
+     * daté autrement (signalement `adjustment_date`).
      */
     correct: (input: CorrectionInput, now = new Date()) => outcome(async (today) => {
       await requireMeta(db);
@@ -601,7 +617,9 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
         if (target.type === 'opening' && input.replacement.effectiveDate !== target.effectiveDate) throw new StockError('L’inventaire initial reste daté du jour d’activation.');
         if (target.inventoryId) {
           const inventory = await findInventory(db, target.inventoryId);
-          if (input.replacement.effectiveDate !== target.effectiveDate) throw new StockError('Un ajustement d’inventaire reste daté du jour de l’inventaire.');
+          if (input.replacement.effectiveDate !== inventory.countedOn) {
+            throw new StockError(`Un ajustement d’inventaire est daté du jour de l’inventaire (${frenchDay(inventory.countedOn)}).`);
+          }
           const others = activeMovements(await inventoryMovements(db, inventory.id)).filter((m) => m.id !== target.id && m.inventoryId === inventory.id);
           const total = others.reduce((sum, m) => sum + signed(m), 0) + target.direction * quantity;
           const gap = inventory.observed - inventory.theoretical;
@@ -617,6 +635,7 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
         });
       }
       await adjust(lot, entries, await nextSeq(db));
+      await settleNotices(stamp);
     }, now),
 
     recordInventory: (input: InventoryInput, now = new Date()) => write(async (today) => {
@@ -672,6 +691,7 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
       }
       scope!.inventories.add(inventoryId);
       await db.runAsync('INSERT INTO stock_inventory_voids(inventory_id,voided_at,reason) VALUES (?,?,?)', inventoryId, stamp, note);
+      await settleNotices(stamp);
     }, now),
 
     /** Le propriétaire a examiné un signalement hérité : il reste dans l’historique, marqué comme vérifié. */
@@ -679,6 +699,11 @@ export function createStockRepository(db: SqlConnection, checkGrowth: () => Prom
       const notice = await db.getFirstAsync<StockNotice>(`${NOTICE} WHERE id = ?`, id);
       if (!notice) throw new StockError('Ce signalement n’existe plus.');
       if (notice.acknowledgedAt) throw new StockError('Ce signalement est déjà vérifié.');
+      // Un ajustement daté autrement que son inventaire laisse l’écart du jour compté non traité :
+      // il se régularise (redaté ou constat annulé), il ne se valide pas tel quel.
+      if (notice.kind === 'adjustment_date') {
+        throw new StockError('Cet ajustement contredit la date de son inventaire. Redatez-le au jour de l’inventaire ou annulez le constat.');
+      }
       await db.runAsync('UPDATE stock_notices SET acknowledged_at = ? WHERE id = ?', now.toISOString(), id);
     }, now),
 

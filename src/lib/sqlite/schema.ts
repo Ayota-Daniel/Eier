@@ -318,10 +318,42 @@ export const MIGRATIONS = [`
   CREATE TRIGGER stock_notice_kept BEFORE DELETE ON stock_notices
   WHEN (SELECT stock_replacing FROM app_metadata WHERE singleton = 1) = 0
   BEGIN SELECT RAISE(ABORT, 'Un signalement ne peut pas être supprimé.'); END;
+`, `
+  -- Version 9 (M5R, versionCode 23) : signalement « adjustment_date », un ajustement
+  -- d’inventaire hérité daté autrement que son inventaire. SQLite ne modifie pas une
+  -- contrainte CHECK : la table est reconstruite à l’identique, lignes conservées.
+  CREATE TABLE stock_notices_v9 (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0),
+    kind TEXT NOT NULL CHECK(kind IN ('production_before_origin','movement_before_end','archived_with_stock','inventory_excess','adjustment_date')),
+    lot_id TEXT REFERENCES stock_lots(id) ON DELETE RESTRICT,
+    movement_id TEXT REFERENCES stock_movements(id) ON DELETE RESTRICT,
+    inventory_id TEXT REFERENCES stock_inventories(id) ON DELETE RESTRICT,
+    detail TEXT,
+    acknowledged_at TEXT,
+    CHECK((kind = 'inventory_excess') = (inventory_id IS NOT NULL AND lot_id IS NULL)),
+    CHECK((kind IN ('production_before_origin','movement_before_end','adjustment_date')) = (movement_id IS NOT NULL)),
+    CHECK(kind <> 'adjustment_date' OR (lot_id IS NOT NULL AND inventory_id IS NOT NULL))
+  );
+  INSERT INTO stock_notices_v9(id,kind,lot_id,movement_id,inventory_id,detail,acknowledged_at)
+    SELECT id,kind,lot_id,movement_id,inventory_id,detail,acknowledged_at FROM stock_notices;
+  DROP TRIGGER stock_notice_frozen;
+  DROP TRIGGER stock_notice_kept;
+  DROP TABLE stock_notices;
+  ALTER TABLE stock_notices_v9 RENAME TO stock_notices;
+  CREATE TRIGGER stock_notice_frozen BEFORE UPDATE ON stock_notices
+  WHEN OLD.acknowledged_at IS NOT NULL OR NEW.acknowledged_at IS NULL OR NEW.id IS NOT OLD.id OR NEW.kind IS NOT OLD.kind
+    OR NEW.lot_id IS NOT OLD.lot_id OR NEW.movement_id IS NOT OLD.movement_id OR NEW.inventory_id IS NOT OLD.inventory_id OR NEW.detail IS NOT OLD.detail
+  BEGIN SELECT RAISE(ABORT, 'Un signalement ne peut être que marqué comme vérifié.'); END;
+  CREATE TRIGGER stock_notice_kept BEFORE DELETE ON stock_notices
+  WHEN (SELECT stock_replacing FROM app_metadata WHERE singleton = 1) = 0
+  BEGIN SELECT RAISE(ABORT, 'Un signalement ne peut pas être supprimé.'); END;
 `];
 
 /** Étapes de reprise exécutées après le SQL d’une migration (clé : version atteinte). */
-const AFTER_MIGRATION: Record<number, (db: SqlConnection) => Promise<void>> = { 8: adoptLegacyStockStep };
+// La reprise d’un historique M5 a lieu à la version 9 seulement : c’est là que la table des
+// signalements admet tous leurs types. Idempotente, elle complète aussi une base déjà
+// migrée en 8 par le versionCode 22 (ajustements datés autrement que leur inventaire).
+const AFTER_MIGRATION: Record<number, (db: SqlConnection) => Promise<void>> = { 9: adoptLegacyStockStep };
 
 export async function migrateSchema(db: SqlConnection): Promise<void> {
   await inTransaction(db, async () => {

@@ -122,7 +122,7 @@ export function createRepository(db: SqlConnection) {
     commitReplacement: (before, after) => inTransaction(db, async () => {
       const current = await readSnapshot(store);
       if (canonicalJson(current) !== canonicalJson(before)) throw new Error('Les données ont changé. Ouvrez un nouvel aperçu.');
-      const journal: Journal = { version: 6, state: 'committed', createdAt: new Date().toISOString(), before };
+      const journal: Journal = { version: 7, state: 'committed', createdAt: new Date().toISOString(), before };
       await write(KEYS.journal, JSON.stringify(journal));
       // La destination du téléphone ne figure pas parmi les écritures d'une restauration.
       const restored = decodeHistory(after[KEYS.history]);

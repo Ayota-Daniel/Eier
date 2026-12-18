@@ -518,7 +518,7 @@ test('sauvegarde M2 et restauration atomique du suivi, aperçu périmé, point d
   });
   const expected = exported.data.waves.find(({ id }) => id === linked.id);
   assert.equal(exported.backupVersion, 2);
-  assert.equal(exported.dataModelVersion, 7); // M5R : modèle 7
+  assert.equal(exported.dataModelVersion, 8); // M5R : modèle 8
   assert.equal(exported.data.waves.find(({ id }) => id === quail.id).initialEggCount, null);
   validateTracking(expected);
   assert.equal(summarizeTracking(expected).remaining, 85);
@@ -540,7 +540,7 @@ test('sauvegarde M2 et restauration atomique du suivi, aperçu périmé, point d
     assert.deepEqual(await store.tracking.load(linked.id), emptyTracking());
     const recovery = await readRecoveryPoint(store);
     assert.deepEqual(recovery.before, before);
-    assert.equal(recovery.version, 6); // M5R : point de récupération incluant le stock (version 6)
+    assert.equal(recovery.version, 7); // M5R : point de récupération incluant le stock (version 7)
     assert.equal(toBackupData(recovery.before).waves.find(({ id }) => id === linked.id).observations.length, 2);
 
     const now = await readSnapshot(store);
@@ -1019,7 +1019,7 @@ test('sauvegarde M3, aperçu obsolète, restauration transactionnelle et retour 
     await restoreConfirmedData(store, prepareRestore(previousFile, snapshotM3), snapshotM3, async (waves) => assert.equal(waves[0].closed, undefined));
     const checkpoint = await readRecoveryPoint(store);
     assert.deepEqual(checkpoint.before, snapshotM3);
-    assert.equal(checkpoint.version, 6); // M5R : point de récupération incluant le stock (version 6)
+    assert.equal(checkpoint.version, 7); // M5R : point de récupération incluant le stock (version 7)
 
     const now = await readSnapshot(store);
     await restoreConfirmedData(store, prepareRestore(complete, now), now, async (waves) => assert.equal(waves[0].closed, true));
@@ -1291,7 +1291,7 @@ test('M3R : anciennes clôtures M3 préservées sans bilan inventé (SQLite 4 �
     };
     delete m3.preferences;
     const decoded = deserializeBackup(JSON.stringify(m3));
-    assert.deepEqual([decoded.dataModelVersion, decoded.data.waves[0].hatching.closures[0].snapshot], [7, null]); // M5R : modèle courant 7
+    assert.deepEqual([decoded.dataModelVersion, decoded.data.waves[0].hatching.closures[0].snapshot], [8, null]); // M5R : modèle courant 8
     // Un bilan absent ne peut pas suivre un bilan figé.
     await store.hatching.change(oldLot.id, { kind: 'reopen', reason: 'Encore' }, 'unused', later);
     const third = await store.hatching.change(oldLot.id, closeLot(await store.hatching.load(oldLot.id), 40), 'third', later);

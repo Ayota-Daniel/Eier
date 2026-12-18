@@ -1,5 +1,5 @@
 // M5R : constats de la revue indépendante de M5, reproduits sur de vrais fichiers SQLite
-// (schéma 8, modèle de sauvegarde 7). Chaque écriture est suivie d’un aller-retour complet :
+// (schéma 9, modèle de sauvegarde 8). Chaque écriture est suivie d’un aller-retour complet :
 // lecture, sérialisation, désérialisation, restauration réelle, réexport et comparaison.
 const assert = require('node:assert/strict');
 const { after, test } = require('node:test');
@@ -9,7 +9,8 @@ const {
   readSnapshot, toBackupData, serializeBackup, deserializeBackup, prepareRestore, restoreConfirmedData, stable, balances, KEYS,
 } = F;
 const { readRecoveryPoint } = require('../src/lib/persistenceCore');
-const { inventoryRemaining, validateStock, adoptLegacyStock } = require('../src/lib/stock');
+const { inventoryRemaining, validateStock, adoptLegacyStock, balanceAt } = require('../src/lib/stock');
+const { MIGRATIONS } = require('../src/lib/sqlite/schema');
 after(F.restoreLoaders);
 
 const lotInput = (quantity, label = 'A', speciesId = 'poule') => ({ speciesId, quantity, hatchDate: null, label, note: null, waveId: null });
@@ -428,7 +429,7 @@ test('M5R-I : reprise d’une base M5 existante, signalements sans réécriture,
   const sql = f.connect();
   const original = stable(await sql.getAllAsync('SELECT * FROM stock_movements ORDER BY seq'));
   await f.runtime()(async (store) => {
-    assert.equal((await sql.getFirstAsync('PRAGMA user_version')).user_version, 8);
+    assert.equal((await sql.getFirstAsync('PRAGMA user_version')).user_version, 9);
     // Mouvements, identifiants, dates et motifs d’origine intacts ; aucune correction supprimée.
     assert.deepEqual(stable(await sql.getAllAsync('SELECT * FROM stock_movements ORDER BY seq')), original);
     const stock = await store.stock.read();
@@ -479,7 +480,7 @@ test('M5R-I : sauvegarde M5 (modèle 6) et point de récupération M5 (version 5
     s.inventories = s.inventories.map((row) => row.slice(0, 8));
     s.lots.find((row) => row[0] === ids.archived)[col(s, 'lots', 'archivedAt')] = archivedAt;
     const decoded = deserializeBackup(JSON.stringify(file));
-    assert.equal(decoded.dataModelVersion, 7);
+    assert.equal(decoded.dataModelVersion, 8);
     const before = await readSnapshot(store);
     assert.equal(prepareRestore(decoded, before).identical, true, 'même reprise que la migration SQLite');
     // Un fichier M5 au solde falsifié reste refusé.
@@ -510,5 +511,197 @@ test('M5R : validateur partagé — contrôle ciblé et complet identiques, repr
     validateStock(data, waves, '2026-12-13');
     assert.deepEqual(adoptLegacyStock(data, waves), data, 'un stock conforme ne reçoit aucun signalement');
     assert.throws(() => validateStock(data, [], '2026-12-13'), /vague absente/);
+  });
+});
+
+// ---- M5R-J : ajustement d’inventaire daté autrement que son inventaire ---------------------
+
+/**
+ * Base contenant un ajustement redaté comme le permettait M5 : inventaire du 10/12 (−2),
+ * ajustement corrigé puis remplacé à l’identique, mais daté du 12/12. `schema` 7 : base M5 ;
+ * 8 : base déjà reprise par le versionCode 22, qui ne signalait pas ce cas.
+ * `extra(sql, ids)` ajoute des écritures héritées brutes.
+ */
+async function misdatedDatabase(f, schema, { observed = 8, redatedTo = '2026-12-12', extra = async () => {} } = {}) {
+  const ids = {};
+  await f.runtime()(async (store) => {
+    await store.stock.initialize([lotInput(10)], false, ACTIVATION);
+    ids.lot = (await store.stock.read()).lots[0].id;
+    ids.inventory = (await store.stock.recordInventory({ speciesId: 'poule', lotId: ids.lot, countedOn: '2026-12-10', observed, note: 'Recompte', allocations: [] }, NOW)).id;
+    ids.original = (await last(store)).id;
+  });
+  const sql = f.connect();
+  const direction = observed > 10 ? 1 : -1;
+  const quantity = Math.abs(observed - 10);
+  await sql.runAsync(`INSERT INTO stock_movements(id,seq,lot_id,type,direction,quantity,effective_date,recorded_at,note,corrects_id)
+    VALUES ('m5-undo', 900, ?, 'correction', ?, ?, '2026-12-10', ?, 'Date corrigée', ?)`, ids.lot, -direction, quantity, then, ids.original);
+  await sql.runAsync(`INSERT INTO stock_movements(id,seq,lot_id,type,direction,quantity,effective_date,recorded_at,note,inventory_id)
+    VALUES ('m5-redated', 901, ?, ?, ?, ?, ?, ?, 'Recompte', ?)`, ids.lot, direction > 0 ? 'adjust_in' : 'adjust_out', direction, quantity, redatedTo, then, ids.inventory);
+  await extra(sql, ids);
+  for (const name of ['stock_notice_frozen', 'stock_notice_kept']) await sql.execAsync(`DROP TRIGGER ${name}`);
+  await sql.execAsync('DROP TABLE stock_notices');
+  if (schema === 7) {
+    await sql.execAsync('DROP TABLE stock_inventory_voids');
+  } else {
+    // Table des signalements telle que créée par la migration 8 (versionCode 22).
+    const m8 = MIGRATIONS[7];
+    await sql.execAsync(m8.slice(m8.indexOf('CREATE TABLE stock_notices'), m8.indexOf('CREATE TRIGGER stock_inventory_void_frozen')));
+    await sql.execAsync(m8.slice(m8.indexOf('CREATE TRIGGER stock_notice_frozen')));
+  }
+  await sql.execAsync(`PRAGMA user_version = ${schema}`);
+  return ids;
+}
+const lotBalanceAt = async (store, lotId, day) => balanceAt((await store.stock.read()).movements.filter((m) => m.lotId === lotId), day);
+
+test('M5R-J : ajustement redaté par M5 — signalé à la migration (schémas 7 et 8), mouvements intacts, régularisation historisée et réexport', async (t) => {
+  for (const schema of [7, 8]) {
+    const f = fixture(t);
+    const ids = await misdatedDatabase(f, schema);
+    const sql = f.connect();
+    const original = stable(await sql.getAllAsync('SELECT * FROM stock_movements ORDER BY seq'));
+    await f.runtime()(async (store) => {
+      assert.equal((await sql.getFirstAsync('PRAGMA user_version')).user_version, 9);
+      // Mouvements, identifiants, dates et motifs d’origine intacts.
+      assert.deepEqual(stable(await sql.getAllAsync('SELECT * FROM stock_movements ORDER BY seq')), original);
+      // Constat reproduit : solde du jour compté inchangé alors que l’écart paraît traité…
+      assert.equal(await lotBalanceAt(store, ids.lot, '2026-12-10'), 10);
+      const view = await store.stock.inventory(ids.inventory);
+      assert.equal(view.remaining, 0);
+      assert.deepEqual(view.adjustments.map((m) => [m.id, m.corrected, m.misdated]), [[ids.original, true, false], ['m5-redated', false, true]]);
+      // … désormais signalé explicitement, avec l’ajustement, son lot et son inventaire.
+      const stock = await store.stock.read();
+      assert.deepEqual(stable(stock.notices), [{
+        id: 'adjustment_date:m5-redated', kind: 'adjustment_date', lotId: ids.lot, movementId: 'm5-redated', inventoryId: ids.inventory, detail: '2026-12-10', acknowledgedAt: null,
+      }]);
+      assert.deepEqual((await store.stock.alerts()).map((a) => [a.kind, a.notice, a.inventoryId, a.effectiveDate]), [['notice', 'adjustment_date', ids.inventory, '2026-12-12']]);
+      // L’historique hérité reste exportable (modèle 8) et restaurable à l’identique.
+      assert.equal((await roundTrip(t, store)).dataModelVersion, 8);
+      // Il ne se valide pas tel quel, et un remplacement daté autrement reste refusé.
+      await assert.rejects(store.stock.acknowledgeNotice('adjustment_date:m5-redated', NOW), /contredit la date de son inventaire/);
+      await assert.rejects(fix(store, 'm5-redated', 2, 'Recompte', '2026-12-12'), /daté du jour de l’inventaire \(10\/12\/2026\)/);
+      assert.deepEqual(stable(await sql.getAllAsync('SELECT * FROM stock_movements ORDER BY seq')), original, 'refus sans écriture');
+      // Régularisation historisée : correction de l’ajustement hérité, remplacement au jour compté.
+      await fix(store, 'm5-redated', 2, 'Ajustement redaté au jour de l’inventaire', '2026-12-10');
+      assert.deepEqual((await movements(store)).slice(-3), ['adjust_out:-2@2026-12-12', 'correction:2@2026-12-12', 'adjust_out:-2@2026-12-10']);
+      assert.equal(await lotBalanceAt(store, ids.lot, '2026-12-10'), 8);
+      const after = await store.stock.read();
+      assert.equal(after.notices[0].acknowledgedAt, NOW.toISOString(), 'signalement conservé, vérifié à la régularisation');
+      assert.equal(inventoryRemaining(after.inventories[0], after.movements), 0);
+      assert.equal((await store.stock.inventory(ids.inventory)).adjustments.some((m) => m.misdated), false);
+      assert.deepEqual(await store.stock.alerts(), []);
+      await roundTrip(t, store);
+    });
+    // Reprise idempotente.
+    await f.runtime()(async (store) => assert.equal((await store.stock.read()).notices.length, 1));
+  }
+});
+
+test('M5R-J : autre régularisation — constat annulé, et refus explicite quand la date juste rendrait le lot négatif', async (t) => {
+  {
+    const f = fixture(t);
+    const ids = await misdatedDatabase(f, 8);
+    await f.runtime()(async (store) => {
+      await store.stock.voidInventory(ids.inventory, 'Comptage fait le 12/12, pas le 10/12', NOW);
+      const stock = await store.stock.read();
+      assert.equal(stock.notices[0].acknowledgedAt, NOW.toISOString());
+      assert.equal(await lotBalanceAt(store, ids.lot, '2026-12-12'), 10);
+      assert.deepEqual(await store.stock.alerts(), []);
+      // Nouvel inventaire au bon jour : ajustement daté de ce jour.
+      await store.stock.recordInventory({ speciesId: 'poule', lotId: ids.lot, countedOn: '2026-12-12', observed: 8, note: 'Recompte', allocations: [] }, NOW);
+      assert.equal((await last(store)).effectiveDate, '2026-12-12');
+      await roundTrip(t, store);
+    });
+  }
+  // +2 constaté le 10/12, daté du 08/12 par M5, puis vente de 11 le 09/12 que seul ce +2 rendait possible.
+  const f = fixture(t);
+  const ids = await misdatedDatabase(f, 7, {
+    observed: 12, redatedTo: '2026-12-08',
+    extra: (sql, { lot }) => sql.runAsync(`INSERT INTO stock_movements(id,seq,lot_id,type,direction,quantity,effective_date,recorded_at)
+      VALUES ('m5-sale', 902, ?, 'sale', -1, 11, '2026-12-09', ?)`, lot, then),
+  });
+  await f.runtime()(async (store) => {
+    assert.deepEqual((await store.stock.read()).notices.map((n) => n.id), ['adjustment_date:m5-redated']);
+    await roundTrip(t, store);
+    const before = JSON.stringify(await store.stock.read());
+    await assert.rejects(fix(store, 'm5-redated', 2, 'Redaté', '2026-12-10'), /négatif le 09\/12\/2026/);
+    await assert.rejects(store.stock.voidInventory(ids.inventory, 'Faux', NOW), /négatif le 09\/12\/2026/);
+    assert.equal(JSON.stringify(await store.stock.read()), before, 'refus sans écriture, signalement toujours ouvert');
+    // Le propriétaire corrige d’abord la vente (9 poussins), puis redate l’ajustement.
+    await fix(store, 'm5-sale', 9, 'Vente de 9', '2026-12-09');
+    await fix(store, 'm5-redated', 2, 'Redaté', '2026-12-10');
+    assert.equal(await lotBalanceAt(store, ids.lot, '2026-12-10'), 3);
+    assert.deepEqual(await store.stock.alerts(), []);
+    await roundTrip(t, store);
+  });
+});
+
+test('M5R-J : nouvelles contradictions refusées (écriture, fichier modèle 8, validateur) ; sauvegarde modèle 7 et point de récupération version 6 repris', async (t) => {
+  const f = fixture(t);
+  await f.runtime()(async (store) => {
+    await store.stock.initialize([lotInput(10), lotInput(5, 'B')], false, ACTIVATION);
+    const [a, b] = (await store.stock.read()).lots;
+    await store.stock.recordInventory({ speciesId: 'poule', lotId: a.id, countedOn: '2026-12-10', observed: 8, note: 'Recompte', allocations: [] }, NOW);
+    const adjustment = await last(store);
+    // Écriture : un ajustement ne peut pas être redaté, dans un sens ou dans l’autre.
+    for (const day of ['2026-12-12', '2026-12-05']) await assert.rejects(fix(store, adjustment.id, 2, 'Recompte', day), /daté du jour de l’inventaire/);
+    await fix(store, adjustment.id, 1, 'Un retrouvé', '2026-12-10');
+    // Inventaire par espèce : chaque ajustement réparti est daté du jour compté.
+    await store.stock.recordInventory({ speciesId: 'poule', lotId: null, countedOn: '2026-12-11', observed: 16, note: 'Deux en plus', allocations: [{ lotId: b.id, quantity: 2 }] }, NOW);
+    assert.equal((await last(store)).effectiveDate, '2026-12-11');
+    const replaced = (await store.stock.read()).movements.find((m) => m.type === 'adjust_out' && m.quantity === 1);
+    const file = serializeBackup(toBackupData(await readSnapshot(store)), '1.4.3');
+    // Fichier modèle 8 : la contradiction non signalée est refusée.
+    assert.throws(tampered(file, (stock) => {
+      stock.movements.find((row) => row[0] === replaced.id)[col(stock, 'movements', 'effectiveDate')] = '2026-12-12';
+    }), /ajustement daté autrement que son inventaire/);
+    // Fichier modèle 7 (versionCode 22) : lu, la contradiction est signalée comme pour une base.
+    const value = JSON.parse(file);
+    value.dataModelVersion = 7;
+    value.data.stock.movements.find((row) => row[0] === replaced.id)[col(value.data.stock, 'movements', 'effectiveDate')] = '2026-12-12';
+    const decoded = deserializeBackup(JSON.stringify(value));
+    assert.equal(decoded.dataModelVersion, 8);
+    const notices = decoded.data.stock.notices;
+    assert.deepEqual(notices.map((row) => [row[0], row[5]]), [[`adjustment_date:${replaced.id}`, '2026-12-10']]);
+    // Un modèle 7 conforme est relu à l’identique.
+    const clean = JSON.parse(file);
+    clean.dataModelVersion = 7;
+    assert.equal(prepareRestore(deserializeBackup(JSON.stringify(clean)), await readSnapshot(store)).identical, true);
+    // Restauration réelle du fichier modèle 7 signalé, puis réexport identique.
+    const target = fixture(t);
+    await target.runtime()(async (other) => {
+      const before = await readSnapshot(other);
+      await restoreConfirmedData(other, prepareRestore(decoded, before), before, async () => {});
+      // Écart restant de −1 (C1) et ajustement daté autrement : deux alertes distinctes.
+      assert.deepEqual((await other.stock.alerts()).map((alert) => alert.notice ?? alert.kind), ['inventory', 'adjustment_date']);
+      const again = await exported(other);
+      assert.equal(F.portableRevision(again.data), F.portableRevision(decoded.data));
+      // Point de récupération version 6 (versionCode 22) du même stock, sans signalement : repris à la lecture.
+      const snapshot = await readSnapshot(other);
+      await target.connect().runAsync('INSERT OR REPLACE INTO recovery_checkpoint VALUES (1, ?)', JSON.stringify({
+        version: 6, state: 'committed', createdAt: then, before: { ...snapshot, stock: { ...snapshot.stock, notices: [] } },
+      }));
+      const point = await readRecoveryPoint(other);
+      assert.deepEqual(stable(point.before.stock.notices), stable(snapshot.stock.notices));
+      const recovery = deserializeBackup(serializeBackup(toBackupData(point.before, false, true), '1.4.3', point.createdAt));
+      assert.equal(prepareRestore(recovery, snapshot).identical, true);
+      // Un point version 7 n’est pas repris : la même contradiction non signalée est refusée à l’export.
+      await target.connect().runAsync('INSERT OR REPLACE INTO recovery_checkpoint VALUES (1, ?)', JSON.stringify({
+        version: 7, state: 'committed', createdAt: then, before: { ...snapshot, stock: { ...snapshot.stock, notices: [] } },
+      }));
+      const strict = await readRecoveryPoint(other);
+      assert.throws(() => serializeBackup(toBackupData(strict.before, false, true), '1.4.3', strict.createdAt), /ajustement daté autrement que son inventaire/);
+    });
+    // Validateur partagé : signalement exigé, et il doit désigner l’ajustement et son inventaire.
+    const data = await store.stock.read();
+    const waves = [];
+    const misdated = { ...data, movements: data.movements.map((m) => m.id === replaced.id ? { ...m, effectiveDate: '2026-12-12' } : m) };
+    assert.throws(() => validateStock(misdated, waves, '2026-12-13'), /ajustement daté autrement que son inventaire/);
+    const adopted = adoptLegacyStock(misdated, waves);
+    validateStock(adopted, waves, '2026-12-13');
+    const notice = adopted.notices[0];
+    const otherInventory = data.inventories.find((entry) => entry.id !== notice.inventoryId).id;
+    assert.throws(() => validateStock({ ...adopted, notices: [{ ...notice, inventoryId: otherInventory }] }, waves, '2026-12-13'), /signalement hérité/);
+    assert.throws(() => validateStock({ ...adopted, notices: [{ ...notice, inventoryId: null }] }, waves, '2026-12-13'), /signalement hérité/);
+    assert.deepEqual(adoptLegacyStock(adopted, waves), adopted, 'reprise idempotente');
   });
 });

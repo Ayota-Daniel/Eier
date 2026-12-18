@@ -483,7 +483,7 @@ test('M5-23/27 : ancienne sauvegarde sans stock, avertissement, point de récup�
     assert.deepEqual([reset.meta, reset.lots.length, reset.movements.length, reset.links.length], [null, 0, 0, 0]);
     assert.equal((await readHistory(store)).length, 1, 'les vagues restent restaurées');
     const point = await readRecoveryPoint(store);
-    assert.equal(point.version, 6); // M5R : point de récupération version 6
+    assert.equal(point.version, 7); // M5R : point de récupération version 7
     assert.deepEqual(point.before.stock, stable(original));
     // L’export du point de récupération contient le stock et le restaure intégralement.
     const recovery = deserializeBackup(serializeBackup(toBackupData(point.before, false, true), '1.4.3', point.createdAt));
@@ -514,7 +514,7 @@ test('M5-24/25 : export et restauration d’un stock complet, réexport identiqu
     file = serializeBackup(toBackupData(await readSnapshot(store)), '1.4.3');
   });
   const backup = deserializeBackup(file);
-  assert.equal(backup.dataModelVersion, 7); // M5R : modèle 7
+  assert.equal(backup.dataModelVersion, 8); // M5R : modèle 8
   assert.deepEqual(backup.data.stock.columns.movements.slice(0, 4), ['id', 'seq', 'lotId', 'type']);
   const target = fixture(t);
   await target.runtime()(async (store) => {

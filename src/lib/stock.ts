@@ -90,8 +90,12 @@ export type StockInventory = {
  * - `movement_before_end` : mouvement de stock antérieur à la fin réelle de l’incubation.
  * - `archived_with_stock` : lot archivé contenant des poussins, réactivé (`detail` : date d’archivage).
  * - `inventory_excess` : ajustements d’inventaire supérieurs à l’écart constaté.
+ * - `adjustment_date` : ajustement d’inventaire actif daté autrement que son inventaire
+ *   (`detail` : jour de l’inventaire). M5 autorisait à redater un ajustement en le corrigeant ;
+ *   le solde du jour compté ne reflétait alors plus le comptage. Signalé aussi pour une base
+ *   ou une sauvegarde M5R (modèle 7) qui l’avait reprise sans le voir.
  */
-export const NOTICE_KINDS = ['production_before_origin', 'movement_before_end', 'archived_with_stock', 'inventory_excess'] as const;
+export const NOTICE_KINDS = ['production_before_origin', 'movement_before_end', 'archived_with_stock', 'inventory_excess', 'adjustment_date'] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 export type StockNotice = {
   id: string; kind: NoticeKind; lotId: string | null; movementId: string | null; inventoryId: string | null;
@@ -397,9 +401,12 @@ export function validateStock(data: StockData, waves: StockWave[], today: string
     if (notice.acknowledgedAt !== null) stamp(notice.acknowledgedAt, 'vérification d’un signalement');
     if (notice.detail !== null && (typeof notice.detail !== 'string' || notice.detail.length > STOCK_NOTE_LIMIT)) fail('signalement hérité');
     const byInventory = notice.kind === 'inventory_excess';
-    const byMovement = notice.kind === 'production_before_origin' || notice.kind === 'movement_before_end';
+    const byMovement = notice.kind === 'production_before_origin' || notice.kind === 'movement_before_end' || notice.kind === 'adjustment_date';
+    // `adjustment_date` désigne à la fois l’ajustement (et son lot) et son inventaire.
+    const withInventory = notice.kind === 'adjustment_date';
     if (byInventory ? !inventories.has(notice.inventoryId ?? '') || notice.lotId !== null || notice.movementId !== null
-      : !lots.has(notice.lotId ?? '') || notice.inventoryId !== null || (byMovement ? notice.movementId === null : notice.movementId !== null)) {
+      : !lots.has(notice.lotId ?? '') || (withInventory ? !inventories.has(notice.inventoryId ?? '') : notice.inventoryId !== null) ||
+        (byMovement ? notice.movementId === null : notice.movementId !== null)) {
       fail('signalement hérité');
     }
     notices.set(notice.id, notice);
@@ -459,7 +466,16 @@ export function validateStock(data: StockData, waves: StockWave[], today: string
     if (notice.movementId === null) continue;
     const target = movements.get(notice.movementId);
     if (!target || target.lotId !== notice.lotId) fail('signalement hérité');
-    if (notice.kind === 'production_before_origin' ? target.type !== 'production_adjust' : PRODUCTION_TYPES.includes(target.type) || target.type === 'correction') fail('signalement hérité');
+    if (notice.kind === 'production_before_origin' ? target.type !== 'production_adjust'
+      : notice.kind === 'adjustment_date' ? target.inventoryId === null || target.inventoryId !== notice.inventoryId
+        : PRODUCTION_TYPES.includes(target.type) || target.type === 'correction') fail('signalement hérité');
+  }
+  // Un ajustement actif est daté du jour de son inventaire : sinon le solde du jour compté
+  // ne reflète pas le comptage alors que l’écart paraît traité. Seule exception : un
+  // ajustement hérité, signalé au propriétaire (M5R, section I).
+  for (const movement of activeMovements([...movements.values()], new Set(correction.keys()))) {
+    if (movement.inventoryId === null || movement.effectiveDate === inventories.get(movement.inventoryId)!.countedOn) continue;
+    if (!flagged.has(`adjustment_date:${movement.id}`)) fail('ajustement daté autrement que son inventaire');
   }
   for (const lot of lots.values()) {
     const list = byLot.get(lot.id) ?? [];
@@ -588,6 +604,13 @@ export function adoptLegacyStock(data: StockData, waves: StockWave[]): StockData
     }
     return lot;
   });
+  const counted = new Map(data.inventories.map((inventory) => [inventory.id, inventory]));
+  for (const movement of activeMovements(data.movements, corrected)) {
+    const inventory = movement.inventoryId === null ? undefined : counted.get(movement.inventoryId);
+    if (inventory && movement.effectiveDate !== inventory.countedOn) {
+      add({ id: `adjustment_date:${movement.id}`, kind: 'adjustment_date', lotId: movement.lotId, movementId: movement.id, inventoryId: inventory.id, detail: inventory.countedOn });
+    }
+  }
   const adjusted = activeAdjustments(data.movements, corrected);
   for (const inventory of data.inventories) {
     if (inventory.voidedAt !== null) continue;
@@ -618,10 +641,11 @@ export function inventoryRemaining(inventory: StockInventory, movements: StockMo
   return gap - movements.filter((m) => m.inventoryId === inventory.id && !corrected.has(m.id)).reduce((sum, m) => sum + signed(m), 0);
 }
 
-// ---- Format portable (modèle de sauvegarde 7) -------------------------------------
+// ---- Format portable (modèle de sauvegarde 8) -------------------------------------
 // Les lots et les mouvements sont écrits en lignes compactes, précédées de la liste de
 // leurs colonnes : 10 000 mouvements occupent environ 1 Mo au lieu de 2,5 Mo en objets.
-// Le modèle 7 (M5R) ajoute l’annulation d’un inventaire et les signalements hérités.
+// Le modèle 7 (M5R) ajoute l’annulation d’un inventaire et les signalements hérités ; le
+// modèle 8 garde ses colonnes et admet le signalement `adjustment_date`.
 
 export const PORTABLE_COLUMNS = {
   lots: ['id', 'speciesId', 'origin', 'waveId', 'originDate', 'hatchDate', 'label', 'note', 'createdAt', 'archivedAt', 'balance'],
@@ -693,9 +717,10 @@ function cell(value: unknown, kind: Kind, label: string): unknown {
 
 /**
  * Conversion du stock portable en données, avec contrôle des colonnes et des types.
- * `model` 6 : sauvegarde M5, sans annulation d’inventaire ni signalement.
+ * `model` 6 : sauvegarde M5, sans annulation d’inventaire ni signalement. Les modèles 7 et 8
+ * ont les mêmes colonnes.
  */
-export function readPortableStock(value: unknown, model: 6 | 7 = 7): StockData & { balances: Map<string, number> } {
+export function readPortableStock(value: unknown, model: LegacyStockModel | 8 = 8): StockData & { balances: Map<string, number> } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new StockError('Stock incohérent : contenu.');
   const raw = value as Record<string, unknown>;
   const spec: Record<string, readonly string[]> = model === 6 ? PORTABLE_COLUMNS_6 : PORTABLE_COLUMNS;
@@ -747,13 +772,18 @@ export function stockFromPortable(value: unknown, waves: StockWave[], today: str
   return data;
 }
 
+/** Modèles de stock portable antérieurs, repris à la lecture d’une sauvegarde. */
+export type LegacyStockModel = 6 | 7;
+
 /**
- * Sauvegarde M5 (modèle 6) : lecture stricte de ses colonnes et de ses soldes, puis reprise
- * de l’historique (signalements, réactivation) avant la validation M5R complète.
+ * Sauvegarde M5 (modèle 6) ou M5R antérieure (modèle 7) : lecture stricte de ses colonnes
+ * et de ses soldes, puis reprise de l’historique (signalements, réactivation) avant la
+ * validation complète. La reprise est idempotente : un modèle 7 ne gagne que les
+ * signalements `adjustment_date` qu’il n’avait pas.
  */
-export function upgradePortableStock6(value: unknown, waves: StockWave[]): PortableStock | null {
+export function upgradeLegacyPortableStock(value: unknown, waves: StockWave[], model: LegacyStockModel): PortableStock | null {
   if (value === null) return null;
-  const { balances, ...data } = readPortableStock(value, 6);
+  const { balances, ...data } = readPortableStock(value, model);
   checkBalances(data, balances);
   return stockToPortable(adoptLegacyStock(data, waves));
 }

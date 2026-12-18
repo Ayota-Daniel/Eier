@@ -109,7 +109,7 @@ test('export vide, aller-retour et préservation exacte des champs métier', () 
   assert.deepEqual(deserializeBackup(serializeBackup(empty, '1.4.3', date)).data, empty);
   assert.deepEqual(backup.data, data);
   assert.equal(backup.backupVersion, BACKUP_VERSION);
-  assert.equal(backup.dataModelVersion, 7); // M5R : modèle 7
+  assert.equal(backup.dataModelVersion, 8); // M5R : modèle 8
   assert.equal(backup.appVersion, '1.4.3');
   assert.equal(backup.createdAt, date);
   const example = fs.readFileSync(require.resolve('../docs/exemple-sauvegarde.eier.json'), 'utf8');

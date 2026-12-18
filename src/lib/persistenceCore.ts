@@ -41,8 +41,11 @@ export type KeyValueStore = {
 };
 /** `stock` absent : stock non initialisé (ou point de récupération antérieur à M5). */
 export type Snapshot = Record<(typeof RESTORE_KEYS)[number], string | null> & { tracking?: WaveRecords[]; hatching?: WaveHatching[]; stock?: StockData };
-/** Version 6 (M5R) : le stock du point de récupération porte annulations d’inventaire et signalements. */
-export type Journal = { version: 1 | 2 | 3 | 4 | 5 | 6; state: 'pending' | 'committed' | 'rolledBack'; createdAt: string; before: Snapshot };
+/**
+ * Version 6 (M5R) : le stock du point de récupération porte annulations d’inventaire et signalements.
+ * Version 7 (M5R, versionCode 23) : ce stock admet le signalement `adjustment_date`.
+ */
+export type Journal = { version: 1 | 2 | 3 | 4 | 5 | 6 | 7; state: 'pending' | 'committed' | 'rolledBack'; createdAt: string; before: Snapshot };
 
 export class RecoveryError extends Error {}
 
@@ -53,13 +56,14 @@ function isStockShape(value: unknown, version: number): boolean {
 }
 
 /**
- * Point de récupération M5 (version 5) : son stock est repris comme une base M5
- * (signalements, réactivation), afin de rester exportable et restaurable par M5R.
+ * Point de récupération M5 (version 5) ou M5R antérieur (version 6) : son stock est repris
+ * comme une base de même âge (signalements, réactivation), afin de rester exportable et
+ * restaurable. La reprise est idempotente : un point version 6 garde ses signalements.
  */
-function adoptJournalStock(before: Snapshot): Snapshot {
+function adoptJournalStock(before: Snapshot, version: 5 | 6): Snapshot {
   if (!before.stock) return before;
   const old = before.stock as StockData;
-  const stock: StockData = {
+  const stock: StockData = version === 6 ? old : {
     ...old, notices: [],
     inventories: old.inventories.map((entry): StockInventory => ({ ...entry, voidedAt: null, voidReason: null })),
   };
@@ -101,13 +105,13 @@ export async function readRecoveryPoint(store: Pick<KeyValueStore, 'getItem'>): 
   if (content === null) return null;
   try {
     const journal = JSON.parse(content) as Journal;
-    if ([1, 2, 3, 4, 5, 6].includes(journal.version) && ['pending', 'committed', 'rolledBack'].includes(journal.state) &&
+    if ([1, 2, 3, 4, 5, 6, 7].includes(journal.version) && ['pending', 'committed', 'rolledBack'].includes(journal.state) &&
       typeof journal.createdAt === 'string' && Number.isFinite(Date.parse(journal.createdAt)) && journal.before &&
       (journal.version === 1 ? journal.before.tracking === undefined : journal.before.tracking === undefined || Array.isArray(journal.before.tracking)) &&
       (journal.before.hatching === undefined || (journal.version >= 4 && Array.isArray(journal.before.hatching))) &&
       (journal.before.stock === undefined || (journal.version >= 5 && isStockShape(journal.before.stock, journal.version))) &&
       RESTORE_KEYS.every((key) => Object.hasOwn(journal.before, key) && (journal.before[key] === null || typeof journal.before[key] === 'string'))) {
-      return journal.version === 5 ? { ...journal, before: adoptJournalStock(journal.before) } : journal;
+      return journal.version === 5 || journal.version === 6 ? { ...journal, before: adoptJournalStock(journal.before, journal.version) } : journal;
     }
   } catch {
     // Un journal illisible bloque les écritures jusqu’à récupération.
