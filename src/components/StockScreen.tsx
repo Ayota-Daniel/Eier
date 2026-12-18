@@ -22,6 +22,8 @@ import {
 import { Text } from './ui';
 
 const ALERTS_SHOWN = 5;
+/** Liste dépliée bornée : les suivants apparaissent une fois ceux-ci traités. */
+const ALERTS_MAX = 30;
 
 export function StockScreen() {
   const k = useStockStyles();
@@ -112,10 +114,11 @@ export function StockScreen() {
 
           {alerts.length > 0 && <>
             <Section>Rapprochements à faire ({alerts.length})</Section>
-            {(allAlerts ? alerts : alerts.slice(0, ALERTS_SHOWN)).map((alert) => <AlertRow key={alertKey(alert)} alert={alert} onPress={() => void onAlert(alert)} />)}
+            {(allAlerts ? alerts.slice(0, ALERTS_MAX) : alerts.slice(0, ALERTS_SHOWN)).map((alert) => <AlertRow key={alertKey(alert)} alert={alert} onPress={() => void onAlert(alert)} />)}
             {alerts.length > ALERTS_SHOWN && <Pressable onPress={() => setAllAlerts(!allAlerts)} style={s.more} accessibilityRole="button">
               <Text style={s.moreText}>{allAlerts ? 'Réduire' : `Voir les ${alerts.length} rapprochements`}</Text>
             </Pressable>}
+            {allAlerts && alerts.length > ALERTS_MAX && <Text style={k.muted}>{alerts.length - ALERTS_MAX} autre(s) : ils apparaîtront une fois les premiers traités.</Text>}
           </>}
 
           <Section>Enregistrer</Section>

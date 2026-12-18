@@ -16,7 +16,7 @@ import { useDialog } from '../AppDialog';
 import { ScreenHeader } from '../ScreenHeader';
 import { Text, TextInput } from '../ui';
 import {
-  Banner, Choice, DateField, ErrorCard, Field, frenchDay, goBack, LoadingCard, lotName, NoteInput, num, NumberInput, PrimaryButton, signedNum, speciesText, Tile,
+  Banner, boundedLots, Choice, DateField, ErrorCard, Field, LotSearch, frenchDay, goBack, LoadingCard, lotName, NoteInput, num, NumberInput, PrimaryButton, signedNum, speciesText, Tile,
   useStockLoad, useStockStyles,
 } from './kit';
 
@@ -47,6 +47,8 @@ function NewInventory({ lotParam }: { lotParam: string | null }) {
   const lotId = scope === 'all' ? null : scope;
   const species = useMemo(() => [...new Set((overview.data?.lots ?? []).filter((lot) => !lot.archivedAt).map((lot) => lot.speciesId))], [overview.data]);
   const speciesLots = (overview.data?.lots ?? []).filter((lot) => lot.speciesId === chosen && !lot.archivedAt);
+  const [lotQuery, setLotQuery] = useState('');
+  const scopeLots = boundedLots(speciesLots, lotQuery, scope && scope !== 'all' ? [scope] : []);
   const context = useStockLoad(async () => chosen && scope && date ? loadInventoryContext(chosen, lotId, date) : null, `${chosen}/${scope}/${date}`);
   const theoretical = context.data?.total ?? null;
   const count = parse(observed);
@@ -87,8 +89,10 @@ function NewInventory({ lotParam }: { lotParam: string | null }) {
               onChange={(id) => { setSpeciesId(id); setScope(null); setSplit({}); }} />
           </Field>
           {chosen && <Field label="Comptage" hint="Comptez un lot précis, ou toute l’espèce si vous ne savez pas répartir les poussins entre lots.">
-            <Choice options={[['all', 'Toute l’espèce'], ...speciesLots.map((lot) => [lot.id, `${lotName(lot)} (${num(lot.balance)})`] as const)]}
+            <LotSearch value={lotQuery} onChange={setLotQuery} total={speciesLots.length} />
+            <Choice options={[['all', 'Toute l’espèce'], ...scopeLots.shown.map((lot) => [lot.id, `${lotName(lot)} (${num(lot.balance)})`] as const)]}
               value={scope} onChange={(value) => { setScope(value); setSplit({}); }} />
+            {scopeLots.hidden > 0 && <Text style={k.hint}>{num(scopeLots.hidden)} autre(s) lot(s) : affinez la recherche.</Text>}
           </Field>}
           {scope && <>
             <Field label="Date du comptage">
@@ -133,6 +137,10 @@ function AllocationEditor({ lots, gap, split, onSplit, mode, onMode, fixed }: {
   fixed?: boolean;
 }) {
   const k = useStockStyles();
+  const [query, setQuery] = useState('');
+  // Répartition bornée : les lots déjà renseignés restent affichés.
+  const bounded = boundedLots(lots.map((item) => item.lot), query, Object.keys(split).filter((id) => split[id]?.trim()));
+  const visible = lots.filter((item) => bounded.shown.includes(item.lot));
   const total = Object.values(split).reduce((sum, value) => sum + (Number.isSafeInteger(parse(value)) ? parse(value) : 0), 0);
   return <>
     {!fixed && <Field label="Répartition entre les lots">
@@ -142,7 +150,8 @@ function AllocationEditor({ lots, gap, split, onSplit, mode, onMode, fixed }: {
       L’écart sera enregistré sans être attribué à un lot. Il restera signalé dans le stock jusqu’à sa répartition.
     </Banner> : <View style={[k.card, { marginTop: 8 }]}>
       <Text style={k.body}>{gap < 0 ? 'Poussins manquants' : 'Poussins en plus'} par lot · {num(total)} / {num(Math.abs(gap))}</Text>
-      {lots.map(({ lot, atDay }) => <View key={lot.id} style={[k.dateRow, { marginTop: 10 }]}>
+      <LotSearch value={query} onChange={setQuery} total={lots.length} />
+      {visible.map(({ lot, atDay }) => <View key={lot.id} style={[k.dateRow, { marginTop: 10 }]}>
         <View style={{ flex: 1 }}>
           <Text style={k.rowTitle}>{lotName(lot)}</Text>
           <Text style={k.muted}>{num(atDay)} en théorie</Text>
@@ -150,6 +159,7 @@ function AllocationEditor({ lots, gap, split, onSplit, mode, onMode, fixed }: {
         <TextInput value={split[lot.id] ?? ''} onChangeText={(value) => onSplit({ ...split, [lot.id]: value })} inputMode="numeric" maxLength={7}
           style={[k.input, { width: 96, textAlign: 'center' }]} accessibilityLabel={`${gap < 0 ? 'Manquants' : 'En plus'} dans ${lotName(lot)}`} placeholder="0" />
       </View>)}
+      {bounded.hidden > 0 && <Text style={k.hint}>{num(bounded.hidden)} autre(s) lot(s) : affinez la recherche.</Text>}
     </View>}
   </>;
 }

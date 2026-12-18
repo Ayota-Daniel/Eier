@@ -286,3 +286,24 @@ export const useStockStyles = themedStyles((c) => ({
   dim: { opacity: 0.45 },
   empty: { fontSize: 15, color: c.muted, textAlign: 'center', paddingVertical: 24 },
 }));
+
+/** Nombre maximal de lots montés dans un formulaire ; au-delà, une recherche affine le choix. */
+export const LOTS_SHOWN = 12;
+const fold = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+/** Sélection bornée de lots (règle M4R) : les `keep` restent visibles même hors des premiers résultats. */
+export function boundedLots<T extends Pick<StockLot, 'id' | 'label' | 'origin' | 'originDate'>>(lots: T[], query: string, keep: string[] = []) {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  const matching = lots.filter((lot) => words.every((word) => fold(`${lotName(lot)} ${LOT_ORIGINS[lot.origin]} ${frenchDay(lot.originDate)}`).includes(word)));
+  const kept = lots.filter((lot) => keep.includes(lot.id) && !matching.slice(0, LOTS_SHOWN).includes(lot));
+  const shown = [...kept, ...matching.slice(0, Math.max(0, LOTS_SHOWN - kept.length))];
+  return { shown, hidden: matching.filter((lot) => !shown.includes(lot)).length, total: lots.length };
+}
+
+export function LotSearch({ value, onChange, total }: { value: string; onChange: (value: string) => void; total: number }) {
+  const s = useStockStyles();
+  const { c } = useTheme();
+  if (total <= LOTS_SHOWN) return null;
+  return <TextInput value={value} onChangeText={onChange} placeholder={`Rechercher parmi ${num(total)} lots (libellé, date…)`} placeholderTextColor={c.muted}
+    style={[s.input, { fontSize: 16, marginBottom: 8 }]} accessibilityLabel="Rechercher un lot" />;
+}

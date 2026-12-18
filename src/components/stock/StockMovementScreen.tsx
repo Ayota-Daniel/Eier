@@ -18,7 +18,7 @@ import { ScreenHeader } from '../ScreenHeader';
 import { SpeciesSheet } from '../SpeciesPicker';
 import { Text, TextInput } from '../ui';
 import {
-  Choice, DateField, ErrorCard, Field, frenchDay, goBack, LoadingCard, lotName, NoteInput, num, NumberInput, originText, PrimaryButton, useStockLoad, useStockStyles,
+  boundedLots, Choice, DateField, ErrorCard, LotSearch, Field, frenchDay, goBack, LoadingCard, lotName, NoteInput, num, NumberInput, originText, PrimaryButton, useStockLoad, useStockStyles,
 } from './kit';
 
 type Kind = 'entry' | 'exit' | 'mortality';
@@ -46,6 +46,7 @@ export function StockMovementScreen() {
   const [label, setLabel] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [lotQuery, setLotQuery] = useState('');
 
   const lots = useMemo(() => (view?.lots ?? []).filter((lot) => lot.balance > 0 && !lot.archivedAt), [view]);
   const preset = lots.find((lot) => lot.id === params.lot);
@@ -53,6 +54,8 @@ export function StockMovementScreen() {
   const species = useMemo(() => [...new Set(lots.map((lot) => lot.speciesId))], [lots]);
   const choices = lots.filter((lot) => lot.speciesId === chosenSpecies);
   const lot = lots.find((item) => item.id === lotId) ?? null;
+  // Liste bornée (règle M4R) : jamais des centaines de lots montés dans la page.
+  const { shown, hidden } = boundedLots(choices, lotQuery, lotId ? [lotId] : []);
   const type = kind === 'entry' ? entryType : exitType;
   const needsNote = type !== null && MOVEMENT_TYPES[type].note;
   const amount = /^\d+$/.test(quantity.trim()) ? Number(quantity.trim()) : NaN;
@@ -116,17 +119,20 @@ export function StockMovementScreen() {
             </Text>}
             <Field label="Espèce">
               {species.length ? <Choice options={species.map((id) => [id, `${getSpecies(id).emoji} ${shortName(getSpecies(id))}`] as const)}
-                value={chosenSpecies} onChange={(id) => { setSpeciesId(id); setLotId(null); }} /> : <Text style={k.muted}>Aucun lot ne contient de poussins.</Text>}
+                value={chosenSpecies} onChange={(id) => { setSpeciesId(id); setLotId(null); setLotQuery(''); }} /> : <Text style={k.muted}>Aucun lot ne contient de poussins.</Text>}
             </Field>
             {chosenSpecies && <Field label="Lot" hint="Choisissez le lot réellement concerné : aucune sortie n’est attribuée automatiquement.">
-              {choices.map((item, index) => <Pressable key={item.id} onPress={() => setLotId(item.id)} accessibilityRole="radio" accessibilityState={{ selected: lotId === item.id }}
-                style={[k.row, index === 0 && k.rowFirst, index === choices.length - 1 && k.rowLast, index < choices.length - 1 && k.sep, lotId === item.id && k.chipOn]}>
+              <LotSearch value={lotQuery} onChange={setLotQuery} total={choices.length} />
+              {shown.map((item, index) => <Pressable key={item.id} onPress={() => setLotId(item.id)} accessibilityRole="radio" accessibilityState={{ selected: lotId === item.id }}
+                style={[k.row, index === 0 && k.rowFirst, index === shown.length - 1 && k.rowLast, index < shown.length - 1 && k.sep, lotId === item.id && k.chipOn]}>
                 <View style={{ flex: 1 }}>
                   <Text style={[k.rowTitle, lotId === item.id && k.chipTextOn]}>{lotName(item)}</Text>
                   <Text style={[k.muted, lotId === item.id && k.chipTextOn]}>{originText(item)} · {frenchDay(item.originDate)}</Text>
                 </View>
                 <Text style={[k.amount, lotId === item.id && k.chipTextOn]}>{num(item.balance)}</Text>
               </Pressable>)}
+              {hidden > 0 && <Text style={k.hint}>{num(hidden)} autre(s) lot(s) : affinez la recherche.</Text>}
+              {!shown.length && <Text style={k.hint}>Aucun lot ne correspond.</Text>}
             </Field>}
           </>}
           <Field label="Quantité" hint={lot ? `${num(lot.balance)} disponible(s) dans ce lot.` : undefined}>
